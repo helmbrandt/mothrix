@@ -600,6 +600,10 @@ export function Conversation(props: {
   // at every scroll.
   const atEnd = signal(true);
   const isAtEnd = () => untracked(atEnd);
+  // Whether the user drags or flings the conversation (only that leaves
+  // the end), and how tall its messages were last laid out.
+  let userScrolls = false;
+  let contentHeight = 0;
   const toEnd = (animated: boolean) => setTimeout(() => scroller?.scrollToEnd({ animated }), 60);
   // To the newest message: the ↓ button, and the desktop's shortcut for
   // the conversation shown last.
@@ -697,13 +701,28 @@ export function Conversation(props: {
             scrollEventThrottle={100}
             onScroll={(e: ScrollEvent) => {
               const now = e.offset.y + e.size.height >= e.contentSize.height - 120;
-              if (now !== isAtEnd()) atEnd.set(now);
+              // Away from the end only by the user's hand: a scroll to the
+              // end that fell short of rows laid out after it (messages that
+              // came with the room's opening, their pictures) is no reason
+              // to stay where it stopped.
+              if (now !== isAtEnd() && (now || userScrolls)) atEnd.set(now);
             }}
+            onScrollDragStart={() => (userScrolls = true)}
             onScrollDragEnd={(e: { offset: { y: number } }) => {
+              userScrolls = false;
               // Dragged at the very top: the messages before these.
               if (e.offset.y < 40) act("load_older");
             }}
+            onMomentumStart={() => (userScrolls = true)}
+            onMomentumEnd={() => (userScrolls = false)}
           >
+            {/* Grown (rows laid out, pictures come), the end stays in view. */}
+            <View onLayout={({ bounds }) => {
+              if (bounds.size.height !== contentHeight) {
+                contentHeight = bounds.size.height;
+                if (isAtEnd()) toEnd(false);
+              }
+            }}>
             {() =>
               shown().length === 0 ? (
                 <View class="items-center p-10">
@@ -724,6 +743,7 @@ export function Conversation(props: {
                 ))
               )
             }
+            </View>
           </Scroll>
           {() =>
             atEnd() ? null : (

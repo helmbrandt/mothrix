@@ -8576,7 +8576,7 @@
           "label": "Double tap reacts with",
           "list": false,
           "note": "An emoji, like 👍: a double tap on a message reacts with it (again: takes it back).",
-          "placeholder": "👍",
+          "placeholder": "An emoji",
           "secret": false,
           "text": "",
           "value": "nothing"

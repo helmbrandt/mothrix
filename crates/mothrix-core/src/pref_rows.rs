@@ -507,7 +507,8 @@ fn row(def: &Def, prefs: &Prefs, sections: &[Section]) -> PrefRow {
             "not sent",
         ),
         "link_previews" => switch(prefs.link_previews, "shown", "off"),
-        "double_tap_reaction" => text(&prefs.double_tap_reaction, "nothing", "👍"),
+        // No emoji as the placeholder: in an alert it looks typed in already.
+        "double_tap_reaction" => text(&prefs.double_tap_reaction, "nothing", "An emoji"),
         "notifications" => switch(prefs.notifications, "on", "off"),
         "notification_text" => yes_no(prefs.notification_text, "the message", "only the room"),
         "spellcheck" => switch(prefs.spellcheck, "on", "off"),
