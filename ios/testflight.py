@@ -318,8 +318,14 @@ def main():
         owner = (api.get(f"/betaGroups/{group['id']}/app").get("data") or {}).get("id")
         print(f"Group {a.get('name')} ({group['id']}): internal {a.get('isInternalGroup')}, "
               f"app {owner}", flush=True)
+    # The external group of that name: an internal one may have the same
+    # (there are both), and asking for both at once fails as a whole, with
+    # a 404 about the build.
     groups = [group for group in groups
-              if (api.get(f"/betaGroups/{group['id']}/app").get("data") or {}).get("id") == app] or groups
+              if not group["attributes"].get("isInternalGroup")
+              and (api.get(f"/betaGroups/{group['id']}/app").get("data") or {}).get("id") == app]
+    if not groups:
+        sys.exit(f"No external TestFlight group called {env['GROUP']}.")
     failed = []
     # From the build's side, as fastlane does it (the group's side
     # answered 404 for a build the API had just listed).
