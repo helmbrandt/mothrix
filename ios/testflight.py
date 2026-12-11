@@ -320,7 +320,7 @@ def main():
                       {"data": [{"type": "betaGroups", "id": group["id"]} for group in groups]},
                       ok_codes=(404, 409, 422))
     if answer and answer.get("status"):
-        failed.append(f"adding it to {env['GROUP']}: {answer['status']} {said(answer)}")
+        failed.append(f"adding it to {env['GROUP']}: {answer['status']} {apple_said(answer)}")
     else:
         print(f"Added to the group {env['GROUP']}.", flush=True)
 
@@ -332,14 +332,14 @@ def main():
         "relationships": {"build": {"data": {"type": "builds", "id": build}}},
     }}, ok_codes=(404, 409, 422))
     if answer and answer.get("status"):
-        print(f"Beta review not asked for ({answer['status']}): {said(answer)}", flush=True)
+        print(f"Beta review not asked for ({answer['status']}): {apple_said(answer)}", flush=True)
     else:
         print("Submitted for beta review.", flush=True)
     if failed:
         sys.exit("Not done: " + "; ".join(failed))
 
 
-def said(answer):
+def apple_said(answer):
     return "; ".join(e.get("detail") or e.get("title", "") for e in answer.get("errors", []))
 
 
