@@ -153,6 +153,14 @@ new ones ("No profiles for …").
 secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the text of an
 App Store Connect API key's file, with the Admin role), `CI_KEYCHAIN_PASSWORD`.
 
+After the upload, `ios/testflight.py` waits until Apple has processed the
+build, writes its "What to Test" (the subjects of the commits that touch
+the app since the build before; a release's commit is its `CHANGELOG.md`
+section), adds it to the external group "void" and asks for beta review.
+Each build's notes end with "Built from" and its commit: that is where
+the next build's notes start (before there is one, after the last release
+tag).
+
 Cargo's target folder stays on the Mac between runs (`~/ci-target/mothrix`,
 started over past 40 GB), so a run rebuilds only what changed. The Mac
 has to be on power: on battery it sleeps in the middle of a job, and the

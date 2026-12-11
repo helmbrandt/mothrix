@@ -1,0 +1,265 @@
+# SPDX-License-Identifier: MPL-2.0
+"""A build just uploaded to TestFlight, handed to the testers: its notes
+("What to Test", the commits since the build before it), the external
+group named, and beta review asked for (external testers get a build only
+once Apple has looked at it; later builds of a version mostly pass at
+once). Run by the ios workflow after the upload, on the Mac:
+
+    python3 -I ios/testflight.py
+
+with ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file), BUILD (the
+build number, CURRENT_PROJECT_VERSION), VERSION (the app's version),
+BUNDLE_ID and GROUP (the external group's name) in the environment.
+
+Each build's notes end with the commit it was built from, which is how
+the next build knows where its notes start. Before there is one (or when
+that commit is not in this checkout's history), the notes start after the
+last release tag.
+
+Only Python's own modules and `openssl` (LibreSSL on macOS) for the
+token's signature: nothing to install on the Mac.
+"""
+
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = "https://api.appstoreconnect.apple.com/v1"
+# What TestFlight takes as "What to Test".
+MOST_NOTES = 4000
+MARK = "Built from "
+
+
+def b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def der_to_raw(der):
+    """An ECDSA signature as openssl writes it (DER: a sequence of two
+    integers) as JWT wants it (r and s, 32 bytes each)."""
+    if der[0] != 0x30:
+        raise ValueError("not a DER sequence")
+    at = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
+    parts = []
+    for _ in range(2):
+        if der[at] != 0x02:
+            raise ValueError("not a DER integer")
+        length = der[at + 1]
+        value = der[at + 2 : at + 2 + length].lstrip(b"\0")
+        if len(value) > 32:
+            raise ValueError("integer too long")
+        parts.append(value.rjust(32, b"\0"))
+        at += 2 + length
+    return parts[0] + parts[1]
+
+
+def token(key_id, issuer, key_path, now=None):
+    """App Store Connect's JWT (ES256), valid for 15 minutes."""
+    now = int(now if now is not None else time.time())
+    header = {"alg": "ES256", "kid": key_id, "typ": "JWT"}
+    claims = {"iss": issuer, "iat": now, "exp": now + 15 * 60, "aud": "appstoreconnect-v1"}
+    signed = b64url(json.dumps(header).encode()) + "." + b64url(json.dumps(claims).encode())
+    der = subprocess.run(
+        ["openssl", "dgst", "-sha256", "-sign", key_path],
+        input=signed.encode(),
+        capture_output=True,
+        check=True,
+    ).stdout
+    return signed + "." + b64url(der_to_raw(der))
+
+
+class Api:
+    def __init__(self, key_id, issuer, key_path):
+        self.key = (key_id, issuer, key_path)
+
+    def call(self, method, path, body=None, ok_codes=()):
+        """The answer's JSON (None for an empty one). An error status
+        among `ok_codes` is returned as `{"status": code, "errors": ...}`;
+        any other ends the run, saying what Apple said."""
+        url = path if path.startswith("https://") else API + path
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(url, data=data, method=method)
+        request.add_header("Authorization", "Bearer " + token(*self.key))
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                text = answer.read()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as error:
+            text = error.read().decode(errors="replace")
+            if error.code in ok_codes:
+                try:
+                    return {"status": error.code, "errors": json.loads(text).get("errors", [])}
+                except ValueError:
+                    return {"status": error.code, "errors": []}
+            sys.exit(f"{method} {path}: {error.code} {text}")
+
+    def get(self, path, **query):
+        if query:
+            path += "?" + urllib.parse.urlencode(query)
+        return self.call("GET", path)
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
+
+
+def changelog_section(version, text):
+    """The CHANGELOG's section of `version` as plain text (TestFlight
+    shows no Markdown): what was added, changed and fixed, without its
+    heading and the words about the release's files before them."""
+    found = re.search(
+        r"^## \[?" + re.escape(version) + r"\]?[^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M
+    )
+    if not found:
+        return ""
+    section = found.group(1)
+    first = section.find("### ")
+    if first >= 0:
+        section = section[first:]
+    section = re.sub(r"^### +", "", section, flags=re.M)
+    return section.replace("**", "").replace("`", "").strip()
+
+
+def notes(since, head, changelog):
+    """What changed from `since` (a commit, or None: everything) to
+    `head`: the subjects of the commits that touch the app (newest
+    first); a release's own commit ("0.17.3") is its CHANGELOG section.
+    Within what TestFlight takes, with the commit it was built from at
+    the end."""
+    span = f"{since}..{head}" if since else head
+    log = git("log", "--no-merges", "--format=%s", span, "--",
+              "ios", "ui", "crates/mothrix-core", "crates/mothrix-ffi", "CHANGELOG.md")
+    entries = []
+    for subject in filter(None, log.splitlines()):
+        if re.fullmatch(r"\d+\.\d+\.\d+", subject):
+            # A release: its notes, where it has a section (a version
+            # tagged and never released has none, and says nothing).
+            section = changelog_section(subject, changelog)
+            if section:
+                entries.append(f"Release {subject}:\n{section}")
+        else:
+            entries.append("• " + subject)
+    end = "\n\n" + MARK + head[:12]
+    if not entries:
+        return "Nothing changed for the app since the last build." + end
+    kept = []
+    for at, entry in enumerate(entries):
+        left = len(entries) - at - 1
+        more = f"\n\n… and {left} more" if left else ""
+        if len("\n\n".join(kept + [entry])) + len(more) + len(end) > MOST_NOTES:
+            more = f"\n\n… and {len(entries) - at} more"
+            return "\n\n".join(kept) + more + end
+        kept.append(entry)
+    return "\n\n".join(kept) + end
+
+
+def built_from(text):
+    found = re.search(MARK + r"([0-9a-f]{7,40})", text or "")
+    return found.group(1) if found else None
+
+
+def main():
+    env = os.environ
+    api = Api(env["ASC_KEY_ID"], env["ASC_ISSUER_ID"], env["ASC_KEY_PATH"])
+    build_number, version = env["BUILD"], env["VERSION"]
+
+    apps = api.get("/apps", **{"filter[bundleId]": env["BUNDLE_ID"]})["data"]
+    if not apps:
+        sys.exit(f"No app with the bundle id {env['BUNDLE_ID']}.")
+    app = apps[0]["id"]
+
+    # The upload is in; Apple shows the build a few minutes later and
+    # processes it (up to half an hour, usually less).
+    build = None
+    deadline = time.time() + 45 * 60
+    while time.time() < deadline:
+        found = api.get("/builds", **{
+            "filter[app]": app,
+            "filter[version]": build_number,
+            "filter[preReleaseVersion.version]": version,
+        })["data"]
+        state = found[0]["attributes"].get("processingState") if found else "not there yet"
+        print(f"Build {version} ({build_number}): {state}", flush=True)
+        if found and state == "VALID":
+            build = found[0]["id"]
+            break
+        if state in ("FAILED", "INVALID"):
+            sys.exit(f"Apple did not take the build: {state}.")
+        time.sleep(30)
+    if build is None:
+        sys.exit("The build was not processed within 45 minutes; hand it out in App Store Connect.")
+
+    # Where the notes start: the commit the build before this one was
+    # built from, else the last release.
+    since = None
+    earlier = api.get("/builds", **{"filter[app]": app, "sort": "-uploadedDate", "limit": "10"})["data"]
+    for other in earlier:
+        if other["id"] == build:
+            continue
+        said = api.get(f"/builds/{other['id']}/betaBuildLocalizations")["data"]
+        sha = next(filter(None, (built_from(l["attributes"].get("whatsNew")) for l in said)), None)
+        if sha:
+            if git("cat-file", "-t", sha) == "commit":
+                since = sha
+            break
+    if since is None:
+        since = git("describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD^") or None
+    head = git("rev-parse", "HEAD")
+    try:
+        with open("CHANGELOG.md", encoding="utf-8") as file:
+            changelog = file.read()
+    except OSError:
+        changelog = ""
+    what_to_test = notes(since, head, changelog)
+    print("What to Test:\n" + what_to_test, flush=True)
+
+    # The notes, in each language the app's beta information has (one at
+    # least).
+    locales = [l["attributes"]["locale"] for l in api.get(f"/apps/{app}/betaAppLocalizations")["data"]]
+    have = {l["attributes"]["locale"]: l["id"] for l in api.get(f"/builds/{build}/betaBuildLocalizations")["data"]}
+    for locale in locales or ["en-US"]:
+        if locale in have:
+            api.call("PATCH", f"/betaBuildLocalizations/{have[locale]}", {"data": {
+                "type": "betaBuildLocalizations", "id": have[locale],
+                "attributes": {"whatsNew": what_to_test},
+            }})
+        else:
+            api.call("POST", "/betaBuildLocalizations", {"data": {
+                "type": "betaBuildLocalizations",
+                "attributes": {"locale": locale, "whatsNew": what_to_test},
+                "relationships": {"build": {"data": {"type": "builds", "id": build}}},
+            }})
+
+    groups = api.get("/betaGroups", **{"filter[app]": app, "filter[name]": env["GROUP"]})["data"]
+    if not groups:
+        sys.exit(f"No TestFlight group called {env['GROUP']}.")
+    for group in groups:
+        api.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
+                 {"data": [{"type": "builds", "id": build}]})
+        print(f"Added to the group {group['attributes']['name']}.", flush=True)
+
+    # External testers get it once Apple's beta review passed it. A build
+    # that needs none, or was submitted already, is told back as a
+    # conflict: that is fine.
+    answer = api.call("POST", "/betaAppReviewSubmissions", {"data": {
+        "type": "betaAppReviewSubmissions",
+        "relationships": {"build": {"data": {"type": "builds", "id": build}}},
+    }}, ok_codes=(409, 422))
+    if answer and answer.get("status"):
+        said = "; ".join(e.get("detail") or e.get("title", "") for e in answer["errors"])
+        print(f"Beta review not asked for ({answer['status']}): {said}", flush=True)
+    else:
+        print("Submitted for beta review.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
