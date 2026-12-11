@@ -327,15 +327,20 @@ def main():
     if not groups:
         sys.exit(f"No external TestFlight group called {env['GROUP']}.")
     failed = []
-    # From the build's side, as fastlane does it (the group's side
-    # answered 404 for a build the API had just listed).
-    answer = api.call("POST", f"/builds/{build}/relationships/betaGroups",
-                      {"data": [{"type": "betaGroups", "id": group["id"]} for group in groups]},
-                      ok_codes=(404, 409, 422))
-    if answer and answer.get("status"):
-        failed.append(f"adding it to {env['GROUP']}: {answer['status']} {apple_said(answer)}")
-    else:
-        print(f"Added to the group {env['GROUP']}.", flush=True)
+    # From the group's side, and else from the build's (as fastlane does
+    # it): one has answered 404 for a build the API had just listed.
+    for group in groups:
+        answer = api.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
+                          {"data": [{"type": "builds", "id": build}]}, ok_codes=(404, 409, 422))
+        if answer and answer.get("status"):
+            print(f"From the group's side: {answer['status']} {apple_said(answer)}", flush=True)
+            answer = api.call("POST", f"/builds/{build}/relationships/betaGroups",
+                              {"data": [{"type": "betaGroups", "id": group["id"]}]},
+                              ok_codes=(404, 409, 422))
+        if answer and answer.get("status"):
+            failed.append(f"adding it to {env['GROUP']}: {answer['status']} {apple_said(answer)}")
+        else:
+            print(f"Added to the group {env['GROUP']}.", flush=True)
 
     # External testers get it once Apple's beta review passed it. A build
     # that needs none, or was submitted already, is told back as a
