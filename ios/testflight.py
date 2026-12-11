@@ -9,7 +9,7 @@ once). Run by the ios workflow after the upload, on the Mac:
 
 with ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file),
 UPLOAD_STARTED (when the upload began, ISO 8601 with its offset: the
-build is the newest one uploaded since), VERSION (the app's version),
+build is the newest one uploaded since; without it the newest one),
 BUNDLE_ID and GROUP (the external group's name) in the environment.
 
 Each build's notes end with the commit it was built from, which is how
@@ -224,7 +224,6 @@ def built_from(text):
 def main():
     env = os.environ
     api = Api(env["ASC_KEY_ID"], env["ASC_ISSUER_ID"], env["ASC_KEY_PATH"])
-    version = env["VERSION"]
 
     apps = api.get("/apps", **{"filter[bundleId]": env["BUNDLE_ID"]})["data"]
     if not apps:
@@ -239,25 +238,26 @@ def main():
     build = None
     # Without a time (handing out again by hand): the newest build.
     started = datetime.fromisoformat(env.get("UPLOAD_STARTED") or "1970-01-01T00:00:00+00:00")
-    print(f"Looking for {version}, uploaded since {started.isoformat()}", flush=True)
+    print(f"Looking for the build uploaded since {started.isoformat()}", flush=True)
     deadline = time.time() + 45 * 60
     polls = 0
     while time.time() < deadline:
         if polls % 10 == 0:
             show_newest(api, app)
         polls += 1
+        # Not by its version either: the app's Info.plist said 1.0 for
+        # a long time, whatever Cargo.toml said.
         found = newest_since(api.get("/builds", **{
             "filter[app]": app,
-            "filter[preReleaseVersion.version]": version,
             "sort": "-uploadedDate",
             "limit": "5",
         })["data"], started)
         if found:
             state = found["attributes"].get("processingState")
-            print(f"Build {version} ({found['attributes'].get('version')}): {state}", flush=True)
+            print(f"Build {found['attributes'].get('version')}: {state}", flush=True)
         else:
             state = None
-            print(f"Build {version}: not there yet", flush=True)
+            print("The build: not there yet", flush=True)
         if state == "VALID":
             build = found["id"]
             break

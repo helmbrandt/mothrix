@@ -240,8 +240,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           umask 077
           printf '%s\n' "$KEY_P8" > "$key"
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
-          ASC_KEY_PATH="$key" VERSION="$version" \
+          ASC_KEY_PATH="$key" \
             caffeinate -i python3 -I ios/testflight.py
 
       # The keychain was unlocked for two hours above: closed again when
@@ -272,5 +271,4 @@ jobs:
           trap 'rm -f "$key"' EXIT
           umask 077
           printf '%s\n' "$KEY_P8" > "$key"
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
-          ASC_KEY_PATH="$key" VERSION="$version" python3 -I ios/testflight.py
+          ASC_KEY_PATH="$key" python3 -I ios/testflight.py
