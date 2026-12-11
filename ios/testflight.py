@@ -197,6 +197,25 @@ def newest_since(builds, started):
     return latest[1] if latest else None
 
 
+def show_newest(api, app):
+    """The app's newest builds as App Store Connect lists them, for the
+    log: what the hand-out looks among."""
+    answer = api.get("/builds", **{
+        "filter[app]": app, "sort": "-uploadedDate", "limit": "3", "include": "preReleaseVersion",
+    })
+    versions = {
+        v["id"]: v["attributes"].get("version")
+        for v in answer.get("included", []) if v.get("type") == "preReleaseVersions"
+    }
+    for build in answer["data"]:
+        a = build["attributes"]
+        pre = ((build.get("relationships") or {}).get("preReleaseVersion") or {}).get("data") or {}
+        print(f"  newest: {versions.get(pre.get('id'), '?')} ({a.get('version')}), "
+              f"uploaded {a.get('uploadedDate')}, {a.get('processingState')}", flush=True)
+    if not answer["data"]:
+        print("  newest: none listed", flush=True)
+
+
 def built_from(text):
     found = re.search(MARK + r"([0-9a-f]{7,40})", text or "")
     return found.group(1) if found else None
@@ -210,14 +229,23 @@ def main():
     apps = api.get("/apps", **{"filter[bundleId]": env["BUNDLE_ID"]})["data"]
     if not apps:
         sys.exit(f"No app with the bundle id {env['BUNDLE_ID']}.")
+    for one in apps:
+        print(f"App: {one['attributes'].get('name')} ({one['attributes'].get('bundleId')}, {one['id']})", flush=True)
+    apps = [one for one in apps if one["attributes"].get("bundleId") == env["BUNDLE_ID"]] or apps
     app = apps[0]["id"]
 
     # The upload is in; Apple shows the build a few minutes later and
     # processes it (up to half an hour, usually less).
     build = None
-    started = datetime.fromisoformat(env["UPLOAD_STARTED"])
+    # Without a time (handing out again by hand): the newest build.
+    started = datetime.fromisoformat(env.get("UPLOAD_STARTED") or "1970-01-01T00:00:00+00:00")
+    print(f"Looking for {version}, uploaded since {started.isoformat()}", flush=True)
     deadline = time.time() + 45 * 60
+    polls = 0
     while time.time() < deadline:
+        if polls % 10 == 0:
+            show_newest(api, app)
+        polls += 1
         found = newest_since(api.get("/builds", **{
             "filter[app]": app,
             "filter[preReleaseVersion.version]": version,

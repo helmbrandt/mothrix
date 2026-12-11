@@ -28,9 +28,14 @@ on:
         description: Upload to TestFlight
         type: boolean
         default: false
+      hand_out:
+        description: Only hand the newest TestFlight build to the testers (no build)
+        type: boolean
+        default: false
 
 jobs:
   ios:
+    if: ${{ !inputs.hand_out }}
     runs-on: macos
     timeout-minutes: 120
     env:
@@ -244,3 +249,28 @@ jobs:
       - name: Lock the keychain
         if: ${{ always() && inputs.testflight }}
         run: security lock-keychain "$HOME/Library/Keychains/login.keychain-db" || true
+
+  # By hand ("hand_out"): the step above alone, for the newest build of
+  # this version (again, or when it failed after the upload).
+  hand-out:
+    if: ${{ inputs.hand_out }}
+    runs-on: macos
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Hand the newest build to the testers
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUNDLE_ID: de.tmrk.mothrix
+          GROUP: void
+        run: |
+          key="$RUNNER_TEMP/asc-key.p8"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s\n' "$KEY_P8" > "$key"
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          ASC_KEY_PATH="$key" VERSION="$version" python3 -I ios/testflight.py
