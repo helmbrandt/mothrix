@@ -12,7 +12,7 @@ import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line, t
 import { ItemMenu } from "./Menu";
 import { Page } from "./Page";
 import { when } from "./format";
-import { avatarStyle } from "./theme";
+import { avatarStyle, header } from "./theme";
 
 function Badge(props: { unread: number; mentions: number }) {
   return () =>
@@ -444,6 +444,9 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
     <Page
       title="mothrix"
       root
+      // The theme's colours, as every other page's bar (the system's
+      // own is black in dark mode).
+      headerStyle={header()}
       // The moth beside the name, in one row in the bar (a large title
       // would go under it; the desktop's window has the moth as its icon).
       headerTitle={
