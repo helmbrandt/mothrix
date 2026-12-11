@@ -34,6 +34,15 @@ struct MothrixApp: App {
                 }
                 .onChange(of: phase) { _, phase in
                     store.focus(phase == .active)
+                    // While the app was away, pushes set the icon's number
+                    // to their server's count. The rooms may then be what
+                    // the app knew already (read on another device, or in
+                    // the room left open), and the list never changes: the
+                    // app says its own number again here, and follows the
+                    // rooms as they sync.
+                    if phase == .active {
+                        store.showBadge(again: true)
+                    }
                     if phase == .background {
                         store.pause()
                     }
