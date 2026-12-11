@@ -156,7 +156,9 @@ def notes(since, head, changelog):
     the end."""
     span = f"{since}..{head}" if since else head
     log = git("log", "--no-merges", "--format=%s", span, "--",
-              "ios", "ui", "crates/mothrix-core", "crates/mothrix-ffi", "CHANGELOG.md")
+              "ios", "ui", "crates/mothrix-core", "crates/mothrix-ffi", "CHANGELOG.md",
+              # How builds get to TestFlight is nothing to test.
+              ":(exclude)ios/testflight.py")
     entries = []
     for subject in filter(None, log.splitlines()):
         if re.fullmatch(r"\d+\.\d+\.\d+", subject):
@@ -311,10 +313,16 @@ def main():
     groups = api.get("/betaGroups", **{"filter[app]": app, "filter[name]": env["GROUP"]})["data"]
     if not groups:
         sys.exit(f"No TestFlight group called {env['GROUP']}.")
-    for group in groups:
-        api.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
-                 {"data": [{"type": "builds", "id": build}]})
-        print(f"Added to the group {group['attributes']['name']}.", flush=True)
+    failed = []
+    # From the build's side, as fastlane does it (the group's side
+    # answered 404 for a build the API had just listed).
+    answer = api.call("POST", f"/builds/{build}/relationships/betaGroups",
+                      {"data": [{"type": "betaGroups", "id": group["id"]} for group in groups]},
+                      ok_codes=(404, 409, 422))
+    if answer and answer.get("status"):
+        failed.append(f"adding it to {env['GROUP']}: {answer['status']} {said(answer)}")
+    else:
+        print(f"Added to the group {env['GROUP']}.", flush=True)
 
     # External testers get it once Apple's beta review passed it. A build
     # that needs none, or was submitted already, is told back as a
@@ -322,12 +330,17 @@ def main():
     answer = api.call("POST", "/betaAppReviewSubmissions", {"data": {
         "type": "betaAppReviewSubmissions",
         "relationships": {"build": {"data": {"type": "builds", "id": build}}},
-    }}, ok_codes=(409, 422))
+    }}, ok_codes=(404, 409, 422))
     if answer and answer.get("status"):
-        said = "; ".join(e.get("detail") or e.get("title", "") for e in answer["errors"])
-        print(f"Beta review not asked for ({answer['status']}): {said}", flush=True)
+        print(f"Beta review not asked for ({answer['status']}): {said(answer)}", flush=True)
     else:
         print("Submitted for beta review.", flush=True)
+    if failed:
+        sys.exit("Not done: " + "; ".join(failed))
+
+
+def said(answer):
+    return "; ".join(e.get("detail") or e.get("title", "") for e in answer.get("errors", []))
 
 
 if __name__ == "__main__":
