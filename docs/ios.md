@@ -182,12 +182,15 @@ How signing works there, and why:
 - App Store Connect wants the app iPhone only or with every orientation:
   `TARGETED_DEVICE_FAMILY: "1"` per target, portrait,
   `UIRequiresFullScreen`.
-- The archive's build number is the run number, but the export's upload
-  gives the build one of its own (one past the highest App Store Connect
-  has), so `testflight.py` finds the build by when it was uploaded. The version is the workspace's
-  (`Cargo.toml`), which `build-rust.sh` writes into `build/Version.xcconfig`
-  for `project.yml`. The menu shows it, with the commit for a build that
-  is not a release and the build number.
+- The build number is the run number (`CURRENT_PROJECT_VERSION`);
+  `testflight.py` finds the build by when it was uploaded all the same.
+  The version App Store Connect sees is always 1.0 (`project.yml`): Apple
+  reviews the first build of every new version before external testers
+  get it (hours, up to a day; 0.17.3 waited so, 2026-12-11), and later
+  builds of a version it passed in minutes. mothrix's version is the
+  workspace's (`Cargo.toml`): the app's menu shows it (Rust's, with the
+  commit for a build that is not a release, and the build number), and
+  each build's "What to Test" starts with it.
 
 ## Trying it in the simulator
 

@@ -32,7 +32,7 @@ import urllib.parse
 
 API = "https://api.appstoreconnect.apple.com/v1"
 # What TestFlight takes as "What to Test".
-MOST_NOTES = 4000
+MOST_NOTES = 3900
 MARK = "Built from "
 
 
@@ -217,6 +217,24 @@ def show_newest(api, app):
         print("  newest: none listed", flush=True)
 
 
+def version_line(head):
+    """mothrix's version, which TestFlight does not show (App Store
+    Connect sees 1.0): Cargo.toml's, and whether this is the release
+    itself or later work on top of it."""
+    try:
+        with open("Cargo.toml", encoding="utf-8") as file:
+            cargo = file.read()
+    except OSError:
+        return "mothrix"
+    found = re.search(r'^\[workspace\.package\][^\[]*?^version *= *"([^"]+)"', cargo, re.S | re.M)
+    if not found:
+        return "mothrix"
+    version = found.group(1)
+    if git("rev-list", "-n", "1", f"v{version}") == head:
+        return f"mothrix {version}"
+    return f"mothrix {version} and later changes"
+
+
 def built_from(text):
     found = re.search(MARK + r"([0-9a-f]{7,40})", text or "")
     return found.group(1) if found else None
@@ -289,7 +307,7 @@ def main():
             changelog = file.read()
     except OSError:
         changelog = ""
-    what_to_test = notes(since, head, changelog)
+    what_to_test = version_line(head) + "\n\n" + notes(since, head, changelog)
     print("What to Test:\n" + what_to_test, flush=True)
 
     # The notes, in each language the app's beta information has (one at
