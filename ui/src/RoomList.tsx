@@ -443,11 +443,15 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
   return (
     <Page
       title="mothrix"
-      headerLargeTitle
       root
-      // The moth beside the title, in the bar that stays (the desktop's
-      // window has it as its icon).
-      headerLeft={<Image src={moth} accessibilityLabel="mothrix" style={{ width: 30, height: 30 }} />}
+      // The moth beside the name, in one row in the bar (a large title
+      // would go under it; the desktop's window has the moth as its icon).
+      headerTitle={
+        <View class="flex-row items-center gap-2">
+          <Image src={moth} style={{ width: 28, height: 28 }} />
+          <Text class="text-[17px] font-semibold text-foreground">mothrix</Text>
+        </View>
+      }
     >
       <View class="flex-1 bg-background">
       {/* The moth, faded, behind the list, above the bar at the bottom. */}

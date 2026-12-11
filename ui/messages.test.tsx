@@ -4,7 +4,8 @@
 // message; formats and emoji in the message box. Rust's answers are
 // played by this test (the samples mothrix-ffi writes, changed a little).
 // The message's menu is drawn here (a sheet on the iPhone), with the
-// favourite emoji in a row at its bottom.
+// favourite emoji in a row at its bottom; swiped right, a message is
+// replied to.
 
 import { expect, open, test } from "nsh/test";
 import snapshot from "../ios/MothrixTests/Fixtures/snapshot.json";
@@ -277,4 +278,15 @@ test("a double tap reacts with the emoji the settings name, once one is", async 
   await app.waitUntil(() => sent(app).some((action) => action.type === "react"));
   const reacted = sent(app).find((action) => action.type === "react");
   expect([reacted.event_id, reacted.key]).toEqual(["$2", "❤️"]);
+});
+
+test("a message swiped right is replied to, a short pull is not", async () => {
+  const app = await started();
+  // The box's reply bar shows the message's text a second time.
+  await app.drag("text:Yes!", { x: 30 });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(app.count("text:Yes!")).toBe(1);
+  await app.drag("text:Yes!", { x: 100 });
+  await app.waitUntil(() => app.count("text:Yes!") === 2);
+  await app.waitFor("text:✕");
 });

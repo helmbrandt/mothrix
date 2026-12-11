@@ -70,7 +70,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   choice (settings, Messages: "Double tap reacts with"; off until one is
   set); again, it takes the reaction back. Holding a message opens a
   sheet: what can be done to it, and the favourite emoji in a row at the
-  bottom ("+" for all of them)
+  bottom ("+" for all of them). Swiping a message to the right replies
+  to it
 - Who reacted and who has read up to where, under a message (or only how
   many have read it, for large rooms); who is writing right now (both can
   be switched off, as can telling others that you write)
@@ -326,7 +327,7 @@ Everything the terminal client can do, by topic. Keys and commands are in
   LanguageTool's findings in amber, as the terminal does, and a bar
   above it offers their corrections and "Ignore" (the word at the
   cursor first); Enter sends, Shift+Enter is a new line
-- The moth is in the iPhone app's room list: small in the bar at the top,
+- The moth is in the iPhone app's room list: beside the name in the bar at the top,
   faded behind the rooms (and there on the desktop too)
 - Updates itself: the release files from GitHub look for a new release
   daily and install it on `/update` (or `mothrix update`), checked against

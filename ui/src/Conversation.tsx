@@ -10,6 +10,7 @@
 import {
   Clipboard,
   computed,
+  createAnimatedValue,
   effect,
   Image,
   openUrl,
@@ -450,6 +451,34 @@ function tappable(body: JSX.Element, m: Message, picture: string | undefined, ru
   return <View onPress={tapped}>{body}</View>;
 }
 
+/** Pulled right by more than this (points), a message is replied to. */
+const SWIPE_TO_REPLY = 60;
+
+/** `child` on the iPhone, pulled right to reply (as one does in other
+ * messengers): it follows the finger, an arrow shows behind it, and it
+ * springs back. Only a drag mostly to the right starts it, so scrolling
+ * stays the list's. */
+function SwipeToReply(props: { children: JSX.Element; onReply: () => void }) {
+  const x = createAnimatedValue(0);
+  const moved = x.interpolate({ inputRange: [0, 90], outputRange: [0, 90], extrapolate: "clamp" });
+  return (
+    <View
+      testID="swipe-to-reply"
+      pan={{ x }}
+      panActivation={{ direction: "right", activeOffsetX: 14, failOffsetY: 12 }}
+      onPanEnd={(e) => {
+        if (!e.cancelled && e.translation.x > SWIPE_TO_REPLY) props.onReply();
+        void x.spring(0);
+      }}
+    >
+      <View class="absolute left-0 top-0 bottom-0 justify-center pl-1" style={{ opacity: x.interpolate({ inputRange: [16, SWIPE_TO_REPLY], outputRange: [0, 1] }) }}>
+        <Text class="text-[20px] text-primary">↩</Text>
+      </View>
+      <View style={{ transform: [{ translateX: moved }] }}>{props.children}</View>
+    </View>
+  );
+}
+
 /** A message as its row says (`rows.ts`): what it is, its menu, and the
  * reactions, read receipts and thread under it, for every kind alike. */
 function MessageRow(props: {
@@ -475,6 +504,10 @@ function MessageRow(props: {
   }
   const own = m.is_own;
   const run = (does: Does) => carry(does, m, props);
+  // Swiped right, a message is replied to, where the menu offers it.
+  const reply = chosen(row.menu, "reply");
+  const swipeable = (child: JSX.Element) =>
+    reply && !onDesktop() ? <SwipeToReply onReply={() => run(reply)}>{child}</SwipeToReply> : child;
   const body =
     shape.kind === "picture" ? (
       <Picture message={m} row={row} src={shape.src} marked={props.marked} />
@@ -495,17 +528,19 @@ function MessageRow(props: {
           {m.sender_name}
         </Text>
       ) : null}
-      {row.menu.length ? (
-        <MessageMenu
-          items={row.menu}
-          onSelect={({ id }) => {
-            const does = chosen(row.menu, id);
-            if (does) run(does);
-          }}
-          trigger={tappable(body, m, props.picture, run)}
-        />
-      ) : (
-        body
+      {swipeable(
+        row.menu.length ? (
+          <MessageMenu
+            items={row.menu}
+            onSelect={({ id }) => {
+              const does = chosen(row.menu, id);
+              if (does) run(does);
+            }}
+            trigger={tappable(body, m, props.picture, run)}
+          />
+        ) : (
+          body
+        ),
       )}
       {row.reactions.length ? <Reactions message={m} own={own} /> : null}
       {row.readBy ? (
