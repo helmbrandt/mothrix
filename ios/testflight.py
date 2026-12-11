@@ -16,8 +16,8 @@ the next build knows where its notes start. Before there is one (or when
 that commit is not in this checkout's history), the notes start after the
 last release tag.
 
-Only Python's own modules and `openssl` (LibreSSL on macOS) for the
-token's signature: nothing to install on the Mac.
+Only Python's own modules, `openssl` (LibreSSL on macOS) for the
+token's signature and curl for the calls: nothing to install on the Mac.
 """
 
 import base64
@@ -27,9 +27,7 @@ import re
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 API = "https://api.appstoreconnect.apple.com/v1"
 # What TestFlight takes as "What to Test".
@@ -82,30 +80,49 @@ class Api:
     def call(self, method, path, body=None, ok_codes=()):
         """The answer's JSON (None for an empty one). An error status
         among `ok_codes` is returned as `{"status": code, "errors": ...}`;
-        any other ends the run, saying what Apple said."""
+        any other ends the run, saying what Apple said.
+
+        Through curl: on the Mac Python's own connections to Apple time
+        out (seen 2026-12-11) where curl's go through. What curl is told
+        goes in on its standard input, so the token is in no command line."""
         url = path if path.startswith("https://") else API + path
-        data = json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(url, data=data, method=method)
-        request.add_header("Authorization", "Bearer " + token(*self.key))
-        if data is not None:
-            request.add_header("Content-Type", "application/json")
-        try:
-            with urllib.request.urlopen(request, timeout=60) as answer:
-                text = answer.read()
-                return json.loads(text) if text else None
-        except urllib.error.HTTPError as error:
-            text = error.read().decode(errors="replace")
-            if error.code in ok_codes:
-                try:
-                    return {"status": error.code, "errors": json.loads(text).get("errors", [])}
-                except ValueError:
-                    return {"status": error.code, "errors": []}
-            sys.exit(f"{method} {path}: {error.code} {text}")
+        config = [
+            f"url = {quoted(url)}",
+            f"request = {quoted(method)}",
+            f"header = {quoted('Authorization: Bearer ' + token(*self.key))}",
+            "silent", "show-error",
+            "connect-timeout = 20", "max-time = 90", "retry = 3",
+            f"write-out = {quoted(chr(10) + '%{http_code}')}",
+        ]
+        if body is not None:
+            config.append(f"header = {quoted('Content-Type: application/json')}")
+            # ASCII only (json.dumps's default), with no raw line breaks.
+            config.append(f"data-binary = {quoted(json.dumps(body))}")
+        done = subprocess.run(["curl", "--config", "-"], input="\n".join(config) + "\n",
+                              capture_output=True, text=True)
+        if done.returncode != 0:
+            sys.exit(f"{method} {path}: curl failed: {done.stderr.strip()}")
+        text, _, status = done.stdout.rpartition("\n")
+        code = int(status) if status.isdigit() else 0
+        if 200 <= code < 300:
+            return json.loads(text) if text.strip() else None
+        if code in ok_codes:
+            try:
+                return {"status": code, "errors": json.loads(text).get("errors", [])}
+            except ValueError:
+                return {"status": code, "errors": []}
+        sys.exit(f"{method} {path}: {code} {text}")
 
     def get(self, path, **query):
         if query:
             path += "?" + urllib.parse.urlencode(query)
         return self.call("GET", path)
+
+
+def quoted(value):
+    """A value in curl's config file: in double quotes, with backslashes
+    and quotes escaped, and a line break as \\n."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
 def git(*args):
