@@ -178,7 +178,9 @@ How signing works there, and why:
 - App Store Connect wants the app iPhone only or with every orientation:
   `TARGETED_DEVICE_FAMILY: "1"` per target, portrait,
   `UIRequiresFullScreen`.
-- The build number is the run number; the version is the workspace's
+- The archive's build number is the run number, but the export's upload
+  gives the build one of its own (one past the highest App Store Connect
+  has), so `testflight.py` finds the build by when it was uploaded. The version is the workspace's
   (`Cargo.toml`), which `build-rust.sh` writes into `build/Version.xcconfig`
   for `project.yml`. The menu shows it, with the commit for a build that
   is not a release and the build number.

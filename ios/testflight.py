@@ -7,8 +7,9 @@ once). Run by the ios workflow after the upload, on the Mac:
 
     python3 -I ios/testflight.py
 
-with ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file), BUILD (the
-build number, CURRENT_PROJECT_VERSION), VERSION (the app's version),
+with ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file),
+UPLOAD_STARTED (when the upload began, ISO 8601 with its offset: the
+build is the newest one uploaded since), VERSION (the app's version),
 BUNDLE_ID and GROUP (the external group's name) in the environment.
 
 Each build's notes end with the commit it was built from, which is how
@@ -27,6 +28,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime
 import urllib.parse
 
 API = "https://api.appstoreconnect.apple.com/v1"
@@ -179,6 +181,22 @@ def notes(since, head, changelog):
     return "\n\n".join(kept) + end
 
 
+def newest_since(builds, started):
+    """The build uploaded last, if that was after `started`: the one this
+    run uploaded. Not by its number: Xcode's export gives the build a
+    number of its own (one past the highest App Store Connect has), not
+    the CURRENT_PROJECT_VERSION it was archived with."""
+    latest = None
+    for build in builds:
+        uploaded = build["attributes"].get("uploadedDate")
+        if not uploaded:
+            continue
+        at = datetime.fromisoformat(uploaded)
+        if at >= started and (latest is None or at > latest[0]):
+            latest = (at, build)
+    return latest[1] if latest else None
+
+
 def built_from(text):
     found = re.search(MARK + r"([0-9a-f]{7,40})", text or "")
     return found.group(1) if found else None
@@ -187,7 +205,7 @@ def built_from(text):
 def main():
     env = os.environ
     api = Api(env["ASC_KEY_ID"], env["ASC_ISSUER_ID"], env["ASC_KEY_PATH"])
-    build_number, version = env["BUILD"], env["VERSION"]
+    version = env["VERSION"]
 
     apps = api.get("/apps", **{"filter[bundleId]": env["BUNDLE_ID"]})["data"]
     if not apps:
@@ -197,17 +215,23 @@ def main():
     # The upload is in; Apple shows the build a few minutes later and
     # processes it (up to half an hour, usually less).
     build = None
+    started = datetime.fromisoformat(env["UPLOAD_STARTED"])
     deadline = time.time() + 45 * 60
     while time.time() < deadline:
-        found = api.get("/builds", **{
+        found = newest_since(api.get("/builds", **{
             "filter[app]": app,
-            "filter[version]": build_number,
             "filter[preReleaseVersion.version]": version,
-        })["data"]
-        state = found[0]["attributes"].get("processingState") if found else "not there yet"
-        print(f"Build {version} ({build_number}): {state}", flush=True)
-        if found and state == "VALID":
-            build = found[0]["id"]
+            "sort": "-uploadedDate",
+            "limit": "5",
+        })["data"], started)
+        if found:
+            state = found["attributes"].get("processingState")
+            print(f"Build {version} ({found['attributes'].get('version')}): {state}", flush=True)
+        else:
+            state = None
+            print(f"Build {version}: not there yet", flush=True)
+        if state == "VALID":
+            build = found["id"]
             break
         if state in ("FAILED", "INVALID"):
             sys.exit(f"Apple did not take the build: {state}.")

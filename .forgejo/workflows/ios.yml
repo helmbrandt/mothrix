@@ -209,6 +209,9 @@ jobs:
             <key>signingStyle</key><string>automatic</string>
           </dict></plist>
           PLIST
+          # The step below hands out the newest build uploaded from now
+          # (Xcode numbers it itself).
+          echo "UPLOAD_STARTED=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" >> "$GITHUB_ENV"
           xcodebuild -exportArchive -archivePath build/Mothrix.xcarchive \
             -exportOptionsPlist build/export.plist -exportPath build/export \
             "${auth[@]}" || { find "$TMPDIR" -name "IDEDistribution*.log" -newer build/export.plist \
@@ -233,7 +236,7 @@ jobs:
           umask 077
           printf '%s\n' "$KEY_P8" > "$key"
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
-          ASC_KEY_PATH="$key" BUILD="$GITHUB_RUN_NUMBER" VERSION="$version" \
+          ASC_KEY_PATH="$key" VERSION="$version" \
             caffeinate -i python3 -I ios/testflight.py
 
       # The keychain was unlocked for two hours above: closed again when
