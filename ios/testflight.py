@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 """A build just uploaded to TestFlight, handed to the testers: its notes
-("What to Test", the commits since the build before it), the external
-group named, and beta review asked for (external testers get a build only
-once Apple has looked at it; later builds of a version mostly pass at
-once). Run by the ios workflow after the upload, on the Mac:
+("What to Test", the commits since the build before it), beta review
+asked for, and once Apple approved it (minutes, mostly), the external
+group named. Run by the ios workflow after the upload, on the Mac:
 
     python3 -I ios/testflight.py
 
@@ -310,55 +309,49 @@ def main():
                 "relationships": {"build": {"data": {"type": "builds", "id": build}}},
             }})
 
-    groups = api.get("/betaGroups", **{"filter[app]": app, "filter[name]": env["GROUP"]})["data"]
-    if not groups:
-        sys.exit(f"No TestFlight group called {env['GROUP']}.")
-    for group in groups:
-        a = group["attributes"]
-        owner = (api.get(f"/betaGroups/{group['id']}/app").get("data") or {}).get("id")
-        print(f"Group {a.get('name')} ({group['id']}): internal {a.get('isInternalGroup')}, "
-              f"app {owner}", flush=True)
-    # The external group of that name: an internal one may have the same
-    # (there are both), and asking for both at once fails as a whole, with
-    # a 404 about the build.
-    groups = [group for group in groups
-              if not group["attributes"].get("isInternalGroup")
-              and (api.get(f"/betaGroups/{group['id']}/app").get("data") or {}).get("id") == app]
+    # The external group of that name (there is an internal one called
+    # void too, which gets every build by itself and takes none by hand).
+    groups = [
+        group for group in api.get("/betaGroups", **{"filter[app]": app, "filter[name]": env["GROUP"]})["data"]
+        if not group["attributes"].get("isInternalGroup")
+    ]
     if not groups:
         sys.exit(f"No external TestFlight group called {env['GROUP']}.")
-    failed = []
-    detail = api.get(f"/builds/{build}/buildBetaDetail").get("data") or {}
-    a = detail.get("attributes") or {}
-    print(f"TestFlight state: internal {a.get('internalBuildState')}, external {a.get('externalBuildState')}",
-          flush=True)
-    # From the group's side, and else from the build's (as fastlane does
-    # it): one has answered 404 for a build the API had just listed.
-    for group in groups:
-        answer = api.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
-                          {"data": [{"type": "builds", "id": build}]}, ok_codes=(404, 409, 422))
-        if answer and answer.get("status"):
-            print(f"From the group's side: {answer['status']} {apple_said(answer)}", flush=True)
-            answer = api.call("POST", f"/builds/{build}/relationships/betaGroups",
-                              {"data": [{"type": "betaGroups", "id": group["id"]}]},
-                              ok_codes=(404, 409, 422))
-        if answer and answer.get("status"):
-            failed.append(f"adding it to {env['GROUP']}: {answer['status']} {apple_said(answer)}")
-        else:
-            print(f"Added to the group {env['GROUP']}.", flush=True)
 
-    # External testers get it once Apple's beta review passed it. A build
-    # that needs none, or was submitted already, is told back as a
-    # conflict: that is fine.
+    # External testers get a build only after Apple's beta review, and
+    # until then App Store Connect will not put it into an external group
+    # (it answers 404, "no resource of type builds"). So: review first.
+    # A build submitted already, or approved, is told back as 422.
     answer = api.call("POST", "/betaAppReviewSubmissions", {"data": {
         "type": "betaAppReviewSubmissions",
         "relationships": {"build": {"data": {"type": "builds", "id": build}}},
-    }}, ok_codes=(404, 409, 422))
+    }}, ok_codes=(409, 422))
     if answer and answer.get("status"):
         print(f"Beta review not asked for ({answer['status']}): {apple_said(answer)}", flush=True)
     else:
         print("Submitted for beta review.", flush=True)
-    if failed:
-        sys.exit("Not done: " + "; ".join(failed))
+
+    # Approved: in minutes for a version Apple has seen, longer for a new
+    # one. Past half an hour the run ends without the group; `hand_out`
+    # (by hand, in the workflow) does that part later.
+    deadline = time.time() + 30 * 60
+    while True:
+        state = ((api.get(f"/builds/{build}/buildBetaDetail").get("data") or {})
+                 .get("attributes") or {}).get("externalBuildState")
+        print(f"External testing: {state}", flush=True)
+        if state in ("BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
+            break
+        if state in ("BETA_REJECTED", "EXPIRED", "MISSING_EXPORT_COMPLIANCE", "PROCESSING_EXCEPTION"):
+            sys.exit(f"Not for external testers: {state}.")
+        if time.time() > deadline:
+            sys.exit("Still in beta review after 30 minutes: run the workflow with hand_out once "
+                     "Apple approved it, to add it to the group.")
+        time.sleep(30)
+
+    for group in groups:
+        api.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
+                 {"data": [{"type": "builds", "id": build}]})
+        print(f"Added to the group {group['attributes'].get('name')}.", flush=True)
 
 
 def apple_said(answer):

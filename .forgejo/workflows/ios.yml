@@ -223,12 +223,12 @@ jobs:
               -exec tail -n 40 {} \; 2>/dev/null; exit 1; }
 
       # The build to the external testers (the group "void"), with the
-      # commits since the build before as "What to Test", and beta review
-      # asked for. Apple processes the build first (minutes, up to half an
-      # hour): this step waits for it.
+      # commits since the build before as "What to Test": Apple processes
+      # it, beta review approves it (minutes each, mostly), and this step
+      # waits for both (ios/testflight.py).
       - name: Hand the build to the testers
         if: ${{ inputs.testflight }}
-        timeout-minutes: 50
+        timeout-minutes: 80
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

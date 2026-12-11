@@ -156,7 +156,11 @@ App Store Connect API key's file, with the Admin role), `CI_KEYCHAIN_PASSWORD`.
 After the upload, `ios/testflight.py` waits until Apple has processed the
 build, writes its "What to Test" (the subjects of the commits that touch
 the app since the build before; a release's commit is its `CHANGELOG.md`
-section), adds it to the external group "void" and asks for beta review.
+section) and asks for beta review. Once Apple approved it (minutes,
+mostly; until then App Store Connect refuses it with a 404 about the
+build), it adds it to the external group "void" (there is an internal
+"void" too, which gets every build by itself). Started by hand with
+"hand_out", the workflow does only this, for the newest build.
 Each build's notes end with "Built from" and its commit: that is where
 the next build's notes start (before there is one, after the last release
 tag).
