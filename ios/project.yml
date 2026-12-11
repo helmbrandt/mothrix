@@ -5,7 +5,8 @@ options:
   bundleIdPrefix: de.tmrk
   deploymentTarget:
     iOS: "26.0"
-# The version is Cargo.toml's: build-rust.sh writes it there.
+# The version is Cargo.toml's: build-rust.sh writes it there, and each
+# target's Info.plist takes it (CFBundleShortVersionString).
 configFiles:
   Debug: build/Version.xcconfig
   Release: build/Version.xcconfig
@@ -45,6 +46,11 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: mothrix
+        # The version from Cargo.toml (MARKETING_VERSION, build/Version.xcconfig)
+        # and the build number (CURRENT_PROJECT_VERSION): XcodeGen writes
+        # "1.0" and "1" otherwise, which App Store Connect then shows.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # The theme's night with the logo, before the app draws itself.
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -89,6 +95,11 @@ targets:
       path: NSE/Info.plist
       properties:
         CFBundleDisplayName: mothrix
+        # The version from Cargo.toml (MARKETING_VERSION, build/Version.xcconfig)
+        # and the build number (CURRENT_PROJECT_VERSION): XcodeGen writes
+        # "1.0" and "1" otherwise, which App Store Connect then shows.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
@@ -116,6 +127,11 @@ targets:
       path: Share/Info.plist
       properties:
         CFBundleDisplayName: mothrix
+        # The version from Cargo.toml (MARKETING_VERSION, build/Version.xcconfig)
+        # and the build number (CURRENT_PROJECT_VERSION): XcodeGen writes
+        # "1.0" and "1" otherwise, which App Store Connect then shows.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
