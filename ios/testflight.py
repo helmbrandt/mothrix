@@ -327,6 +327,10 @@ def main():
     if not groups:
         sys.exit(f"No external TestFlight group called {env['GROUP']}.")
     failed = []
+    detail = api.get(f"/builds/{build}/buildBetaDetail").get("data") or {}
+    a = detail.get("attributes") or {}
+    print(f"TestFlight state: internal {a.get('internalBuildState')}, external {a.get('externalBuildState')}",
+          flush=True)
     # From the group's side, and else from the build's (as fastlane does
     # it): one has answered 404 for a build the API had just listed.
     for group in groups:
