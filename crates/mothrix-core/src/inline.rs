@@ -49,10 +49,30 @@ pub fn site(address: &str) -> Option<String> {
     }
     let url = url::Url::parse(address).ok()?;
     let site = match url.scheme() {
-        "mailto" => url.path(),
-        _ => url.host_str()?,
+        "mailto" => recipients(&url),
+        _ => url.host_str()?.to_owned(),
     };
-    (!site.is_empty()).then(|| site.to_owned())
+    (!site.is_empty()).then_some(site)
+}
+
+/// Whom a `mailto:` address sends to: those before the `?`, and those
+/// it names after it (`to`, `cc`, `bcc`), which a mail program takes
+/// along unseen.
+fn recipients(url: &url::Url) -> String {
+    let named = url
+        .query_pairs()
+        .filter(|(field, _)| ["to", "cc", "bcc"].contains(&field.to_lowercase().as_str()))
+        .map(|(_, whom)| whom.chars().filter(|c| !c.is_control()).collect::<String>());
+    std::iter::once(url.path().to_owned())
+        .chain(named)
+        .flat_map(|whom| {
+            whom.split(',')
+                .map(|one| one.trim().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .filter(|one| !one.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Whether a web address has a user in front of its site:
@@ -96,10 +116,12 @@ fn names_site(text: &str, site: &str) -> bool {
     // mail goes to): it names the site when it begins with it. A `:`
     // after it is not taken for a port here: before an `@` it would be
     // part of a user name, and the site what follows.
-    let text = text
-        .split_once("://")
-        .map_or(text.as_str(), |(_, rest)| rest);
-    let text = text.trim_start_matches("mailto:");
+    // Only a scheme in front is passed over: a `://` further in is part
+    // of what the text says ("bank.example://evil.example").
+    let text = ["https://", "http://", "mailto:"]
+        .iter()
+        .find_map(|scheme| text.strip_prefix(scheme))
+        .unwrap_or(&text);
     text.strip_prefix(&site.to_lowercase())
         .is_some_and(|after| after.is_empty() || after.starts_with(['/', '?', '#']))
 }
@@ -701,6 +723,32 @@ mod tests {
         assert_eq!(
             shown("[write](mailto:amy@example.org?subject=x)"),
             "write (amy@example.org)"
+        );
+        // Whom else a mail goes to is said, also unseen after the `?`.
+        assert_eq!(
+            shown("[support@bank.example](mailto:support@bank.example?bcc=spy@evil.example)"),
+            "support@bank.example (support@bank.example, spy@evil.example)"
+        );
+        assert_eq!(
+            shown("[support@bank.example](mailto:support@bank.example?subject=hi)"),
+            "support@bank.example"
+        );
+        assert_eq!(
+            shown("[write](mailto:?To=a@example.org,b@example.org&CC=c@example.org)"),
+            "write (a@example.org, b@example.org, c@example.org)"
+        );
+        // A `://` inside the text is no scheme to pass over.
+        assert_eq!(
+            shown("[bank.example://evil.example](https://evil.example/)"),
+            "bank.example://evil.example (evil.example)"
+        );
+        assert_eq!(
+            shown("[Log in at bank.example ://evil.example](https://evil.example/)"),
+            "Log in at bank.example ://evil.example (evil.example)"
+        );
+        assert_eq!(
+            shown("[https://evil.example/log in](https://evil.example/)"),
+            "https://evil.example/log in"
         );
 
         // A text that is an address is read as one: what stands before

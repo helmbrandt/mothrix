@@ -112,7 +112,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Link previews (title and summary), off by default: your homeserver
   fetches the pages and so learns the links; never in encrypted rooms
 - A link with a name shows the site it leads to after it: `the menu
-  (food.example)`
+  (food.example)`; a mail link whom the mail goes to, also those named
+  after its `?` (`cc`, `bcc`)
 - Opening an attachment hands pictures, sound, video and documents to the
   desktop's program for them; anything else (programs, scripts, web
   pages, and what is called like sound but does not begin like it) is
