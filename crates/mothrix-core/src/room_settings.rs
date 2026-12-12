@@ -75,6 +75,9 @@ impl History {
     }
 }
 
+/// In front of a permission's name in its row's key (`level:kick`).
+const LEVEL: &str = "level:";
+
 /// What a level is needed for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -440,7 +443,9 @@ impl RoomSettings {
             let choices = self.permission_choices(permission);
             let now = self.level(permission);
             rows.push(Row {
-                key: name(&permission),
+                // Its own kind of key: "encryption" is also the row
+                // that turns encryption on.
+                key: format!("{LEVEL}{}", name(&permission)),
                 label: permission.label().into(),
                 value: self.who(permission, now),
                 choices: if choices.len() > 1 {
@@ -459,7 +464,8 @@ impl RoomSettings {
         }
         // Neither encryption itself nor the level that turns it on.
         if !features.encryption {
-            rows.retain(|row| row.key != "encryption");
+            let level = format!("{LEVEL}encryption");
+            rows.retain(|row| row.key != "encryption" && row.key != level);
         }
         rows
     }
@@ -493,7 +499,7 @@ impl RoomSettings {
                 (value == "on" && !self.encrypted).then_some(Command::EnableEncryption { room_id })
             }
             _ => {
-                let permission: Permission = parse(key)?;
+                let permission: Permission = parse(key.strip_prefix(LEVEL)?)?;
                 let level: i64 = value.parse().ok()?;
                 (level != self.level(permission)).then_some(Command::SetPermission {
                     room_id,
@@ -619,7 +625,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["invite", "knock", "public"]
         );
-        let kick = rows.iter().find(|row| row.key == "kick").unwrap();
+        let kick = rows.iter().find(|row| row.key == "level:kick").unwrap();
         assert_eq!(kick.value, "moderators and up");
         assert_eq!(kick.choices.len(), 3);
         assert!(matches!(
@@ -627,7 +633,7 @@ mod tests {
             Some(Command::SetJoining { room_id, joining: Joining::Public }) if room_id == "!r"
         ));
         assert!(matches!(
-            admin.change("!r", "kick", "100", Features::ALL),
+            admin.change("!r", "level:kick", "100", Features::ALL),
             Some(Command::SetPermission {
                 permission: Permission::Kick,
                 level: 100,
@@ -638,9 +644,33 @@ mod tests {
             admin.change("!r", "encryption", "on", Features::ALL),
             Some(Command::EnableEncryption { .. })
         ));
+        // The level that turns encryption on is a row of its own, which
+        // the row that turns it on does not hide.
+        let level = rows
+            .iter()
+            .find(|row| row.key == "level:encryption")
+            .unwrap();
+        assert!(level.choices.len() > 1);
+        assert!(matches!(
+            admin.change("!r", "level:encryption", "50", Features::ALL),
+            Some(Command::SetPermission {
+                permission: Permission::Encryption,
+                level: 50,
+                ..
+            })
+        ));
         // What it is already, or what is not offered: nothing.
-        assert!(admin.change("!r", "kick", "50", Features::ALL).is_none());
-        assert!(admin.change("!r", "kick", "75", Features::ALL).is_none());
+        assert!(
+            admin
+                .change("!r", "level:kick", "50", Features::ALL)
+                .is_none()
+        );
+        assert!(
+            admin
+                .change("!r", "level:kick", "75", Features::ALL)
+                .is_none()
+        );
+        assert!(admin.change("!r", "kick", "100", Features::ALL).is_none());
         assert!(admin.change("!r", "flying", "on", Features::ALL).is_none());
         // A moderator is shown the values, and offered none.
         let moderator = settings(MODERATOR);
@@ -708,7 +738,7 @@ mod tests {
         let on = choice(&encryption, "on");
         assert!(on.ask && on.warning.unwrap().contains("cannot be turned off"));
         // Permissions: the level they need now is the current choice.
-        let kick = row(&admin, "kick");
+        let kick = row(&admin, "level:kick");
         assert!(choice(&kick, "50").current && !choice(&kick, "100").current);
         assert!(kick.choices.iter().all(|c| !c.ask && c.warning.is_none()));
         // What is already the room's warns of nothing.
@@ -756,7 +786,11 @@ mod tests {
                 .any(|row| row.key == "encryption")
         );
         let rows = admin.rows(Features::ISERV);
-        assert!(!rows.iter().any(|row| row.key == "encryption"));
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.key == "encryption" || row.key == "level:encryption")
+        );
         assert!(rows.iter().any(|row| row.key == "joining"));
         assert!(
             admin
