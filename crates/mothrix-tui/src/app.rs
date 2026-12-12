@@ -2071,6 +2071,12 @@ impl App {
     /// A command line (`text`, as it was in the box, which is empty
     /// now): `/name argument`.
     fn run_command(&mut self, text: &str, name: &str, argument: &str, commands: &mut Vec<Command>) {
+        // `/recover` in whatever case it is typed, as core reads it
+        // (`Composed::holds_secret`): its key is not put back in the box.
+        let name = match name.eq_ignore_ascii_case("recover") {
+            true => "recover",
+            false => name,
+        };
         // What the account's server does not have (IServ mode).
         let features = self.state.features(self.active_account());
         let offered = match name {
@@ -3445,6 +3451,18 @@ mod tests {
         app.state.prefs.typing_notices = false;
         type_text(&mut app, "quiet");
         assert!(app.take_commands().is_empty());
+    }
+
+    #[test]
+    fn recover_is_read_in_whatever_case_it_is_typed() {
+        let mut app = chat();
+        type_text(&mut app, "/Recover EsTc 1234");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(&commands[..], [Command::Recover(key)] if key == "EsTc 1234"),
+            "{commands:?}"
+        );
+        assert_eq!(app.composer.text(), "");
     }
 
     #[test]

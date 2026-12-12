@@ -262,6 +262,11 @@ pub fn canonical(spec: &str) -> Option<String> {
     if key == " " {
         key = "space".to_owned();
     }
+    // Shift+Tab is a key of its own to the terminal (crossterm's
+    // BackTab, which it reports with Shift or without).
+    if key == "backtab" || (key == "tab" && shift) {
+        (key, shift) = ("backtab".to_owned(), false);
+    }
     let mut out = String::new();
     for (on, name) in [(ctrl, "ctrl+"), (alt, "alt+"), (shift, "shift+")] {
         if on {
@@ -451,6 +456,14 @@ mod tests {
         assert_eq!(canonical("space").as_deref(), Some("space"));
         assert_eq!(canonical("f13"), None);
         assert_eq!(canonical("hyper+x"), None);
+        // Shift+Tab is the terminal's BackTab, whatever it is called.
+        for spec in ["shift+tab", "Shift+Tab", "backtab", "shift+backtab"] {
+            assert_eq!(canonical(spec).as_deref(), Some("backtab"), "{spec}");
+        }
+        assert_eq!(canonical("ctrl+shift+tab").as_deref(), Some("ctrl+backtab"));
+        // And it keeps what it does.
+        let search = named("search").unwrap();
+        assert!(refused(search, "backtab").is_some());
     }
 
     #[test]

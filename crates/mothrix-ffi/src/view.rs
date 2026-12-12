@@ -1623,17 +1623,23 @@ impl View {
     /// to be put right (or sent with `//`).
     fn command(&mut self, text: &str, name: &str, argument: &str) -> Vec<Command> {
         let key = argument.trim();
-        if name == "recover" && !key.is_empty() && !self.state.active_features(None).encryption {
+        // In whatever case it is typed, as core reads it
+        // (`Composed::holds_secret`).
+        let recover = name.eq_ignore_ascii_case("recover");
+        if recover && !key.is_empty() && !self.state.active_features(None).encryption {
             // Nothing of the key is given back: it would stay on the screen.
             self.notice(features::NOT_ON_ISERV);
             return Vec::new();
         }
-        if name == "recover" && !key.is_empty() {
+        if recover && !key.is_empty() {
             self.notice("Checking the recovery key…");
             return vec![Command::Recover(key.to_owned())];
         }
         // Never a word of what may be a recovery key on the screen.
-        self.notice(match name.starts_with("recover") {
+        let begins_recover = name
+            .get(..7)
+            .is_some_and(|start| start.eq_ignore_ascii_case("recover"));
+        self.notice(match begins_recover {
             true => "Which recovery key? /recover KEY".to_owned(),
             false => "No such command here (a message that starts with a slash: type //). \
                       There are: /me, /recover."
@@ -4074,6 +4080,8 @@ mod tests {
         recover(&mut view, send("/recover EsTc 1234"), &place("!a", None));
         recover(&mut view, send("  /recover EsTc 1234 "), &place("!a", None));
         recover(&mut view, reply("/recover EsTc 1234"), &place("!a", None));
+        // In whatever case, as core keeps it from the drafts.
+        recover(&mut view, send("/Recover EsTc 1234"), &place("!a", None));
         recover(
             &mut view,
             send("/recover EsTc 1234"),

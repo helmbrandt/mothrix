@@ -244,6 +244,10 @@ pub fn parse_key(spec: &str) -> Option<KeyEvent> {
 /// A character carries its own Shift: `shift+g` is `G`. With Ctrl or Alt
 /// terminals differ in the case they send, so it is lower case there.
 fn normal(mut key: KeyEvent) -> KeyEvent {
+    // Shift+Tab is BackTab, which terminals send with Shift or without.
+    if key.code == KeyCode::BackTab {
+        key.modifiers.remove(KeyModifiers::SHIFT);
+    }
     if let KeyCode::Char(c) = key.code {
         if key
             .modifiers
@@ -502,6 +506,17 @@ mod tests {
             &KeyEvent::new(KeyCode::Char('K'), KeyModifiers::CONTROL)
         ));
         assert!(!same(&key("alt+left"), &key("alt+shift+left")));
+        assert!(same(
+            &key("ctrl+shift+tab"),
+            &KeyEvent::new(
+                KeyCode::BackTab,
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT
+            )
+        ));
+        assert_eq!(
+            spec(&KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+            "backtab"
+        );
         for written in [
             "ctrl+k",
             "alt+shift+left",
