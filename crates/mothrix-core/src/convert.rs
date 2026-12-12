@@ -62,7 +62,9 @@ fn embedded_summary(event: &EmbeddedEvent, names: &Names) -> (String, String) {
     let name = match &event.sender_profile {
         TimelineDetails::Ready(profile) => profile
             .display_name
-            .clone()
+            .as_deref()
+            .map(as_a_name)
+            .filter(|name| !name.is_empty())
             .unwrap_or_else(|| name_for(&sender, names)),
         _ => name_for(&sender, names),
     };
@@ -407,6 +409,7 @@ pub fn convert(
         TimelineItemContent::MembershipChange(change) => {
             let target = change
                 .display_name()
+                .map(|name| as_a_name(&name))
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| name_for(change.user_id().as_str(), names));
             out.kind = ItemKind::State;
@@ -434,7 +437,10 @@ pub fn convert(
         TimelineItemContent::ProfileChange(change) => {
             out.kind = ItemKind::State;
             out.body = match change.displayname_change() {
-                Some(names_change) => match (&names_change.old, &names_change.new) {
+                Some(names_change) => match (
+                    names_change.old.as_deref().map(as_a_name),
+                    names_change.new.as_deref().map(as_a_name),
+                ) {
                     (Some(old), Some(new)) => format!("{old} is now {new}"),
                     (None, Some(new)) => format!("{sender_name} set their name to {new}"),
                     _ => format!("{sender_name} removed their display name"),

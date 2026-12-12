@@ -34,6 +34,8 @@ use matrix_sdk_ui::notification_client::{
 };
 use serde_json::json;
 
+use crate::message::one_line;
+
 /// Where pushes for one device go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -172,9 +174,9 @@ pub async fn notification(
     else {
         return Ok(None);
     };
-    let sender = item
-        .sender_display_name
-        .clone()
+    let sender = (item.sender_display_name.as_deref())
+        .map(crate::convert::as_a_name)
+        .filter(|name| !name.is_empty())
         .unwrap_or_else(|| item.event.sender().localpart().to_owned());
     let body = match &item.event {
         NotificationEvent::Timeline(event) => describe(event),
@@ -199,43 +201,40 @@ fn describe(event: &AnySyncTimelineEvent) -> String {
     match event {
         AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
             match &message.content.msgtype {
-                MessageType::Text(text) => without_quote(&text.body),
-                MessageType::Notice(text) => without_quote(&text.body),
-                MessageType::Emote(text) => format!("* {}", text.body),
+                MessageType::Text(text) => one_line(&text.body),
+                MessageType::Notice(text) => one_line(&text.body),
+                MessageType::Emote(text) => format!("* {}", one_line(&text.body)),
                 MessageType::Image(_) => "sent a picture".to_owned(),
                 MessageType::Video(_) => "sent a video".to_owned(),
                 MessageType::Audio(_) => "sent a voice message".to_owned(),
-                MessageType::File(file) => format!("sent a file: {}", file.body),
+                MessageType::File(file) => format!("sent a file: {}", one_line(&file.body)),
                 MessageType::Location(_) => "shared a location".to_owned(),
-                other => without_quote(other.body()),
+                other => one_line(other.body()),
             }
         }
         AnySyncMessageLikeEvent::Reaction(SyncMessageLikeEvent::Original(reaction)) => {
             format!("reacted {}", reaction.content.relates_to.key)
         }
         AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(poll)) => {
-            format!("Poll: {}", poll.content.poll_start().question.text)
+            format!(
+                "Poll: {}",
+                one_line(&poll.content.poll_start().question.text)
+            )
         }
         AnySyncMessageLikeEvent::PollStart(SyncMessageLikeEvent::Original(poll)) => {
             format!(
                 "Poll: {}",
-                poll.content
-                    .poll
-                    .question
-                    .text
-                    .find_plain()
-                    .unwrap_or_default()
+                one_line(
+                    poll.content
+                        .poll
+                        .question
+                        .text
+                        .find_plain()
+                        .unwrap_or_default()
+                )
             )
         }
         _ => String::new(),
-    }
-}
-
-/// A reply's text without the quote older clients put in front of it.
-fn without_quote(body: &str) -> String {
-    match crate::convert::reply_fallback(body) {
-        Some(reply) => reply.rest.to_owned(),
-        None => body.to_owned(),
     }
 }
 
@@ -271,14 +270,27 @@ mod tests {
         assert_eq!(data["default_payload"]["mothrix_profile"], "work");
     }
 
+    fn described(content: serde_json::Value) -> String {
+        let event = serde_json::json!({
+            "type": "m.room.message", "event_id": "$1", "sender": "@amy:example.org",
+            "origin_server_ts": 1, "content": content,
+        });
+        describe(&serde_json::from_value(event).unwrap())
+    }
+
     #[test]
-    fn a_reply_is_shown_without_the_quote_in_front() {
+    fn a_message_is_one_line_without_the_quote_in_front() {
+        let text = |body: &str| described(serde_json::json!({"msgtype": "m.text", "body": body}));
         assert_eq!(
-            without_quote("> <@amy:example.org> Lunch?\n\nYes, at noon"),
+            text("> <@amy:example.org> Lunch?\n\nYes, at noon"),
             "Yes, at noon"
         );
-        assert_eq!(without_quote("> just a quote"), "> just a quote");
-        assert_eq!(without_quote("plain"), "plain");
+        assert_eq!(text("plain"), "plain");
+        assert_eq!(text("# Plan\n\n```\ncode\n```\nend"), "Plan code end");
+        let file = described(serde_json::json!({
+            "msgtype": "m.file", "body": "Notes\nfor **today**", "url": "mxc://x.org/a",
+        }));
+        assert_eq!(file, "sent a file: Notes for today");
     }
 
     #[test]

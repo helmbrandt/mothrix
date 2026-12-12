@@ -1108,14 +1108,17 @@ fn latest_text(content: &TimelineItemContent) -> Option<String> {
             MessageType::Image(_) => "Photo".to_owned(),
             MessageType::Video(_) => "Video".to_owned(),
             MessageType::Audio(_) => "Audio".to_owned(),
-            MessageType::File(_) => format!("File: {body}"),
+            MessageType::File(_) => format!("File: {}", crate::message::one_line(body)),
             MessageType::Location(_) => "Location".to_owned(),
             MessageType::Emote(_) => format!("* {}", words()),
             _ => words(),
         });
     }
     if let Some(poll) = content.as_poll() {
-        return Some(format!("Poll: {}", poll.results().question));
+        return Some(format!(
+            "Poll: {}",
+            crate::message::one_line(&poll.results().question)
+        ));
     }
     match &content.as_msglike()?.kind {
         MsgLikeKind::Sticker(_) => Some("Sticker".to_owned()),
@@ -1135,7 +1138,9 @@ async fn latest_of(room: &Room) -> Option<Latest> {
     let name = |sender: &UserId, profile: &TimelineDetails<Profile>| match profile {
         TimelineDetails::Ready(profile) => profile
             .display_name
-            .clone()
+            .as_deref()
+            .map(convert::as_a_name)
+            .filter(|name| !name.is_empty())
             .unwrap_or_else(|| sender.localpart().to_owned()),
         // A profile that is not there yet: the name part of the id.
         _ => sender.localpart().to_owned(),
