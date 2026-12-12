@@ -1173,6 +1173,11 @@ impl App {
     fn on_bar(&mut self, action: BarAction, commands: &mut Vec<Command>) {
         let Some(item) = self.selected_item().cloned() else {
             self.clear_selection();
+            // No message is selected (it was deleted, the newest were
+            // shown): Esc still leads back to the message box.
+            if action == BarAction::Cancel {
+                self.focus = Focus::Composer;
+            }
             return;
         };
         // Keys and old clicks reach here for every message: only what the
@@ -3096,6 +3101,20 @@ mod tests {
         ]));
         assert!(matches!(&app.take_commands()[..], [Command::Open(id)] if id == "!c"));
         assert_eq!(app.composer.text(), "draft");
+    }
+
+    #[test]
+    fn esc_leads_back_to_the_message_box_also_with_no_message_selected() {
+        let mut app = chat();
+        app.focus = Focus::Timeline;
+        app.on_event(key(KeyCode::Up));
+        assert!(app.selected.is_some());
+        // Back to the newest: nothing is selected, the keys stay here.
+        app.on_event(key(KeyCode::Char('G')));
+        assert!(app.selected.is_none());
+        assert_eq!(app.focus, Focus::Timeline);
+        app.on_event(key(KeyCode::Esc));
+        assert_eq!(app.focus, Focus::Composer);
     }
 
     #[test]
