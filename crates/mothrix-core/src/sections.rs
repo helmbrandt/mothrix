@@ -225,6 +225,16 @@ fn can_be_named(name: &str) -> bool {
         && !BUILT_IN.contains(&parts[0].to_uppercase().as_str())
 }
 
+/// A section's name without what a screen would obey rather than show
+/// (control characters, bidi overrides: [`crate::message::obeyed`]), as
+/// it is typed and as an account stores it, so that every front end gets
+/// a plain name.
+fn plain_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !crate::message::obeyed(*c))
+        .collect()
+}
+
 /// Titles of the room list's built-in sections; own sections cannot take
 /// them.
 pub const BUILT_IN: [&str; 6] = [
@@ -304,7 +314,8 @@ impl OwnSections {
         // One section of a name (a config written by hand can have two):
         // the later one's rooms join the first.
         let mut once: Vec<Section> = Vec::with_capacity(sections.len());
-        for section in sections {
+        for mut section in sections {
+            section.name = plain_name(&section.name);
             match once.iter_mut().find(|known| known.name == section.name) {
                 Some(known) => known.rooms.extend(section.rooms),
                 None => once.push(section),
@@ -504,6 +515,7 @@ impl OwnSections {
     /// than the one at `except` has it already; the error says what is
     /// wrong with it.
     fn clean_name(&self, typed: &str, except: Option<usize>) -> Result<(String, bool), String> {
+        let typed = &plain_name(typed);
         let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
         let find = |name: &str| {
             self.0
@@ -792,11 +804,12 @@ impl Sync {
         let stored = stored.map(|theirs| {
             theirs
                 .into_iter()
-                .filter(|section| can_be_named(&section.name))
                 .map(|mut section| {
+                    section.name = plain_name(&section.name);
                     section.rooms.retain(|id| id.starts_with('!'));
                     section
                 })
+                .filter(|section| can_be_named(&section.name))
                 .collect::<Vec<_>>()
         });
         let changed = match &stored {
@@ -1605,6 +1618,26 @@ mod tests {
             sync.to_send(&sections, &prefixes(), 0, 0),
             Some((1, tidy.to_vec()))
         );
+    }
+
+    #[test]
+    fn section_names_lose_what_a_screen_would_obey() {
+        // As an account stores them.
+        let mut sync = Sync::default();
+        let mut sections = OwnSections::default();
+        let stored = vec![
+            section("Wo\u{202e}rk\n\u{1b}[2J", &["!a"]),
+            section("\u{7}", &["!b"]),
+        ];
+        assert!(sync.heard(&mut sections, &prefixes(), 0, Some(stored)));
+        assert_eq!(sections[..], [section("Work[2J", &["!a"])]);
+        // As typed.
+        sections.assign("!c", Some("\u{2066}Team\u{2069}")).unwrap();
+        assert_eq!(names(&sections), ["Work[2J", "Team"]);
+        assert!(sections.assign("!c", Some("\u{1b}")).is_err());
+        // As the config file has them.
+        let kept = OwnSections::new(vec![section("Home\r", &["!d"])]);
+        assert_eq!(names(&kept), ["Home"]);
     }
 
     fn names(sections: &OwnSections) -> Vec<&str> {

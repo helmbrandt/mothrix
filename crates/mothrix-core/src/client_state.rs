@@ -370,6 +370,30 @@ impl ClientState {
         Ok(name)
     }
 
+    /// The names of the own sections, to tell afterwards which went
+    /// ([`Self::sections_gone`]).
+    pub(crate) fn section_names(&self) -> Vec<String> {
+        self.sections
+            .iter()
+            .map(|section| section.name.clone())
+            .collect()
+    }
+
+    /// Of the own sections called `before`, those that went by
+    /// themselves (their last room moved out or gone, here or on
+    /// another device) take what is kept of them beside along, as one
+    /// removed does: their fold state and the unread view's pick. A new
+    /// section of such a name starts as new.
+    pub(crate) fn sections_gone(&mut self, before: &[String]) {
+        for name in before {
+            if !self.sections.iter().any(|section| section.name == *name) {
+                self.folded.forget_section(name, &self.accounts);
+                self.prefs.section_removed(name);
+                self.config_dirty = true;
+            }
+        }
+    }
+
     /// Take the own section `name` away, with its subsections; their rooms
     /// go back to the general list.
     pub fn remove_section(&mut self, name: &str) {
@@ -532,8 +556,10 @@ impl ClientState {
     /// sign-in.) Returns whether there was anything.
     pub fn forget_profile(&mut self, profile: &str) -> bool {
         let prefixes = [crate::accounts::prefix_for(profile)];
+        let before = self.section_names();
         let config =
             self.sections.forget_account(&prefixes, 0) | self.folded.forget_profile(profile);
+        self.sections_gone(&before);
         let drafts = self.drafts.forget_profile(profile);
         self.config_dirty |= config;
         self.drafts_dirty |= drafts;

@@ -718,6 +718,7 @@ impl Accounts {
         match update {
             Update::Sections(told) => {
                 let prefixes = self.prefixes();
+                let before = app.state().section_names();
                 let heard = self.slots[account].sections.said(
                     &mut app.state_mut().sections,
                     &prefixes,
@@ -725,6 +726,7 @@ impl Accounts {
                     told,
                 );
                 if heard.changed {
+                    app.state_mut().sections_gone(&before);
                     app.state_mut().config_dirty = true;
                 }
                 // Said, since from here on this account's other devices

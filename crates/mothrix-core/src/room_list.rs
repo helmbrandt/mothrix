@@ -101,7 +101,9 @@ impl ClientState {
         room: &str,
         name: Option<&str>,
     ) -> Result<Option<&'static str>, String> {
+        let before = self.section_names();
         self.sections.assign(room, name)?;
+        self.sections_gone(&before);
         self.config_dirty = true;
         let into_one = name.is_some_and(|name| !name.trim().is_empty());
         if into_one && !self.prefs.mixed_list {
@@ -405,6 +407,27 @@ mod tests {
             crate::features::Features::ISERV
         );
         assert_eq!(state.room_features("!a"), crate::features::Features::ALL);
+    }
+
+    #[test]
+    fn a_section_that_goes_with_its_last_room_takes_its_fold_and_unread_pick_along() {
+        let mut state = state();
+        state.put_into_section("!x", Some("Solo")).unwrap();
+        state.keep_section_unread("Solo", true);
+        assert!(state.fold("Solo"));
+        // Its only room moves out: it goes, and so does what was kept of it.
+        state.put_into_section("!x", Some("Team")).unwrap();
+        assert!(state.prefs.unread_sections.is_empty());
+        assert!(state.folded.is_empty());
+        // Team keeps its own.
+        assert!(state.fold("Team"));
+        state.put_into_section("!x", Some("Solo")).unwrap();
+        assert_eq!(state.folded.keys(), ["Team"]);
+        // A new section of the old name starts unfolded, out of the
+        // unread view.
+        let lines = state.sidebar("").lines();
+        let solo = lines.iter().find(|line| line.label == "Solo").unwrap();
+        assert!(!solo.folded);
     }
 
     #[test]
