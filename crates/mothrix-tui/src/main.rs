@@ -133,7 +133,8 @@ Usage:
                                         without a keyboard: sync that long, print
                                         the screen as text and end. --room names
                                         the room to open, or a part of its name
-                                        that no other has (else the first one);
+                                        that no other has (else none opens,
+                                        unless there is only one room);
                                         --say (only with --room) SENDS its text
                                         there as a message (\"keys:...\" presses
                                         keys instead); --size is the screen's
@@ -223,9 +224,7 @@ struct Args {
 }
 
 /// The profile name after `--profile`, if it can be one.
-fn profile_value(
-    args: &mut std::iter::Peekable<std::iter::Skip<std::env::Args>>,
-) -> Result<String> {
+fn profile_value(args: &mut impl Iterator<Item = String>) -> Result<String> {
     let name = args.next().context("--profile needs a value")?;
     if !mothrix_core::accounts::valid_profile(&name) {
         bail!("'{name}' cannot be used as a profile name");
@@ -234,12 +233,22 @@ fn profile_value(
 }
 
 fn parse_args() -> Result<Option<Args>> {
-    let mut args = std::env::args().skip(1).peekable();
+    parse(std::env::args().skip(1))
+}
+
+/// The arguments (without the program's name); `None`: nothing to run
+/// (the help or the version was printed).
+fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>> {
+    let mut args = args.peekable();
     let mut profile = None;
     let mut mode = Mode::Run;
-    let value = |args: &mut std::iter::Peekable<std::iter::Skip<std::env::Args>>, flag: &str| {
+    // What only snapshot mode takes, before or after `--snapshot`.
+    let mut snapshot_room = None;
+    let mut snapshot_say = None;
+    let mut snapshot_size = None;
+    fn value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String> {
         args.next().with_context(|| format!("{flag} needs a value"))
-    };
+    }
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -324,7 +333,10 @@ fn parse_args() -> Result<Option<Args>> {
                         pushkey: needed(pushkey, "--pushkey")?,
                         device_name: "mothrix pushers".to_owned(),
                         lang: "en".to_owned(),
-                        profile: "default".to_owned(),
+                        // The account the push is for: the one this
+                        // command adds it to (`--profile` came before, or
+                        // among the options above).
+                        profile: profile.clone().unwrap_or_else(|| "default".to_owned()),
                     }),
                     Some("remove") => PushersAction::Remove {
                         app_id: needed(app_id, "--app-id")?,
@@ -372,39 +384,54 @@ fn parse_args() -> Result<Option<Args>> {
                     height: 36,
                 };
             }
-            "--room" | "--say" | "--size" => {
-                let Mode::Snapshot {
-                    room,
-                    say,
-                    width,
-                    height,
-                    ..
-                } = &mut mode
-                else {
-                    bail!("{arg} only works together with --snapshot");
-                };
+            "--room" => snapshot_room = Some(value(&mut args, &arg)?),
+            "--say" => snapshot_say = Some(value(&mut args, &arg)?),
+            "--size" => {
                 let given = value(&mut args, &arg)?;
-                match arg.as_str() {
-                    "--room" => *room = Some(given),
-                    "--say" => *say = Some(given),
-                    _ => {
-                        let (w, h) = given.split_once('x').context("--size takes WIDTHxHEIGHT")?;
-                        *width = w.parse()?;
-                        *height = h.parse()?;
-                    }
-                }
+                let size = given
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .with_context(|| {
+                        format!(
+                            "--size takes WIDTHxHEIGHT in characters, like 100x30, not '{given}'"
+                        )
+                    })?;
+                snapshot_size = Some(size);
             }
             other => bail!("unknown argument '{other}' (try --help)"),
         }
     }
-    if let Mode::Snapshot { room, say, .. } = &mode {
-        said_into_a_named_room(room.as_deref(), say.as_deref())?;
+    let given = [
+        ("--room", snapshot_room.is_some()),
+        ("--say", snapshot_say.is_some()),
+        ("--size", snapshot_size.is_some()),
+    ];
+    match &mut mode {
+        Mode::Snapshot {
+            room,
+            say,
+            width,
+            height,
+            ..
+        } => {
+            *room = snapshot_room;
+            *say = snapshot_say;
+            if let Some(size) = snapshot_size {
+                (*width, *height) = size;
+            }
+            said_into_a_named_room(room.as_deref(), say.as_deref())?;
+        }
+        _ => {
+            if let Some((flag, _)) = given.iter().find(|(_, given)| *given) {
+                bail!("{flag} only works together with --snapshot");
+            }
+        }
     }
     Ok(Some(Args { profile, mode }))
 }
 
 /// `--say` sends a real message (or presses keys that can): only into a
-/// room that `--room` names. Without a name the first room of the list
+/// room that `--room` names. Without a name the only room there is
 /// would be opened, whichever that is today.
 fn said_into_a_named_room(room: Option<&str>, say: Option<&str>) -> Result<()> {
     let named = room.is_some_and(|room| room.split('>').all(|name| !name.trim().is_empty()));
@@ -1731,6 +1758,95 @@ fn script_keys(script: &str) -> std::collections::VecDeque<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parsed(args: &[&str]) -> Result<Args> {
+        parse(args.iter().map(|arg| (*arg).to_owned())).map(|args| args.expect("to run"))
+    }
+
+    #[test]
+    fn snapshot_options_go_before_or_after_snapshot_and_only_with_it() {
+        for args in [
+            &["--room", "lunch", "--size", "100x20", "--snapshot", "8"][..],
+            &["--snapshot", "8", "--room", "lunch", "--size", "100x20"],
+        ] {
+            let Mode::Snapshot {
+                seconds,
+                room,
+                width,
+                height,
+                ..
+            } = parsed(args).unwrap().mode
+            else {
+                panic!("not a snapshot: {args:?}");
+            };
+            assert_eq!((seconds, room.as_deref()), (8, Some("lunch")));
+            assert_eq!((width, height), (100, 20));
+        }
+        let refused = |args: &[&str]| parsed(args).err().map(|error| format!("{error:#}"));
+        assert!(
+            refused(&["--room", "lunch"])
+                .unwrap()
+                .contains("--snapshot")
+        );
+        assert!(
+            refused(&["--snapshot", "8", "--say", "hi"])
+                .unwrap()
+                .contains("--room")
+        );
+        let size = refused(&["--snapshot", "8", "--size", "100xabc"]).unwrap();
+        assert!(
+            size.contains("--size") && size.contains("100xabc"),
+            "{size}"
+        );
+    }
+
+    #[test]
+    fn a_pusher_added_for_a_profile_says_that_profile() {
+        for args in [
+            &[
+                "pushers",
+                "add",
+                "https://push",
+                "--app-id",
+                "a",
+                "--pushkey",
+                "k",
+                "--profile",
+                "work",
+            ][..],
+            &[
+                "--profile",
+                "work",
+                "pushers",
+                "add",
+                "https://push",
+                "--app-id",
+                "a",
+                "--pushkey",
+                "k",
+            ],
+        ] {
+            let Mode::Pushers(PushersAction::Add(target)) = parsed(args).unwrap().mode else {
+                panic!("not added: {args:?}");
+            };
+            assert_eq!(target.profile, "work");
+        }
+        let Mode::Pushers(PushersAction::Add(target)) = parsed(&[
+            "pushers",
+            "add",
+            "https://push",
+            "--app-id",
+            "a",
+            "--pushkey",
+            "k",
+        ])
+        .unwrap()
+        .mode
+        else {
+            panic!("not added");
+        };
+        assert_eq!(target.profile, "default");
+    }
 
     #[test]
     fn say_is_refused_without_a_room_to_say_it_in() {
