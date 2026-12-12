@@ -204,14 +204,14 @@ fn hits_from_server(
 }
 
 async fn room_name(room: &Room) -> String {
-    match room.cached_display_name() {
+    crate::convert::as_a_name(&match room.cached_display_name() {
         Some(name) => name.to_string(),
         None => room
             .display_name()
             .await
             .map(|name| name.to_string())
             .unwrap_or_default(),
-    }
+    })
 }
 
 /// Search `query` in the room `only_room`, or in every joined room.

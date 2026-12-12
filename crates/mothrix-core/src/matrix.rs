@@ -1225,14 +1225,16 @@ async fn fetch_avatar(client: &Client, url: &MxcUri) -> Option<Vec<u8>> {
 }
 
 async fn room_entry(room: &Room) -> RoomEntry {
-    let name = match room.cached_display_name() {
+    // One line, of a length a name has, wherever it shows (the room list,
+    // notifications, the conversation's title).
+    let name = crate::convert::as_a_name(&match room.cached_display_name() {
         Some(name) => name.to_string(),
         None => room
             .display_name()
             .await
             .map(|name| name.to_string())
             .unwrap_or_default(),
-    };
+    });
     let server = room.unread_notification_counts();
     let (unread, mentions) = unread_counts(
         (room.num_unread_notifications(), room.num_unread_mentions()),
@@ -2758,7 +2760,7 @@ async fn account_command(
                 .context("could not forward the message")?;
             let name = target
                 .cached_display_name()
-                .map(|name| name.to_string())
+                .map(|name| crate::convert::as_a_name(&name.to_string()))
                 .unwrap_or_default();
             let _ = tx.send(Update::Notice(format!("Forwarded to {name}.")));
         }

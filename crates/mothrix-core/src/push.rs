@@ -183,7 +183,7 @@ pub async fn notification(
         NotificationEvent::Invite(_) => "invited you".to_owned(),
     };
     Ok(Some(Notification {
-        room_name: item.room_computed_display_name.clone(),
+        room_name: crate::convert::as_a_name(&item.room_computed_display_name),
         sender,
         body,
         direct: item.is_direct_message_room,

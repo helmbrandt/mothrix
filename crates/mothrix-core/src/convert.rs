@@ -42,9 +42,10 @@ pub fn name_for(user_id: &str, names: &Names) -> String {
 /// The most of a display name that is shown.
 const NAME_CHARS: usize = 64;
 
-/// A display name as it stands in a line: people choose them, and one of
-/// two thousand characters or of several lines would fill the screen
-/// wherever its owner is mentioned.
+/// A display name (a person's or a room's) as it stands in a line: people
+/// choose them, and one of two thousand characters or of several lines
+/// would fill the screen wherever its owner is mentioned or the room is
+/// listed.
 pub fn as_a_name(name: &str) -> String {
     let line = name.lines().find(|line| !line.trim().is_empty());
     let mut chars = line.unwrap_or_default().trim().chars();
@@ -454,7 +455,7 @@ pub fn convert(
                 match state.content() {
                     AnyOtherStateEventContentChange::RoomName(
                         StateEventContentChange::Original { content, .. },
-                    ) => format!("{sender_name} named the room {}", content.name),
+                    ) => format!("{sender_name} named the room {}", as_a_name(&content.name)),
                     AnyOtherStateEventContentChange::RoomTopic(
                         StateEventContentChange::Original { content, .. },
                     ) => format!(
@@ -725,6 +726,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_name_of_many_lines_or_chars_is_one_short_line() {
+        // A room's name, as anyone who may name it chose it.
+        assert_eq!(as_a_name("\n  Lunch  \nand more\n"), "Lunch");
+        let long = as_a_name(&"x".repeat(5000));
+        assert_eq!(long.chars().count(), NAME_CHARS + 1);
+        assert!(long.ends_with('…'));
+        assert_eq!(as_a_name(" \n "), "");
+    }
 
     #[test]
     fn a_quote_in_front_of_a_reply_is_taken_off_and_null_is_nothing() {
