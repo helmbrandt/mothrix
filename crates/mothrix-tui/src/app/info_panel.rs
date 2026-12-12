@@ -234,24 +234,29 @@ impl App {
         }
         let mut prefs = self.state.prefs.clone();
         let shown = columns(self.screen_width, &prefs);
-        match border {
+        // The width wanted, as far as this screen gives it, is set like any
+        // preference.
+        let (key, now, width) = match border {
             Border::List if shown.list == 0 => return,
             Border::List => {
+                let now = prefs.room_list_width;
                 prefs.room_list_width = x.clamp(LIST_WIDTHS.0, LIST_WIDTHS.1);
-                prefs.room_list_width = columns(self.screen_width, &prefs).list;
+                let width = columns(self.screen_width, &prefs).list;
+                ("room_list_width", now, width)
             }
             Border::Panel if shown.panel == 0 => return,
             Border::Panel => {
+                let now = prefs.info_panel_width;
                 prefs.info_panel_width = self
                     .screen_width
                     .saturating_sub(x)
                     .clamp(PANEL_WIDTHS.0, PANEL_WIDTHS.1);
-                prefs.info_panel_width = columns(self.screen_width, &prefs).panel;
+                let width = columns(self.screen_width, &prefs).panel;
+                ("info_panel_width", now, width)
             }
-        }
-        if prefs != self.state.prefs {
-            let before = std::mem::replace(&mut self.state.prefs, prefs);
-            self.state.prefs_changed(&before);
+        };
+        if width != now {
+            self.set_pref(key, width.into());
         }
     }
 }
