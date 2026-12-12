@@ -2097,12 +2097,17 @@ impl App {
                     info.mode = InfoMode::Confirm(InfoConfirm::Leave);
                 }
             }
-            "invite" | "dm" | "room" | "join" if argument.trim().is_empty() => {
+            "invite" | "dm" | "room" | "join" | "me" | "file" | "upload" | "recover"
+                if argument.trim().is_empty() =>
+            {
                 self.composer.set(&format!("/{name} "));
                 self.notice = Some(
                     match name {
                         "room" => "Give the new room a name: /room Book club",
                         "join" => "Which room? /join #name:server",
+                        "me" => "What are you doing? /me waves",
+                        "file" | "upload" => "Which file? /file ~/photo.jpg | a caption",
+                        "recover" => "Type your recovery key after /recover.",
                         _ => "Who? Like @name:server",
                     }
                     .to_owned(),
@@ -3152,6 +3157,26 @@ mod tests {
             ),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn a_command_without_what_it_needs_stays_in_the_box_with_how_it_goes() {
+        let mut app = chat();
+        for (typed, hint) in [
+            ("/me", "/me waves"),
+            ("/file  ", "Which file?"),
+            ("/upload", "Which file?"),
+            ("/recover", "recovery key"),
+        ] {
+            app.composer.set(typed);
+            let mut commands = Vec::new();
+            app.submit(&mut commands);
+            assert!(commands.is_empty(), "{typed}: {commands:?}");
+            let name = typed.trim();
+            assert_eq!(app.composer.text(), format!("{name} "));
+            let notice = app.notice.take().unwrap_or_default();
+            assert!(notice.contains(hint), "{typed}: {notice}");
+        }
     }
 
     #[test]
