@@ -362,9 +362,8 @@ impl App {
 
     /// Show rooms and people in one section, or in two.
     pub(crate) fn toggle_mixed_list(&mut self) {
-        self.state.prefs.mixed_list = !self.state.prefs.mixed_list;
-        self.sidebar_scroll = 0;
-        self.state.config_dirty = true;
+        let mixed = !self.state.prefs.mixed_list;
+        self.set_pref("mixed_list", mixed.into());
     }
 
     /// The rooms listed, in order: what is found for the filter

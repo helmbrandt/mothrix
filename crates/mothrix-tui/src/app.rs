@@ -1100,9 +1100,8 @@ impl App {
     }
 
     fn next_sort(&mut self) {
-        self.state.prefs.sort = self.state.prefs.sort.next();
-        self.state.config_dirty = true;
-        self.sidebar_scroll = 0;
+        let next = self.state.prefs.sort.next().label();
+        self.set_pref("sort", next.into());
     }
 
     // -- timeline -----------------------------------------------------------
