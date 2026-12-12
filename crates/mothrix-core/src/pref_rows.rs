@@ -199,7 +199,8 @@ pub const DEFS: &[Def] = &[
         // "Show Previews" for them.
         COMPUTERS,
     ),
-    def("spellcheck", "Spell check", None, WRITING, EVERYWHERE),
+    // The iPhone spells and corrects by itself, as its keyboard is set.
+    def("spellcheck", "Spell check", None, WRITING, COMPUTERS),
     def(
         "spell_languages",
         "Spelling languages",
@@ -835,6 +836,9 @@ mod tests {
                 .unwrap()
                 .value
         };
+        // Pinned rooms are in it unless switched off.
+        assert_eq!(value(&prefs), "also pinned");
+        prefs.unread_pinned = false;
         assert_eq!(value(&prefs), "only unread chats");
         prefs.unread_pinned = true;
         prefs.unread_sections = vec!["Family".into()];

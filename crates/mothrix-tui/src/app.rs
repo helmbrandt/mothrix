@@ -2954,6 +2954,7 @@ mod tests {
     #[test]
     fn rooms_of_a_space_are_listed_under_it_and_spaces_themselves_are_not() {
         let mut app = app();
+        app.state.prefs.spaces = true;
         let mut rooms = app.state.rooms.clone();
         rooms[0].space = "School".into(); // Lunch Club
         rooms[2].space = "School/Class 7b".into(); // Dev Chat

@@ -54,7 +54,7 @@ no settings until the file is put right.
 - switches (`true`/`false`): `notifications`, `notification_text` (a
   desktop notification says who wrote and the message's first line;
   `false`: only the room), `spellcheck`, `room_events`,
-  `mixed_list`, `spaces`, `typing_notices`, `read_receipts`,
+  `mixed_list`, `spaces` (off by default), `typing_notices`, `read_receipts`,
   `read_receipts_count` (only how many have read a message, "✓ read by
   12 people", not their names), `link_previews`, `updates` (look for a new release daily; see
   [updates.md](updates.md))
@@ -68,7 +68,7 @@ no settings until the file is put right.
 - `unread_only` (`true`: the room list shows the unread view, as it was
   left with `U` or `Alt+U`)
 - what the unread view lists besides what is unread, read or not:
-  `unread_pinned` (`true`: the pinned rooms) and `unread_sections`
+  `unread_pinned` (`true`, the default: the pinned rooms) and `unread_sections`
   (names of your own sections, like `["Work", "Family/Kids"]`; a section
   brings its subsections). Kept on this device only, unlike the sections
 - `spell_languages`, `languagetool_url`, `languagetool_languages`,

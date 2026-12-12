@@ -205,7 +205,9 @@ function PhoneField(props: { model: Composer; onSubmit: () => void; class: strin
       submitBehavior="newline"
       onSubmit={props.onSubmit}
       onChange={({ value }: { value: string }) => model.typed(value)}
-      autoCorrect={settings()?.prefs.spellcheck !== false}
+      // The iPhone's keyboard corrects as the system is set (no row of
+      // ours there); the desktop as the spell check setting says.
+      autoCorrect={!onDesktop() || settings()?.prefs.spellcheck !== false}
       onSelectionChange={(at: { start: number; end: number }) => model.selected(at)}
       onCompositionChange={({ composing: now, text: held }: { composing: boolean; text: string }) =>
         model.composed(now ? held : "")

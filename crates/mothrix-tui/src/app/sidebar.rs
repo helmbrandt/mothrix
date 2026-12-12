@@ -421,6 +421,8 @@ mod tests {
         work.label = "Work".into();
         app.state.accounts.push(work);
         app.state.prefs.mixed_list = true;
+        // The unread view keeps nothing until a test says so.
+        app.state.prefs.unread_pinned = false;
         app.state.sections = crate::sections::OwnSections::new(vec![
             Section {
                 name: "Team".into(),

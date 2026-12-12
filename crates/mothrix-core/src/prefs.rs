@@ -79,8 +79,8 @@ pub struct Prefs {
     /// Rooms and people in one sidebar section (default: two).
     #[serde(default)]
     pub mixed_list: bool,
-    /// Rooms of a space are listed under the space's name (default on).
-    #[serde(default = "default_true")]
+    /// Rooms of a space are listed under the space's name (default off).
+    #[serde(default)]
     pub spaces: bool,
     /// Tell rooms when you are writing (default on).
     #[serde(default = "default_true")]
@@ -130,9 +130,9 @@ pub struct Prefs {
     /// `update.rs`). GitHub then sees the address mothrix runs from.
     #[serde(default = "default_true")]
     pub updates: bool,
-    /// The unread view lists the pinned rooms too, read or not, above
-    /// what is unread (default off).
-    #[serde(default)]
+    /// The unread view lists the pinned rooms too, read or not, below
+    /// what is unread (default on).
+    #[serde(default = "default_true")]
     pub unread_pinned: bool,
     /// Own sections the unread view lists too, read or not, each with its
     /// subsections (by name, as on this device: what travels with the

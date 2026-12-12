@@ -5787,9 +5787,10 @@ mod tests {
                 .any(|room| room.id == "!b" && room.favourite)
         );
 
-        // The unread view folds only what it keeps (here nothing), is
-        // kept with the config, and its lines say that they neither fold
-        // nor move.
+        // The unread view folds only what it keeps (here nothing: not
+        // even the pinned rooms), is kept with the config, and its lines
+        // say that they neither fold nor move.
+        view.state.prefs.unread_pinned = false;
         view.take_effects();
         act(
             &mut view,
@@ -5833,7 +5834,8 @@ mod tests {
                 .map(|line| line.label.split(" · ").next().unwrap().to_owned())
                 .collect()
         };
-        assert_eq!(labels(&view), ["UNREAD", "!news"]);
+        // Pinned rooms are kept by default.
+        assert_eq!(labels(&view), ["UNREAD", "!news", "PINNED", "!pinned"]);
 
         // The app names the one preference it changes, in Rust's
         // spelling; the others stay as they are. A section goes into the

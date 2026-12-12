@@ -707,11 +707,11 @@
       "room_events": true,
       "room_list_width": 32,
       "sort": "recent",
-      "spaces": true,
+      "spaces": false,
       "spell_languages": [],
       "spellcheck": true,
       "typing_notices": true,
-      "unread_pinned": false,
+      "unread_pinned": true,
       "unread_sections": [],
       "updates": true
     },
@@ -797,18 +797,18 @@
         "kind": "switch",
         "label": "Spaces",
         "note": "The rooms of a space listed under its name.",
-        "on": true,
-        "value": "group the room list"
+        "on": false,
+        "value": "not used"
       },
       {
         "choices": [
           {
-            "current": true,
+            "current": false,
             "label": "only unread chats",
             "value": false
           },
           {
-            "current": false,
+            "current": true,
             "label": "also pinned rooms",
             "value": true
           }
@@ -818,7 +818,7 @@
         "kind": "choice",
         "label": "Unread view",
         "note": "Pinned rooms in it too, read or not. Own sections are picked for it in their own list.",
-        "value": "only unread chats"
+        "value": "also pinned"
       },
       {
         "group": "Messages",
@@ -928,15 +928,6 @@
         "key": "notifications",
         "kind": "switch",
         "label": "Notifications",
-        "note": null,
-        "on": true,
-        "value": "on"
-      },
-      {
-        "group": "Writing",
-        "key": "spellcheck",
-        "kind": "switch",
-        "label": "Spell check",
         "note": null,
         "on": true,
         "value": "on"

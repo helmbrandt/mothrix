@@ -89,11 +89,15 @@ mod tests {
                 && app.state.prefs.room_events
         );
         assert!(
-            app.state.prefs.spaces
+            app.state.prefs.unread_pinned
                 && app.state.prefs.typing_notices
                 && app.state.prefs.read_receipts
         );
-        assert!(!app.state.prefs.link_previews && !app.state.prefs.mixed_list);
+        assert!(
+            !app.state.prefs.link_previews
+                && !app.state.prefs.mixed_list
+                && !app.state.prefs.spaces
+        );
         assert_eq!(app.state.prefs.long_messages, 15);
     }
 
