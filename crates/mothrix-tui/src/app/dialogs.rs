@@ -318,7 +318,10 @@ impl App {
 
     pub(crate) fn open_section_manager(&mut self, at: usize) {
         if self.state.sections.is_empty() {
-            self.notice = Some("No sections yet: press g on a room to make one.".to_owned());
+            self.notice = Some(match self.keymap.short(crate::keys::Act::ToSection) {
+                Some(key) => format!("No sections yet: press {key} on a room to make one."),
+                None => "No sections yet: put a room into one from its menu.".to_owned(),
+            });
             return;
         }
         self.overlays.close::<SectionPicker>();
@@ -469,8 +472,10 @@ impl App {
             return;
         }
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // The key that opened it closes it again.
+        let again = self.keymap.is(crate::keys::Act::Sections, &key);
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q' | 'G') => self.overlays.close::<SectionManager>(),
+            KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<SectionManager>(),
             KeyCode::Up if shift => self.edit_section(SectionEdit::Up(cursor)),
             KeyCode::Down if shift => self.edit_section(SectionEdit::Down(cursor)),
             KeyCode::Char('K') => self.edit_section(SectionEdit::Up(cursor)),
@@ -484,6 +489,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('r') => self.edit_section(SectionEdit::Rename(cursor)),
             KeyCode::Delete | KeyCode::Char('d') => self.edit_section(SectionEdit::Delete(cursor)),
             KeyCode::Char('u') => self.edit_section(SectionEdit::Unread(cursor)),
+            _ if again => self.overlays.close::<SectionManager>(),
             _ => {}
         }
     }
@@ -534,8 +540,10 @@ impl App {
             }
             return;
         }
+        // The key that opened it closes it again.
+        let again = self.keymap.is(crate::keys::Act::ToSection, &key);
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q' | 'g') => self.overlays.close::<SectionPicker>(),
+            KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<SectionPicker>(),
             KeyCode::Up | KeyCode::Char('k') => {
                 picker.cursor = picker.cursor.checked_sub(1).unwrap_or(rows - 1);
                 picker.on = None;
@@ -552,6 +560,7 @@ impl App {
                     self.pick_section(row);
                 }
             }
+            _ if again => self.overlays.close::<SectionPicker>(),
             _ => {}
         }
     }
@@ -617,14 +626,14 @@ impl App {
     }
 
     pub(super) fn on_search_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // The key that opened it closes it again.
+        let again = self.keymap.is(crate::keys::Act::Search, &key);
         let Some(search) = self.overlays.get_mut::<Search>() else {
             return;
         };
         let count = search.hits.len();
         match key.code {
             KeyCode::Esc => self.overlays.close::<Search>(),
-            KeyCode::Char('f') if ctrl => self.overlays.close::<Search>(),
             KeyCode::Tab => {
                 let all = !search.all_chats;
                 self.set_search_scope(all);
@@ -647,6 +656,7 @@ impl App {
                     self.run_search(commands);
                 }
             }
+            _ if again => self.overlays.close::<Search>(),
             _ => {
                 search.input.edit(key);
             }

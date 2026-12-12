@@ -1628,6 +1628,14 @@ impl App {
         commands
     }
 
+    /// How a notice names the key of `act` (the user's, which can be
+    /// another than the built-in one), or `otherwise` where it has none.
+    pub(crate) fn key_for(&self, act: crate::keys::Act, otherwise: &str) -> String {
+        self.keymap
+            .short(act)
+            .unwrap_or_else(|| otherwise.to_owned())
+    }
+
     /// The emoji on the reaction bar: the user's favourites.
     pub fn quick_reactions(&self) -> Vec<String> {
         self.emoji_usage.favourites(9)
@@ -2205,8 +2213,9 @@ impl App {
                     .map(|(name, _, _)| format!("/{name}"))
                     .collect();
                 self.notice = Some(format!(
-                    "No such command (a message that starts with a slash: type //). There are: {}. Alt+H says what each does.",
-                    names.join(", ")
+                    "No such command (a message that starts with a slash: type //). There are: {}. {} says what each does.",
+                    names.join(", "),
+                    self.key_for(crate::keys::Act::Help, "/help"),
                 ));
             }
         }

@@ -54,14 +54,6 @@ const ROOM_INFO: &[(&str, &str)] = &[
         "settings: who may join, who reads the history, encryption, what each role may do",
     ),
     ("L", "leave the room"),
-    (
-        "Alt+I  Tab",
-        "beside the conversation: open or close it; Tab gives it the keys, Esc gives them back",
-    ),
-    (
-        "Alt+Shift+← →",
-        "move the border of the room list (of this panel, while it has the keys)",
-    ),
 ];
 
 const MESSAGE_BOX: &[(&str, &str)] = &[
@@ -84,10 +76,6 @@ const MESSAGE_BOX: &[(&str, &str)] = &[
     (
         "Esc",
         "stop replying or editing; else leave the thread, or go to the room list",
-    ),
-    (
-        "Alt+M or + format",
-        "format the word or line at the cursor (b bold, i italic, k code block …)",
     ),
 ];
 
@@ -164,12 +152,26 @@ impl App {
                 lines.push(entry(&keys, binding.does));
             }
         };
+        use crate::keys::Act;
+        // The keys of acts named among the fixed ones: the user's.
+        let label = |act| self.keymap.label(act);
+        let joined = |keys: &[String]| {
+            let keys: Vec<&str> = keys
+                .iter()
+                .map(String::as_str)
+                .filter(|keys| !keys.is_empty())
+                .collect();
+            keys.join("  ")
+        };
         lines.push(HelpLine::Section(Place::Everywhere.heading()));
         keys_of(&mut lines, Place::Everywhere);
-        lines.push(entry("Ctrl+C", "quit, as Ctrl+Q does"));
+        lines.push(match self.keymap.short(Act::Quit) {
+            Some(quit) => entry("Ctrl+C", &format!("quit, as {quit} does")),
+            None => entry("Ctrl+C", "quit"),
+        });
         lines.push(entry("Esc", "close a dialog"));
         lines.push(entry(
-            "Alt+S  Keys",
+            &format!("{}  Keys", self.key_for(Act::Settings, "/settings")),
             "give any of these keys another, or none",
         ));
         for (place, fixed) in [
@@ -181,14 +183,37 @@ impl App {
             lines.extend(fixed.iter().map(|(keys, what)| entry(keys, what)));
             keys_of(&mut lines, place);
         }
-        for (section, entries) in [
-            ("In the message box", MESSAGE_BOX),
-            ("In the room info", ROOM_INFO),
-            ("In the emoji picker", EMOJI_PICKER),
-            ("With the mouse", MOUSE),
+        let format = match self.keymap.short(Act::Format) {
+            Some(key) => format!("{key} or + format"),
+            None => "+ format".to_owned(),
+        };
+        let message_box = vec![entry(
+            &format,
+            "format the word or line at the cursor (b bold, i italic, k code block …)",
+        )];
+        let room_info = vec![
+            entry(
+                &joined(&[label(Act::RoomInfo), "Tab".to_owned()]),
+                "beside the conversation: open or close it; Tab gives it the keys, Esc gives them back",
+            ),
+            entry(
+                &joined(&[label(Act::BorderLeft), label(Act::BorderRight)]),
+                "move the border of the room list (of this panel, while it has the keys)",
+            ),
+        ];
+        for (section, entries, more) in [
+            ("In the message box", MESSAGE_BOX, message_box),
+            ("In the room info", ROOM_INFO, room_info),
+            ("In the emoji picker", EMOJI_PICKER, Vec::new()),
+            ("With the mouse", MOUSE, Vec::new()),
         ] {
             lines.push(HelpLine::Section(section));
             lines.extend(entries.iter().map(|(keys, what)| entry(keys, what)));
+            lines.extend(
+                more.into_iter().filter(
+                    |line| !matches!(line, HelpLine::Entry { keys, .. } if keys.is_empty()),
+                ),
+            );
         }
         lines.push(HelpLine::Section("Commands in the message box"));
         for (name, what, _) in COMMANDS {
@@ -333,13 +358,33 @@ mod tests {
                 "reply".to_owned(),
                 Keys::Several(vec!["r".into(), "R".into()]),
             ),
+            ("quit".to_owned(), Keys::One("alt+q".to_owned())),
+            ("settings".to_owned(), Keys::One("f9".to_owned())),
+            ("format".to_owned(), Keys::One(String::new())),
+            ("room_info".to_owned(), Keys::One("f8".to_owned())),
         ]);
         app.keymap = crate::keys::Keymap::of(&config).0;
         let help = text(&app);
         assert!(help.contains("Alt+X | search messages"), "{help}");
-        assert!(help.contains("Alt+S  F2 | settings"));
+        assert!(help.contains("F9 | settings"));
         assert!(help.contains("(no key) | the next theme"));
         assert!(help.contains("r  R | reply"));
+        // Where the fixed lines name such keys, they are the user's.
+        assert!(help.contains("Ctrl+C | quit, as Alt+Q does"), "{help}");
+        assert!(help.contains("F9  Keys | give"));
+        assert!(help.contains("\n+ format | format the word"));
+        assert!(help.contains("F8  Tab | beside the conversation"));
+        // The search closes with the key that opened it.
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyModifiers::ALT,
+        )));
+        assert!(app.overlays.is_open::<Search>());
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyModifiers::ALT,
+        )));
+        assert!(!app.overlays.is_open::<Search>());
     }
 
     #[test]

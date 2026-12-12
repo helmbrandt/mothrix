@@ -221,8 +221,9 @@ impl App {
         self.refresh_spelling();
         if news && !self.spell_missing.is_empty() && !self.overlays.is_open::<SpellLanguages>() {
             self.notice = Some(format!(
-                "Spell check: no dictionary for {} (Alt+S, Spelling languages, gets one).",
-                self.spell_missing.join(", ")
+                "Spell check: no dictionary for {} ({}, Spelling languages, gets one).",
+                self.spell_missing.join(", "),
+                self.key_for(crate::keys::Act::Settings, "/settings"),
             ));
         }
         if let Some(problem) = loaded.problem {

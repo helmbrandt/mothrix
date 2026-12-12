@@ -8,6 +8,7 @@
 //! keyed (per account, when there are several) stays in here.
 
 use super::*;
+use crate::keys::Act;
 
 pub use mothrix_core::sidebar::Row as SidebarRow;
 use mothrix_core::sidebar::{Sidebar, Target};
@@ -280,8 +281,10 @@ impl App {
     /// All accounts, then each one alone, then all again.
     pub(super) fn next_account_filter(&mut self) {
         if self.state.accounts.len() < 2 {
-            self.notice =
-                Some("Only one account; add one in the settings (Alt+S, Accounts).".to_owned());
+            let settings = self.key_for(Act::Settings, "/settings");
+            self.notice = Some(format!(
+                "Only one account; add one in the settings ({settings}, Accounts)."
+            ));
             return;
         }
         let next = match self.state.account_filter {
@@ -326,12 +329,28 @@ impl App {
                 self.cursor = Cursor::Header(key);
             }
             _ if self.state.unread_only => {
-                self.notice = Some(
-                    "The unread view folds only the sections it keeps (U for all chats).".into(),
-                );
+                self.notice = Some(format!(
+                    "The unread view folds only the sections it keeps{}.",
+                    self.for_all_chats()
+                ));
             }
-            _ => self.notice = Some("Move to a room first; Z unfolds everything.".to_owned()),
+            _ => {
+                self.notice = Some(match self.keymap.short(Act::UnfoldAll) {
+                    Some(key) => format!("Move to a room first; {key} unfolds everything."),
+                    None => "Move to a room first.".to_owned(),
+                });
+            }
         }
+    }
+
+    /// How the unread view is left, said in brackets: " (U for all
+    /// chats)", by the user's keys; nothing where no key does it.
+    fn for_all_chats(&self) -> String {
+        self.keymap
+            .short(Act::UnreadView)
+            .or_else(|| self.keymap.short(Act::Unread))
+            .map(|key| format!(" ({key} for all chats)"))
+            .unwrap_or_default()
     }
 
     /// Move the room under the cursor one place up or down among the
@@ -341,17 +360,28 @@ impl App {
         let Some(id) = self.room_under_cursor() else {
             return;
         };
+        let key = |act| self.keymap.short(act);
         let notice = match self.state.move_in_section(&id, down) {
             Moved::Done | Moved::Stays | Moved::NotListed => return,
-            Moved::NotOwn => {
-                "Only your own sections keep an order of their rooms: g puts this one into one."
+            Moved::NotOwn => format!(
+                "Only your own sections keep an order of their rooms: {} puts this one into one.",
+                self.key_for(Act::ToSection, "its menu's \"Move to section…\"")
+            ),
+            Moved::UnreadView => {
+                format!("The unread view has its own order{}.", self.for_all_chats())
             }
-            Moved::UnreadView => "The unread view has its own order (U for all chats).",
             Moved::OrderTurnedOn => {
-                "Sorted by your own order now: < and > move the room, s sorts otherwise."
+                let mut said = vec![match (key(Act::MoveUp), key(Act::MoveDown)) {
+                    (Some(up), Some(down)) => format!("{up} and {down} move the room"),
+                    (Some(up), None) => format!("{up} moves the room up"),
+                    (None, Some(down)) => format!("{down} moves the room down"),
+                    (None, None) => "Shift+↑ and ↓ move the room".to_owned(),
+                }];
+                said.extend(key(Act::Sort).map(|sort| format!("{sort} sorts otherwise")));
+                format!("Sorted by your own order now: {}.", said.join(", "))
             }
         };
-        self.notice = Some(notice.to_owned());
+        self.notice = Some(notice);
     }
 
     /// To the next or previous section's header (see [`Cursor::jump`]).
