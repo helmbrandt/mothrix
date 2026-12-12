@@ -64,10 +64,17 @@ impl Gate {
     }
 }
 
+/// What a picture made small to be sent along with it may take to decode:
+/// the iPhone's share extension, which sends pictures too, has about
+/// 120 MB for everything. A larger one (a 48-megapixel photo is 146 MB
+/// decoded) goes without; the server makes small versions too.
+const MAX_DECODED_TO_SEND: u64 = 64 * 1024 * 1024;
+
 /// What reads the picture in `bytes`, unless decoding it would take more
-/// memory than a large photo needs. A few kilobytes can claim to be a
-/// picture of any size, and decoding takes the memory it claims.
-fn decoder_of(bytes: &[u8]) -> Option<impl image::ImageDecoder + '_> {
+/// than `max_decoded` bytes ([`MAX_DECODED`]: what a large photo needs).
+/// A few kilobytes can claim to be a picture of any size, and decoding
+/// takes the memory it claims.
+fn decoder_of(bytes: &[u8], max_decoded: u64) -> Option<impl image::ImageDecoder + '_> {
     use image::ImageDecoder;
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -75,21 +82,25 @@ fn decoder_of(bytes: &[u8]) -> Option<impl image::ImageDecoder + '_> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_DECODED);
+    limits.max_alloc = Some(max_decoded);
     reader.limits(limits);
     let decoder = reader.into_decoder().ok()?;
     // The limits above hold for what the decoder itself needs. The
     // picture it is decoded into is ours to check: the longest sides
     // allowed, at eight bytes a pixel, would be 800 MB.
-    (decoder.total_bytes() <= MAX_DECODED).then_some(decoder)
+    (decoder.total_bytes() <= max_decoded).then_some(decoder)
 }
 
 /// Decode `bytes`, turned as the camera said it was held (EXIF
 /// orientation: phones store a photo as the sensor saw it and say how to
 /// turn it).
 fn decode_upright(bytes: &[u8]) -> Option<image::DynamicImage> {
+    decode_upright_within(bytes, MAX_DECODED)
+}
+
+fn decode_upright_within(bytes: &[u8], max_decoded: u64) -> Option<image::DynamicImage> {
     use image::ImageDecoder;
-    let mut decoder = decoder_of(bytes)?;
+    let mut decoder = decoder_of(bytes, max_decoded)?;
     let orientation = decoder.orientation().ok();
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     if let Some(orientation) = orientation {
@@ -125,15 +136,7 @@ fn preview_of(bytes: &[u8]) -> Option<Preview> {
         .resize_exact(target_width, target_height, FilterType::Triangle)
         .to_rgba8();
 
-    // The sharper version for terminals with real graphics: a box of cells
-    // with the picture's shape (a cell is about twice as tall as wide), and
-    // a PNG with enough pixels to fill it crisply.
-    let box_scale =
-        (HD_MAX_COLS as f64 / width as f64).min((HD_MAX_ROWS * 2) as f64 / height as f64);
-    // Tiny pictures may grow, but not into a blur.
-    let box_scale = box_scale.min(HD_MAX_UPSCALE);
-    let png_columns = ((width as f64 * box_scale).round() as u32).clamp(2, HD_MAX_COLS);
-    let png_rows = ((height as f64 * box_scale / 2.0).round() as u32).clamp(1, HD_MAX_ROWS);
+    let (png_columns, png_rows) = sharp_box(width, height);
     let detail = picture.resize(
         (png_columns * HD_CELL_WIDTH_PX).min(width.max(png_columns * 4)),
         (png_rows * HD_CELL_WIDTH_PX * 2).min(height.max(png_rows * 8)),
@@ -155,6 +158,72 @@ fn preview_of(bytes: &[u8]) -> Option<Preview> {
         png_columns: png_columns as usize,
         png_rows: png_rows as usize,
     })
+}
+
+/// The size of the picture in `bytes` as it is shown (turned upright, as
+/// its EXIF says), read from its header alone: also of one too large to
+/// decode here.
+pub fn upright_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let (width, height) = decoder.dimensions();
+    let turned = decoder.orientation().is_ok_and(|orientation| {
+        use image::metadata::Orientation::*;
+        matches!(
+            orientation,
+            Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH
+        )
+    });
+    Some(if turned {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
+/// The picture in `bytes` made small to be sent along with it: upright,
+/// at most `side` pixels on its longer side. None where it does not
+/// decode, or would take more memory than [`MAX_DECODED_TO_SEND`].
+pub fn make_thumbnail(bytes: &[u8], side: u32) -> Option<image::RgbImage> {
+    DECODING.run(|| {
+        let picture = decode_upright_within(bytes, MAX_DECODED_TO_SEND)?;
+        Some(picture.thumbnail(side, side).to_rgb8())
+    })
+}
+
+/// The sharper version for terminals with real graphics (and the app's
+/// screens): a box of cells with the picture's shape (a cell is about
+/// twice as tall as wide), which its PNG fills crisply with
+/// [`HD_CELL_WIDTH_PX`] a column; its columns and rows.
+fn sharp_box(width: u32, height: u32) -> (u32, u32) {
+    let box_scale =
+        (HD_MAX_COLS as f64 / width as f64).min((HD_MAX_ROWS * 2) as f64 / height as f64);
+    // Tiny pictures may grow, but not into a blur.
+    let box_scale = box_scale.min(HD_MAX_UPSCALE);
+    let png_columns = ((width as f64 * box_scale).round() as u32).clamp(2, HD_MAX_COLS);
+    let png_rows = ((height as f64 * box_scale / 2.0).round() as u32).clamp(1, HD_MAX_ROWS);
+    (png_columns, png_rows)
+}
+
+/// Whether the small version a sender put along with a picture of `full`
+/// pixels, of `small` pixels, shows it as well as the picture would: it
+/// has the pixels its sharper version is made of.
+pub fn small_version_will_do(full: (u32, u32), small: (u32, u32)) -> bool {
+    let (width, height) = full;
+    if width == 0 || height == 0 {
+        return false;
+    }
+    let (columns, rows) = sharp_box(width, height);
+    let scale = (f64::from(columns * HD_CELL_WIDTH_PX) / f64::from(width))
+        .min(f64::from(rows * HD_CELL_WIDTH_PX * 2) / f64::from(height))
+        .min(1.0);
+    // A pixel short, from rounding, does too.
+    f64::from(small.0) + 1.0 >= f64::from(width) * scale
+        && f64::from(small.1) + 1.0 >= f64::from(height) * scale
 }
 
 /// The side of an avatar, in pixels: sharp at 52 points on a 3x screen.
@@ -348,10 +417,40 @@ mod tests {
     fn a_picture_that_would_decode_into_too_much_memory_is_not_decoded() {
         // 10000 x 10000 at eight bytes a pixel: 800 MB out of a file
         // that is small when its pixels are all alike.
-        assert!(decoder_of(&png_claiming(MAX_SIDE)).is_none());
+        assert!(decoder_of(&png_claiming(MAX_SIDE), MAX_DECODED).is_none());
         assert!(make_preview(&png_claiming(MAX_SIDE)).is_none());
         // The same kind of picture in a size a camera makes is read.
-        assert!(decoder_of(&png_claiming(4000)).is_some());
+        assert!(decoder_of(&png_claiming(4000), MAX_DECODED).is_some());
+    }
+
+    #[test]
+    fn a_picture_to_send_is_made_small_upright_and_within_its_memory() {
+        let photo = jpeg_upside_down(400, 100);
+        assert_eq!(upright_size(&photo), Some((400, 100)));
+        let small = make_thumbnail(&photo, 200).expect("decodes");
+        assert_eq!(small.dimensions(), (200, 50));
+        // Turned half round: blue now on the left.
+        let [r, _, b] = small.get_pixel(5, 25).0;
+        assert!(b > 200 && r < 60, "left is {r},{b}");
+        // 4000 x 4000 at eight bytes a pixel is 128 MB: its size is
+        // known, a small version is not made.
+        assert_eq!(upright_size(&png_claiming(4000)), Some((4000, 4000)));
+        assert!(make_thumbnail(&png_claiming(4000), 800).is_none());
+        assert!(upright_size(b"not an image").is_none());
+    }
+
+    #[test]
+    fn a_small_version_will_do_where_it_has_the_pixels_shown() {
+        // A photo is shown at most 60 columns of 12 pixels wide.
+        assert!(small_version_will_do((4000, 3000), (800, 600)));
+        assert!(!small_version_will_do((4000, 3000), (320, 240)));
+        // A tall one at 18 rows of 24 pixels high.
+        assert!(small_version_will_do((1000, 4000), (200, 800)));
+        assert!(!small_version_will_do((1000, 4000), (100, 400)));
+        // A small picture is shown whole: only all of it will do.
+        assert!(!small_version_will_do((300, 200), (150, 100)));
+        assert!(small_version_will_do((300, 200), (300, 200)));
+        assert!(!small_version_will_do((0, 0), (10, 10)));
     }
 
     #[test]

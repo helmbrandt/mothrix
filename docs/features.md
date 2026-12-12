@@ -96,12 +96,15 @@ Everything the terminal client can do, by topic. Keys and commands are in
   graphics) and in terminals that draw Sixel (foot, WezTerm, Konsole,
   Windows Terminal, xterm as VT340), as coloured half blocks in any other
   true-colour terminal. A Sixel picture that has no room beside the room
-  list or in the rows in view is made smaller, with its shape kept
+  list or in the rows in view is made smaller, with its shape kept. Where
+  its sender put a small version along that is large enough for this,
+  only that is downloaded
 - `o` opens the original, or any file, in the desktop's default app
 - Send files with `/file <path>` (`Tab` completes the path), the `+ file`
   button, or by dropping a file onto the terminal, with a caption if you
-  like (`/file picture.png | text`); pictures go with their size and a
-  small preview
+  like (`/file picture.png | text`); pictures go with their size (as
+  they are shown, turned upright) and a small preview, which a very large
+  picture goes without
 - `Ctrl+V` (or `Shift+Insert`, which Omarchy's paste sends) takes a picture
   (or text) from the clipboard, `/paste` sends a
   picture right away

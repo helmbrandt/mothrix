@@ -26,8 +26,8 @@ use matrix_sdk::{
     room::RoomMemberRole,
     room::edit::EditedContent,
     ruma::{
-        EventId, MilliSecondsSinceUnixEpoch, MxcUri, OwnedEventId, OwnedMxcUri, OwnedUserId,
-        RoomId, RoomOrAliasId, UInt, UserId,
+        EventId, MilliSecondsSinceUnixEpoch, MxcUri, OwnedEventId, OwnedMxcUri, OwnedRoomId,
+        OwnedUserId, RoomId, RoomOrAliasId, UInt, UserId,
         api::client::{receipt::create_receipt::v3::ReceiptType, room::create_room, uiaa},
         events::{
             AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent,
@@ -45,7 +45,7 @@ use matrix_sdk::{
             receipt::ReceiptThread,
             relation::RelationType,
             room::{
-                MediaSource,
+                ImageInfo, MediaSource,
                 encryption::RoomEncryptionEventContent,
                 history_visibility::HistoryVisibility,
                 join_rules::JoinRule,
@@ -1078,7 +1078,9 @@ struct OpenRoom {
     thread: Option<String>,
     room: Room,
     timeline: Arc<Timeline>,
-    task: JoinHandle<()>,
+    /// The timeline task, ended with the room: else it would follow the
+    /// room on (and keep the updates' channel open) once nothing shows it.
+    task: EndsWith,
     /// Tell the timeline task about something it cannot see itself.
     nudge: mpsc::UnboundedSender<Nudge>,
 }
@@ -1309,7 +1311,6 @@ async fn run(
     controller.set_filter(Box::new(new_filter_non_left()));
     let mut entries = Box::pin(entries);
     let mut sync_state = sync.state();
-    sync.start().await;
 
     let own_user_id: Option<OwnedUserId> = client.user_id().map(ToOwned::to_owned);
     let notifications = client.notification_settings().await;
@@ -1394,6 +1395,8 @@ async fn run(
             }
         }
     });
+    // Only now: a request or a vote in the first sync finds its handler.
+    sync.start().await;
 
     let (account, account_commands) = mpsc::unbounded_channel();
     tokio::spawn(account_lane(client.clone(), account_commands, tx.clone()));
@@ -1418,15 +1421,19 @@ async fn run(
     };
 
     let mut gate = EmptyListGate::default();
-    loop {
+    // The rooms whose newest message the SDK keeps (see `publish_rooms`).
+    let mut listening = HashSet::new();
+    // Ended by the UI (Ok) or by a stream of the sync; either way the
+    // sync is stopped and the open room's task ends with the session.
+    let ended = loop {
         tokio::select! {
             diffs = entries.next() => {
-                let Some(diffs) = diffs else { bail!("room list stream ended") };
+                let Some(diffs) = diffs else { break Err(anyhow!("room list stream ended")) };
                 for diff in diffs {
                     diff.apply(&mut rooms);
                 }
                 if gate.show(rooms.is_empty(), Instant::now()) {
-                    publish_rooms(&rooms, &notifications, &tx).await;
+                    publish_rooms(&rooms, &notifications, &mut listening, &tx).await;
                 }
             }
             _ = refresh.tick() => {
@@ -1435,7 +1442,7 @@ async fn run(
                     continue;
                 }
                 if gate.show(rooms.is_empty(), Instant::now()) {
-                    publish_rooms(&rooms, &notifications, &tx).await;
+                    publish_rooms(&rooms, &notifications, &mut listening, &tx).await;
                 }
                 let now = match client.encryption().get_own_device().await {
                     // Signed by our own identity, i.e. trusted by our other
@@ -1474,25 +1481,23 @@ async fn run(
                     Some(SyncState::Offline) => SyncStatus::Offline,
                     Some(SyncState::Error(error)) => SyncStatus::Error(error.to_string()),
                     Some(SyncState::Idle | SyncState::Terminated) => SyncStatus::Connecting,
-                    None => bail!("sync state stream ended"),
+                    None => break Err(anyhow!("sync state stream ended")),
                 };
                 let _ = tx.send(Update::Sync(status));
             }
             command = rx.recv() => {
                 // The UI is gone: shut down.
-                let Some(command) = command else { break };
+                let Some(command) = command else { break Ok(()) };
                 if let Err(error) = session.handle(command).await {
                     let _ = tx.send(Update::Notice(format!("{error:#}")));
                 }
             }
         }
-    }
+    };
 
-    if let Some(open) = session.open {
-        open.task.abort();
-    }
+    session.open = None;
     session.sync.stop().await;
-    Ok(())
+    ended
 }
 
 /// A local file made ready to upload: its name, type, and the details
@@ -1882,6 +1887,7 @@ impl EmptyListGate {
 async fn publish_rooms<R>(
     rooms: &Vector<R>,
     notifications: &NotificationSettings,
+    listening: &mut HashSet<OwnedRoomId>,
     tx: &mpsc::UnboundedSender<Update>,
 ) where
     R: std::ops::Deref<Target = Room> + Clone,
@@ -1895,12 +1901,20 @@ async fn publish_rooms<R>(
         None => None,
     };
     for room in rooms.iter() {
-        // The SDK keeps a room's newest message once asked to (again:
-        // nothing).
+        // The SDK keeps a room's newest message once asked to, once
+        // (`listening`: the rooms it was asked for).
         if let Some(latest_events) = &latest_events
-            && let Err(error) = latest_events.listen_to_room(room.room_id()).await
+            && !listening.contains(room.room_id())
         {
-            tracing::debug!(%error, "the newest message of a room is not kept");
+            match latest_events.listen_to_room(room.room_id()).await {
+                Ok(true) => {
+                    listening.insert(room.room_id().to_owned());
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::debug!(%error, "the newest message of a room is not kept");
+                }
+            }
         }
         let mut entry = room_entry(room).await;
         entry.notify = notify_of(
@@ -1995,9 +2009,7 @@ impl Session {
         match command {
             Command::To { .. } => {}
             Command::Close => {
-                if let Some(previous) = open.take() {
-                    previous.task.abort();
-                }
+                *open = None;
             }
             // In the loop: what came before is done, what comes after
             // waits for the sync to be stopped (or started) whole.
@@ -2017,9 +2029,7 @@ impl Session {
                 {
                     return Ok(());
                 }
-                if let Some(previous) = open.take() {
-                    previous.task.abort();
-                }
+                *open = None;
                 let parsed = RoomId::parse(&room_id)?;
                 let room = client
                     .get_room(&parsed)
@@ -2072,7 +2082,7 @@ impl Session {
                 let Some(current) = open.take() else {
                     return Ok(());
                 };
-                current.task.abort();
+                drop(current.task);
                 let room = current.room.clone();
                 *open = Some(
                     match open_timeline(room, view, own_user_id, tx, paused.subscribe()).await {
@@ -2100,7 +2110,7 @@ impl Session {
             }
             Command::CloseThread => {
                 if let Some(current) = open.take() {
-                    current.task.abort();
+                    drop(current.task);
                     *open = Some(
                         open_timeline(
                             current.room,
@@ -2122,7 +2132,7 @@ impl Session {
             } => {
                 // Refused, the text goes back to whoever wrote it, as it
                 // was typed.
-                let Ok(timeline) = written_into(open, &room_id, &thread) else {
+                let Ok(timeline) = written_into(open, &room_id, &thread, String::new) else {
                     let _ = tx.send(Update::NotSent {
                         room_id,
                         thread,
@@ -2142,7 +2152,9 @@ impl Session {
                 path,
                 caption,
             } => {
-                let timeline = written_into(open, &room_id, &thread)?;
+                let timeline = written_into(open, &room_id, &thread, || {
+                    unsent_file(&path, caption.as_deref())
+                })?;
                 let file = Attachment::prepare(&path, caption).await?;
                 let _ = tx.send(Update::Notice(format!("Sending {}…", file.name)));
                 // The queue has read the file when this returns.
@@ -2160,7 +2172,8 @@ impl Session {
                 duration_ms,
                 waveform,
             } => {
-                let timeline = written_into(open, &room_id, &thread)?;
+                let timeline =
+                    written_into(open, &room_id, &thread, || "the voice message".to_owned())?;
                 let mut file = Attachment::prepare(&path, None).await?;
                 file.make_voice(duration_ms, waveform);
                 timeline
@@ -2172,7 +2185,12 @@ impl Session {
             Command::Search { query, room_id } => {
                 let client = client.clone();
                 let tx = tx.clone();
+                let mut paused = paused.subscribe();
                 tokio::spawn(async move {
+                    // It reads the store's events: not while paused.
+                    if !resumed(&mut paused).await {
+                        return;
+                    }
                     let room = room_id.as_deref().and_then(|id| RoomId::parse(id).ok());
                     let hits = crate::search::search(&client, &query, room.as_deref()).await;
                     let _ = tx.send(Update::SearchResults {
@@ -2219,7 +2237,9 @@ impl Session {
                 // may never answer, and a verification's start waits for
                 // the server. The picture goes into the conversation that
                 // was followed when it was asked for.
-                let timeline = Arc::clone(written_into(open, &room_id, &thread)?);
+                let timeline = Arc::clone(written_into(open, &room_id, &thread, || {
+                    "the pasted picture".to_owned()
+                })?);
                 let tx = tx.clone();
                 tokio::spawn(async move {
                     let pasted = async {
@@ -2306,8 +2326,12 @@ impl Session {
             Command::Paginate => {
                 if let Some(current) = open.as_ref() {
                     let timeline = Arc::clone(&current.timeline);
+                    let mut paused = paused.subscribe();
                     tokio::spawn(async move {
-                        let _ = timeline.paginate_backwards(40).await;
+                        // The page goes into the store: not while paused.
+                        if resumed(&mut paused).await {
+                            let _ = timeline.paginate_backwards(40).await;
+                        }
                     });
                 }
             }
@@ -2396,7 +2420,7 @@ impl Session {
                 hidden,
             } => {
                 let content = build_poll_start(&question, &answers, multiple, hidden)?;
-                written_into(open, &room_id, &thread)?
+                written_into(open, &room_id, &thread, || unsent_poll(&question, &answers))?
                     .send(AnyMessageLikeEventContent::UnstablePollStart(
                         UnstablePollStartEventContent::New(content),
                     ))
@@ -2542,16 +2566,24 @@ impl Session {
                 let timeline = Arc::clone(timeline_of(open)?);
                 let client = client.clone();
                 let tx = tx.clone();
+                let mut paused = paused.subscribe();
                 // Downloads can take a while; do not hold up other commands.
                 tokio::spawn(async move {
-                    let _ = tx.send(media::open_media(&client, &timeline, event_id).await);
+                    // Not into the store (its media cache) while paused.
+                    if resumed(&mut paused).await {
+                        let _ = tx.send(media::open_media(&client, &timeline, event_id).await);
+                    }
                 });
             }
             Command::RoomDetails { room_id } => {
                 let room = room_of(client, &room_id)?;
                 let tx = tx.clone();
+                let mut paused = paused.subscribe();
                 tokio::spawn(async move {
-                    let _ = tx.send(Update::RoomDetails(room_details(&room).await));
+                    // Its people come from the store: not while paused.
+                    if resumed(&mut paused).await {
+                        let _ = tx.send(Update::RoomDetails(room_details(&room).await));
+                    }
                 });
             }
             Command::EditHistory { room_id, event_id } => {
@@ -2571,7 +2603,12 @@ impl Session {
                     }
                 };
                 let tx = tx.clone();
+                let mut paused = paused.subscribe();
                 tokio::spawn(async move {
+                    // Edits are decrypted, the store's work: not while paused.
+                    if !resumed(&mut paused).await {
+                        return;
+                    }
                     let versions = match edit_history(&room, &id).await {
                         Ok(versions) => versions,
                         Err(error) => {
@@ -2633,7 +2670,12 @@ impl Session {
             }
             Command::MarkRead { room_id } => {
                 let room = room_of(client, &room_id)?;
-                tokio::spawn(async move { read_newest(&room).await });
+                let mut paused = paused.subscribe();
+                tokio::spawn(async move {
+                    if resumed(&mut paused).await {
+                        read_newest(&room).await;
+                    }
+                });
             }
             Command::SetSections { write, sections } => {
                 let _ = sections_to_keep.send(Some((write, sections)));
@@ -2642,9 +2684,8 @@ impl Session {
                 if open
                     .as_ref()
                     .is_some_and(|current| current.room_id == room_id)
-                    && let Some(current) = open.take()
                 {
-                    current.task.abort();
+                    *open = None;
                 }
                 let _ = account.send(Command::Leave { room_id });
             }
@@ -3318,25 +3359,26 @@ fn read_clipboard_text() -> Option<String> {
 /// The longest side of the small version sent along with a picture.
 const THUMBNAIL_SIDE: u32 = 800;
 
-/// Size of a picture file and, when it is large, a smaller JPEG of it.
-/// `None` when the file cannot be read as a picture.
+/// Size of a picture file (as it is shown, upright) and, when it is
+/// large, a smaller JPEG of it: none where decoding it would take more
+/// memory than is safe ([`preview::make_thumbnail`]). `None` when the
+/// file cannot be read as a picture.
 fn picture_details(path: &Path, bytes: u64) -> Option<(BaseImageInfo, Option<Thumbnail>)> {
-    let picture = image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?;
+    let file = std::fs::read(path).ok()?;
+    let (width, height) = preview::upright_size(&file)?;
     let info = BaseImageInfo {
-        width: UInt::new(u64::from(picture.width())),
-        height: UInt::new(u64::from(picture.height())),
+        width: UInt::new(u64::from(width)),
+        height: UInt::new(u64::from(height)),
         size: UInt::new(bytes),
         ..BaseImageInfo::default()
     };
-    if picture.width().max(picture.height()) <= THUMBNAIL_SIDE {
+    if width.max(height) <= THUMBNAIL_SIDE {
         return Some((info, None));
     }
-    let small = picture.thumbnail(THUMBNAIL_SIDE, THUMBNAIL_SIDE).to_rgb8();
+    let Some(small) = preview::make_thumbnail(&file, THUMBNAIL_SIDE) else {
+        return Some((info, None));
+    };
+    drop(file);
     let mut data = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 80)
         .encode_image(&small)
@@ -3564,7 +3606,7 @@ impl Quoted {
             };
             (text, matches!(message.msgtype(), MessageType::Emote(_)))
         } else if let Some(poll) = content.as_poll() {
-            (poll.results().question, false)
+            (quote_of(&poll.results().question), false)
         } else {
             match &content.as_msglike()?.kind {
                 MsgLikeKind::Sticker(_) => ("sent a sticker.".to_owned(), false),
@@ -3611,16 +3653,38 @@ async fn beside_lane(
 /// conversation). Refused when that is not the one followed: a message
 /// written in a thread that then could not be opened must not go into
 /// the room's own conversation, which is followed in its place, nor a
-/// file picked in one room into another opened meanwhile.
+/// file picked in one room into another opened meanwhile. The refusal
+/// names `what` was not sent, which does not come back as a message's
+/// text does ([`Update::NotSent`]).
 fn written_into<'a>(
     open: &'a Option<OpenRoom>,
     room_id: &str,
     thread: &Option<String>,
+    what: impl FnOnce() -> String,
 ) -> Result<&'a Arc<Timeline>> {
     open.as_ref()
         .filter(|current| writes_into(&current.room_id, &current.thread, room_id, thread))
         .map(|current| &current.timeline)
-        .ok_or_else(|| anyhow!("Not sent: that conversation is no longer open."))
+        .ok_or_else(|| anyhow!("Not sent: {}: that conversation is no longer open.", what()))
+}
+
+/// A file that was not sent, as a refusal names it: its name, and the
+/// caption written for it.
+fn unsent_file(path: &str, caption: Option<&str>) -> String {
+    let name = Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    match caption {
+        Some(caption) => format!("{name} with the caption \"{caption}\""),
+        None => name,
+    }
+}
+
+/// A poll that was not sent, as a refusal names it: its question and
+/// answers, for writing it again.
+fn unsent_poll(question: &str, answers: &[String]) -> String {
+    format!("the poll \"{question}\" ({})", answers.join(", "))
 }
 
 /// Whether what was written for `room_id` and `thread` goes into the
@@ -3757,7 +3821,7 @@ async fn open_timeline(
         thread,
         room,
         timeline,
-        task,
+        task: EndsWith(task),
         nudge,
     })
 }
@@ -3770,7 +3834,7 @@ async fn timeline_loop(
     own_user_id: Option<OwnedUserId>,
     tx: mpsc::UnboundedSender<Update>,
     mut nudges: mpsc::UnboundedReceiver<Nudge>,
-    paused: tokio::sync::watch::Receiver<bool>,
+    mut paused: tokio::sync::watch::Receiver<bool>,
 ) {
     let room_id = room.room_id().to_string();
     let mut watch = RoomWatch::new(match thread.as_deref() {
@@ -3783,6 +3847,9 @@ async fn timeline_loop(
     let (mut items, stream) = timeline.subscribe().await;
     let mut stream = Box::pin(stream);
     let mut names = Names::new();
+    // Who was not found among the members, not looked for again until
+    // they are loaded.
+    let mut missed = HashSet::new();
     let downloads = Arc::new(tokio::sync::Semaphore::new(3));
     let (members_loaded_tx, mut members_loaded) = mpsc::unbounded_channel::<()>();
 
@@ -3794,7 +3861,12 @@ async fn timeline_loop(
         let room = room.clone();
         let room_id = room_id.clone();
         let tx = tx.clone();
+        let mut paused = paused.clone();
         tokio::spawn(async move {
+            // The members go into the store: not while paused.
+            if !resumed(&mut paused).await {
+                return;
+            }
             timeline.fetch_members().await;
             if let Ok(joined) = room.members_no_sync(RoomMemberships::JOIN).await {
                 let members = joined
@@ -3815,100 +3887,115 @@ async fn timeline_loop(
 
     let (_typing_guard, mut typing) = room.subscribe_to_typing_notifications();
 
+    // Whether what is shown may have changed since it was last published
+    // (not after a typing notice that named nobody new).
+    let mut changed = true;
     loop {
-        while let Ok(with_threads) = receipt_failed.try_recv() {
-            if with_threads {
-                watch.read_with_threads_failed();
-            } else {
-                watch.read_failed();
+        // Paused: the store stays alone, and what came meanwhile is shown
+        // when it goes on.
+        if !resumed(&mut paused).await {
+            break;
+        }
+        if std::mem::replace(&mut changed, true) {
+            while let Ok(with_threads) = receipt_failed.try_recv() {
+                if with_threads {
+                    watch.read_with_threads_failed();
+                } else {
+                    watch.read_failed();
+                }
             }
-        }
-        let (seen, pictures) = seen_in(&items, &watch);
-        let todo = watch.see(seen);
-        for poll in todo.load_polls {
-            tokio::spawn(load_poll_events(
-                room.clone(),
-                poll,
-                poll_loaded_tx.clone(),
-                paused.clone(),
-            ));
-        }
-
-        publish_timeline(
-            &room,
-            &room_id,
-            thread.as_deref(),
-            &items,
-            own_user_id.as_deref(),
-            &mut names,
-            watch.polls(),
-            &tx,
-        )
-        .await;
-
-        for event_id in todo.fetch_pictures {
-            if let Some(source) = pictures.get(&event_id) {
-                tokio::spawn(fetch_preview(
-                    room.client(),
-                    source.clone(),
-                    event_id,
-                    Arc::clone(&downloads),
-                    tx.clone(),
+            let (seen, pictures) = seen_in(&items, &watch);
+            let todo = watch.see(seen);
+            for poll in todo.load_polls {
+                tokio::spawn(load_poll_events(
+                    room.clone(),
+                    poll,
+                    poll_loaded_tx.clone(),
                     paused.clone(),
                 ));
             }
-        }
-        // The quoted messages of replies to older ones, one after the
-        // other beside the loop; the timeline shows each as it comes.
-        let quoted: Vec<OwnedEventId> = todo
-            .fetch_quoted
-            .into_iter()
-            .filter_map(|id| OwnedEventId::try_from(id).ok())
-            .collect();
-        if !quoted.is_empty() {
-            let (timeline, mut paused) = (Arc::clone(&timeline), paused.clone());
-            tokio::spawn(async move {
-                for reply in quoted {
-                    // Not into the store while paused.
-                    if !resumed(&mut paused).await {
-                        return;
+
+            publish_timeline(
+                &room,
+                &room_id,
+                thread.as_deref(),
+                &items,
+                own_user_id.as_deref(),
+                &mut names,
+                &mut missed,
+                watch.polls(),
+                &tx,
+            )
+            .await;
+
+            for event_id in todo.fetch_pictures {
+                if let Some(source) = pictures.get(&event_id) {
+                    tokio::spawn(fetch_preview(
+                        room.client(),
+                        source.clone(),
+                        event_id,
+                        Arc::clone(&downloads),
+                        tx.clone(),
+                        paused.clone(),
+                    ));
+                }
+            }
+            // The quoted messages of replies to older ones, one after the
+            // other beside the loop; the timeline shows each as it comes.
+            let quoted: Vec<OwnedEventId> = todo
+                .fetch_quoted
+                .into_iter()
+                .filter_map(|id| OwnedEventId::try_from(id).ok())
+                .collect();
+            if !quoted.is_empty() {
+                let (timeline, mut paused) = (Arc::clone(&timeline), paused.clone());
+                tokio::spawn(async move {
+                    for reply in quoted {
+                        // Not into the store while paused.
+                        if !resumed(&mut paused).await {
+                            return;
+                        }
+                        if let Err(error) = timeline.fetch_details_for_event(&reply).await {
+                            tracing::debug!("the message {reply} replies to: {error}");
+                        }
                     }
-                    if let Err(error) = timeline.fetch_details_for_event(&reply).await {
-                        tracing::debug!("the message {reply} replies to: {error}");
+                });
+            }
+            // Receipts go out beside the loop: a slow or rate-limiting server
+            // must not hold up showing what arrives. One that did not go out
+            // is sent again with the next snapshot (the loop comes round with
+            // every change in the room).
+            let newest = todo
+                .read_with_threads
+                .and_then(|id| OwnedEventId::try_from(id).ok());
+            if todo.mark_read || newest.is_some() || todo.clear_unread_flag {
+                let (timeline, room, failed) = (
+                    Arc::clone(&timeline),
+                    room.clone(),
+                    receipt_failed_tx.clone(),
+                );
+                let (mark_read, clear_flag) = (todo.mark_read, todo.clear_unread_flag);
+                tokio::spawn(async move {
+                    if mark_read && timeline.mark_as_read(ReceiptType::Read).await.is_err() {
+                        let _ = failed.send(false);
                     }
-                }
-            });
-        }
-        // Receipts go out beside the loop: a slow or rate-limiting server
-        // must not hold up showing what arrives. One that did not go out
-        // is sent again with the next snapshot (the loop comes round with
-        // every change in the room).
-        let newest = todo
-            .read_with_threads
-            .and_then(|id| OwnedEventId::try_from(id).ok());
-        if todo.mark_read || newest.is_some() || todo.clear_unread_flag {
-            let (timeline, room, failed) = (
-                Arc::clone(&timeline),
-                room.clone(),
-                receipt_failed_tx.clone(),
-            );
-            let (mark_read, clear_flag) = (todo.mark_read, todo.clear_unread_flag);
-            tokio::spawn(async move {
-                if mark_read && timeline.mark_as_read(ReceiptType::Read).await.is_err() {
-                    let _ = failed.send(false);
-                }
-                if let Some(newest) = newest
-                    && room
-                        .send_single_receipt(ReceiptType::Read, ReceiptThread::Unthreaded, newest)
-                        .await
-                        .is_err()
-                {
-                    let _ = failed.send(true);
-                }
-                if clear_flag && room.is_marked_unread() {
-                    let _ = room.set_unread_flag(false).await;
-                }
-            });
+                    if let Some(newest) = newest
+                        && room
+                            .send_single_receipt(
+                                ReceiptType::Read,
+                                ReceiptThread::Unthreaded,
+                                newest,
+                            )
+                            .await
+                            .is_err()
+                    {
+                        let _ = failed.send(true);
+                    }
+                    if clear_flag && room.is_marked_unread() {
+                        let _ = room.set_unread_flag(false).await;
+                    }
+                });
+            }
         }
 
         tokio::select! {
@@ -3931,7 +4018,15 @@ async fn timeline_loop(
                 }
             }
             Ok(users) = typing.recv() => {
-                learn_names(&room, users.iter().map(ToString::to_string), &mut names).await;
+                // Only a name learned changes what else is shown.
+                changed = resumed(&mut paused).await
+                    && learn_names(
+                        &room,
+                        users.iter().map(ToString::to_string),
+                        &mut names,
+                        &mut missed,
+                    )
+                    .await;
                 let names = users
                     .iter()
                     .map(|user| convert::name_for(user.as_str(), &names))
@@ -3939,7 +4034,7 @@ async fn timeline_loop(
                 let _ = tx.send(Update::Typing { room_id: room_id.clone(), names });
             }
             // The member list is in: names not found before may be now.
-            Some(()) = members_loaded.recv() => {}
+            Some(()) = members_loaded.recv() => missed.clear(),
             Some(nudge) = nudges.recv() => match nudge {
                 Nudge::PollChanged(poll_id) if watch.poll_changed(&poll_id) => {
                     tokio::spawn(load_poll_events(
@@ -3956,12 +4051,59 @@ async fn timeline_loop(
     }
 }
 
+/// Where a picture is fetched from to be shown.
+#[derive(Clone, Debug)]
+struct PictureSource {
+    /// The small version its sender put along, where that shows it as
+    /// well ([`preview::small_version_will_do`]), and its size.
+    small: Option<(MediaSource, Option<u64>)>,
+    /// The picture, and its size; what its sender said of both.
+    full: MediaSource,
+    full_size: Option<u64>,
+}
+
+impl PictureSource {
+    fn of(full: MediaSource, info: Option<&ImageInfo>) -> Self {
+        let size = |size: Option<UInt>| size.map(u64::from);
+        let pixels = |width: Option<UInt>, height: Option<UInt>| {
+            Some((
+                u32::try_from(u64::from(width?)).ok()?,
+                u32::try_from(u64::from(height?)).ok()?,
+            ))
+        };
+        let small = info.and_then(|info| {
+            let (source, small) = (
+                info.thumbnail_source.as_ref()?,
+                info.thumbnail_info.as_ref()?,
+            );
+            preview::small_version_will_do(
+                pixels(info.width, info.height)?,
+                pixels(small.width, small.height)?,
+            )
+            .then(|| (source.clone(), size(small.size)))
+        });
+        Self {
+            small,
+            full,
+            full_size: info.and_then(|info| size(info.size)),
+        }
+    }
+
+    /// The size of what is fetched first (as its sender said).
+    fn size(&self) -> Option<u64> {
+        match &self.small {
+            Some((_, size)) => *size,
+            None => self.full_size,
+        }
+    }
+}
+
 /// Read what [`RoomWatch`] decides on out of the SDK's timeline items,
 /// and where each picture is to be fetched from.
 fn seen_in(
     items: &Vector<Arc<TimelineItem>>,
     watch: &RoomWatch,
-) -> (Seen, HashMap<String, MediaSource>) {
+) -> (Seen, HashMap<String, PictureSource>) {
     let mut seen = Seen {
         now: MilliSecondsSinceUnixEpoch::now().get().into(),
         ..Seen::default()
@@ -4002,21 +4144,21 @@ fn seen_in(
                 )),
                 MsgLikeKind::Message(message) => {
                     if let MessageType::Image(content) = message.msgtype() {
-                        let size = content
-                            .info
-                            .as_ref()
-                            .and_then(|info| info.size)
-                            .map(u64::from);
-                        pictures.insert(id.clone(), content.source.clone());
-                        seen.pictures.push((id, size));
+                        let picture =
+                            PictureSource::of(content.source.clone(), content.info.as_deref());
+                        seen.pictures.push((id.clone(), picture.size()));
+                        pictures.insert(id, picture);
                     }
                 }
                 // A sticker is a picture too, and is laid out as one.
                 MsgLikeKind::Sticker(sticker) => {
                     let content = sticker.content();
-                    let size = content.info.size.map(u64::from);
-                    pictures.insert(id.clone(), MediaSource::from(content.source.clone()));
-                    seen.pictures.push((id, size));
+                    let picture = PictureSource::of(
+                        MediaSource::from(content.source.clone()),
+                        Some(&content.info),
+                    );
+                    seen.pictures.push((id.clone(), picture.size()));
+                    pictures.insert(id, picture);
                 }
                 // A standard-format poll the SDK knows but does not show.
                 MsgLikeKind::Other(other) => {
@@ -4428,7 +4570,7 @@ type PollLoaded = (String, Vec<Value>);
 
 async fn fetch_preview(
     client: Client,
-    source: MediaSource,
+    source: PictureSource,
     event_id: String,
     downloads: Arc<tokio::sync::Semaphore>,
     tx: mpsc::UnboundedSender<Update>,
@@ -4441,21 +4583,33 @@ async fn fetch_preview(
     if !resumed(&mut paused).await {
         return;
     }
-    let request = MediaRequestParameters {
-        source,
-        format: MediaFormat::File,
-    };
-    let Ok(bytes) = client.media().get_media_content(&request, true).await else {
-        return;
-    };
-    // What the message said of its size was the sender's word.
-    if bytes.len() as u64 > crate::room_watch::MAX_PREVIEW_BYTES {
-        return;
-    }
-    // Decoding and scaling is CPU work; keep it off the async threads.
-    let scaled = tokio::task::spawn_blocking(move || preview::make_preview(&bytes)).await;
-    if let Ok(Some(preview)) = scaled {
-        let _ = tx.send(Update::Preview { event_id, preview });
+    // The small version first; the picture where that does not show.
+    let full_too_big = source
+        .full_size
+        .is_some_and(|size| size > crate::room_watch::MAX_PREVIEW_BYTES);
+    let sources = source
+        .small
+        .map(|(small, _)| small)
+        .into_iter()
+        .chain((!full_too_big).then_some(source.full));
+    for source in sources {
+        let request = MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        };
+        let Ok(bytes) = client.media().get_media_content(&request, true).await else {
+            continue;
+        };
+        // What the message said of its size was the sender's word.
+        if bytes.len() as u64 > crate::room_watch::MAX_PREVIEW_BYTES {
+            continue;
+        }
+        // Decoding and scaling is CPU work; keep it off the async threads.
+        let scaled = tokio::task::spawn_blocking(move || preview::make_preview(&bytes)).await;
+        if let Ok(Some(preview)) = scaled {
+            let _ = tx.send(Update::Preview { event_id, preview });
+            return;
+        }
     }
 }
 
@@ -4464,19 +4618,33 @@ fn apply(diff: VectorDiff<Arc<TimelineItem>>, items: &mut Vector<Arc<TimelineIte
 }
 
 /// Look up the display names of `people` not known yet, in the local
-/// member store (never the network). Someone not found is tried again
-/// next time, since members load lazily. On some servers (IServ) user ids
-/// are random, so without this a reader shows as a long run of letters.
-async fn learn_names(room: &Room, people: impl Iterator<Item = String>, names: &mut Names) {
-    let unknown: HashSet<String> = people.filter(|id| !names.contains_key(id)).collect();
+/// member store (never the network); whether one was learned. Someone not
+/// found goes into `missed`, and is looked for again once that is cleared
+/// (when the members are loaded: they load lazily). On some servers
+/// (IServ) user ids are random, so without this a reader shows as a long
+/// run of letters.
+async fn learn_names(
+    room: &Room,
+    people: impl Iterator<Item = String>,
+    names: &mut Names,
+    missed: &mut HashSet<String>,
+) -> bool {
+    let unknown: HashSet<String> = people
+        .filter(|id| !names.contains_key(id) && !missed.contains(id))
+        .collect();
+    let mut learned = false;
     for id in unknown {
         if let Ok(user_id) = UserId::parse(&id)
             && let Ok(Some(member)) = room.get_member_no_sync(&user_id).await
             && let Some(name) = member.display_name()
         {
             names.insert(id, name.to_owned());
+            learned = true;
+        } else {
+            missed.insert(id);
         }
     }
+    learned
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4487,6 +4655,7 @@ async fn publish_timeline(
     items: &Vector<Arc<TimelineItem>>,
     own_user_id: Option<&UserId>,
     names: &mut Names,
+    missed: &mut HashSet<String>,
     stable_polls: &StablePolls,
     tx: &mpsc::UnboundedSender<Update>,
 ) {
@@ -4500,7 +4669,7 @@ async fn publish_timeline(
                 .flat_map(|poll| poll.voter_ids())
                 .map(ToOwned::to_owned),
         );
-    learn_names(room, people, names).await;
+    learn_names(room, people, names, missed).await;
 
     // Where we moderate, other people's messages can be deleted too.
     let moderator = match (own_user_id, room.power_levels().await) {
@@ -4695,6 +4864,51 @@ mod tests {
         std::fs::write(dir.join("text.png"), "not a picture").unwrap();
         assert!(super::picture_details(&dir.join("text.png"), 13).is_none());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_picture_is_fetched_as_its_small_version_where_that_shows_it_as_well() {
+        use matrix_sdk::ruma::{
+            UInt,
+            events::room::{ImageInfo, MediaSource, ThumbnailInfo},
+            owned_mxc_uri,
+        };
+        let full = || MediaSource::Plain(owned_mxc_uri!("mxc://x.org/full"));
+        let mut info = ImageInfo::new();
+        info.width = Some(UInt::from(4000u32));
+        info.height = Some(UInt::from(3000u32));
+        info.size = Some(UInt::from(20_000_000u32));
+        // Without a small version: the picture.
+        let picture = super::PictureSource::of(full(), Some(&info));
+        assert!(picture.small.is_none());
+        assert_eq!(picture.size(), Some(20_000_000));
+        // With one of 800 x 600: that, and its size counts.
+        info.thumbnail_source = Some(MediaSource::Plain(owned_mxc_uri!("mxc://x.org/small")));
+        let mut small = ThumbnailInfo::new();
+        small.width = Some(UInt::from(800u32));
+        small.height = Some(UInt::from(600u32));
+        small.size = Some(UInt::from(90_000u32));
+        info.thumbnail_info = Some(Box::new(small.clone()));
+        let picture = super::PictureSource::of(full(), Some(&info));
+        assert!(picture.small.is_some());
+        assert_eq!(picture.size(), Some(90_000));
+        assert_eq!(picture.full_size, Some(20_000_000));
+        // Too small a one, or one that does not say its size, will not do.
+        small.width = Some(UInt::from(160u32));
+        small.height = Some(UInt::from(120u32));
+        info.thumbnail_info = Some(Box::new(small));
+        assert!(
+            super::PictureSource::of(full(), Some(&info))
+                .small
+                .is_none()
+        );
+        info.thumbnail_info = Some(Box::new(ThumbnailInfo::new()));
+        assert!(
+            super::PictureSource::of(full(), Some(&info))
+                .small
+                .is_none()
+        );
+        assert!(super::PictureSource::of(full(), None).small.is_none());
     }
 
     #[test]
@@ -4894,6 +5108,16 @@ mod tests {
         assert!(!writes_into("!a", &thread, "!a", &Some("$other".into())));
         assert!(writes_into("!a", &None, "!a", &None));
         assert!(writes_into("!a", &thread, "!a", &thread));
+        // What does not come back is named in the refusal.
+        assert_eq!(
+            super::unsent_file("/home/me/lunch.jpg", Some("the menu")),
+            "lunch.jpg with the caption \"the menu\""
+        );
+        assert_eq!(super::unsent_file("lunch.jpg", None), "lunch.jpg");
+        assert_eq!(
+            super::unsent_poll("Pizza?", &["yes".to_owned(), "no".to_owned()]),
+            "the poll \"Pizza?\" (yes, no)"
+        );
         // Everything that writes into the conversation names it: these
         // are routed by their room, like `Send`.
         let place = || ("!a".to_owned(), thread.clone());

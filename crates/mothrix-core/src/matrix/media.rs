@@ -43,12 +43,18 @@ pub(super) fn open_with_desktop(target: &std::ffi::OsStr) -> std::io::Result<()>
     } else {
         std::process::Command::new("xdg-open")
     };
-    command
+    let mut child = command
         .arg(target)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
+        .spawn()?;
+    // Waited for on a thread of its own, so that it does not stay behind
+    // as a zombie until mothrix ends (`xdg-open` may run as long as the
+    // program it started).
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 /// The audio player started for a voice message or audio file, if any.
