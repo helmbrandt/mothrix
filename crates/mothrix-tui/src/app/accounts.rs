@@ -153,7 +153,15 @@ impl App {
         if closed {
             self.drop_pictures();
             self.clear_selection();
-            self.cancel_compose();
+            // What was being written there goes with the account: it does
+            // not wait in the box for the next room opened.
+            self.end_compose(false);
+            self.set_aside = None;
+            self.composer.clear();
+            self.composer_mentions.clear();
+            // Nobody is left to be told that we stopped.
+            self.typing_told.clear();
+            self.state_dirty = true;
             self.focus = Focus::Sidebar;
         }
         self.cursor = super::Cursor::Nowhere;
@@ -351,7 +359,11 @@ mod tests {
     use crossterm::event::Event;
 
     use super::*;
-    use crate::{matrix::Update, model::RoomEntry, theme};
+    use crate::{
+        matrix::{Command, Update},
+        model::RoomEntry,
+        theme,
+    };
 
     fn key(code: KeyCode) -> Event {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
@@ -498,6 +510,28 @@ mod tests {
         assert_eq!(app.state.account_filter, None);
         assert_eq!(app.state.rooms.len(), 1);
         assert_eq!(app.state.rooms[0].name, "Lunch");
+    }
+
+    #[test]
+    fn what_was_written_in_a_signed_out_account_s_room_is_not_put_into_the_next_room() {
+        let mut app = two_accounts();
+        app.open("work/!b".into(), &mut Vec::new());
+        type_text(&mut app, "for work only");
+        app.take_commands();
+        let closed = app.state.forget_account(1);
+        assert!(closed);
+        app.account_gone(closed);
+        assert!(app.composer.is_empty());
+        let mut commands = Vec::new();
+        app.open("!a".into(), &mut commands);
+        assert!(app.composer.is_empty());
+        // Nobody is told that we stopped: that account is gone.
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, Command::Typing(_) | Command::To { .. })),
+            "{commands:?}"
+        );
     }
 
     #[test]

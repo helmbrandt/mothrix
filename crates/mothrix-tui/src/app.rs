@@ -389,8 +389,9 @@ pub struct App {
     pub key_config: std::collections::BTreeMap<String, crate::config::Keys>,
     /// The text we last told the room we were writing (empty: not writing).
     typing_told: String,
-    /// The account whose room was told so.
-    typing_account: usize,
+    /// The room that was told so (its key: the account it belongs to can
+    /// have moved in the list since).
+    typing_room: String,
     /// The room to open again once it is listed (the one open last time).
     reopen: Option<String>,
     /// Drafts or the open room changed; the main loop saves them (the
@@ -506,7 +507,7 @@ impl App {
             keymap: crate::keys::Keymap::default(),
             key_config: std::collections::BTreeMap::new(),
             typing_told: String::new(),
-            typing_account: 0,
+            typing_room: String::new(),
             reopen: None,
             state_dirty: false,
             cursor: Cursor::Nowhere,
@@ -625,13 +626,23 @@ impl App {
         if matches!(opening, Opening::Opened { .. }) && !self.typing_told.is_empty() {
             // To the account that was told: the room now open can be
             // another one's, and a command without a room goes there.
-            commands.push(match self.typing_account == self.active_account() {
-                true => Command::Typing(false),
-                false => Command::To {
-                    account: self.typing_account,
+            let told = self
+                .state
+                .rooms
+                .iter()
+                .find(|room| room.id == self.typing_room)
+                .map(|room| room.account);
+            match told {
+                Some(account) if account == self.active_account() => {
+                    commands.push(Command::Typing(false));
+                }
+                Some(account) => commands.push(Command::To {
+                    account,
                     command: Box::new(Command::Typing(false)),
-                },
-            });
+                }),
+                // Its account is gone, and its backend with it.
+                None => {}
+            }
             self.typing_told.clear();
         }
         commands.extend(opening.commands());
@@ -771,7 +782,7 @@ impl App {
             // until it changes.
             if crate::composed::typing(&draft) {
                 self.typing_told = draft;
-                self.typing_account = self.active_account();
+                self.typing_room = shown.0.clone();
             }
         }
     }
@@ -1626,7 +1637,7 @@ impl App {
         // out; once when it ends.
         let was_writing = !self.typing_told.is_empty();
         self.typing_told = now.to_owned();
-        self.typing_account = self.active_account();
+        self.typing_room = self.state.open_room.clone().unwrap_or_default();
         if writing || was_writing {
             self.send_later(Command::Typing(writing));
         }
@@ -3104,6 +3115,26 @@ mod tests {
         assert_eq!(app.composer.text(), "half a");
         app.on_event(key(KeyCode::Left));
         assert!(app.take_commands().is_empty(), "nothing was typed");
+    }
+
+    #[test]
+    fn the_account_told_we_write_hears_that_we_stopped_after_the_accounts_swapped() {
+        let mut app = two_accounts();
+        app.open("work/!a".into(), &mut Vec::new());
+        type_text(&mut app, "half a");
+        app.take_commands();
+        // "work" goes to the top: the room told is the first account's now.
+        app.state.swap_accounts(0, 1);
+        let mut commands = Vec::new();
+        app.open("!a".into(), &mut commands);
+        assert_eq!(app.active_account(), 1);
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::To { account: 0, command }, ..] if matches!(**command, Command::Typing(false))
+            ),
+            "{commands:?}"
+        );
     }
 
     #[test]
