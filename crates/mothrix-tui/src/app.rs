@@ -58,7 +58,9 @@ pub use info_panel::{Border, InfoPanel, columns};
 pub use room_settings::RoomSettingsDialog;
 pub use roominfo::{InfoAction, InfoConfirm, InfoInput, InfoMode, RoomInfo};
 
-pub use accounts::{ADD_FIELDS, AccountRequest, AccountsAction, AccountsDialog, AccountsMode};
+pub use accounts::{
+    ADD_FIELDS, AccountRequest, AccountsAction, AccountsDialog, AccountsMode, AddForm,
+};
 
 pub use dialogs::{
     RoomMenu, RoomMenuItem, Search, SectionEdit, SectionManager, SectionPicker, SectionRow,
@@ -364,6 +366,9 @@ pub struct App {
     /// What was in the message box when an edit of an earlier message
     /// began; back there when the edit is sent or given up.
     set_aside: Option<SetAside>,
+    /// The accounts dialog's form of a sign-in under way, as it was sent
+    /// (and the last line about it), until it ends.
+    signing_in: Option<Box<AddForm>>,
     /// How long that is.
     pub(crate) key_guard: std::time::Duration,
     /// What is to be done outside, in order (see [`Effect`]).
@@ -494,6 +499,7 @@ impl App {
             last_click: None,
             settles: None,
             set_aside: None,
+            signing_in: None,
             // Tests press their keys at once.
             key_guard: std::time::Duration::from_millis(if cfg!(test) { 0 } else { 900 }),
             overlays: Overlays::default(),

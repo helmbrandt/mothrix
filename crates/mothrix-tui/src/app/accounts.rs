@@ -105,10 +105,14 @@ impl App {
 
     /// A line about the sign-in under way (like the address to open).
     pub fn account_progress(&mut self, text: String) {
+        if let Some(kept) = self.signing_in.as_mut() {
+            kept.status = text.clone();
+        }
         if let Some(AccountsDialog {
             mode: AccountsMode::Add(form),
             ..
         }) = self.overlays.get_mut::<AccountsDialog>()
+            && form.busy
         {
             form.status = text;
             form.failed = false;
@@ -118,6 +122,7 @@ impl App {
     /// The sign-in the form asked for has ended. On success the account
     /// is already in [`App::accounts`], as the last one.
     pub fn account_added(&mut self, result: Result<(), String>) {
+        self.signing_in = None;
         match result {
             Ok(()) => {
                 let newest = self.state.accounts.len().saturating_sub(1);
@@ -136,6 +141,7 @@ impl App {
                     mode: AccountsMode::Add(form),
                     ..
                 }) = self.overlays.get_mut::<AccountsDialog>()
+                    && form.busy
                 {
                     form.busy = false;
                     form.failed = true;
@@ -212,6 +218,8 @@ impl App {
         form.status = "Signing in…".to_owned();
         // Not kept longer than needed.
         form.fields[PASSWORD].clear();
+        // Kept while it is under way, for the dialog to show it again.
+        self.signing_in = Some(form.clone());
         self.effects
             .push(Effect::Account(AccountRequest::Add(request)));
     }
@@ -227,7 +235,11 @@ impl App {
                 dialog.mode = AccountsMode::List;
             }
             AccountsAction::Select(_) => {}
-            AccountsAction::Add => dialog.mode = AccountsMode::Add(Box::default()),
+            // One sign-in at a time: while one is under way (its form
+            // closed, its browser tab open), `a` shows it again.
+            AccountsAction::Add => {
+                dialog.mode = AccountsMode::Add(self.signing_in.clone().unwrap_or_default());
+            }
             AccountsAction::Rename => {
                 let mut input = Input::default();
                 input.set(&self.state.accounts[dialog.cursor].label);
@@ -491,6 +503,39 @@ mod tests {
         assert!(form.failed && !form.busy);
         assert_eq!(form.status, "wrong password");
         assert!(form.fields[PASSWORD].is_empty());
+    }
+
+    #[test]
+    fn a_second_sign_in_waits_for_the_first_one_s_end() {
+        let mut app = two_accounts();
+        app.open_accounts();
+        app.on_event(key(KeyCode::Char('a')));
+        type_text(&mut app, "work.example.org");
+        app.on_event(key(KeyCode::Enter));
+        assert!(app.take_account_request().is_some());
+        // The form closes, the sign-in goes on and says how.
+        app.on_event(key(KeyCode::Esc));
+        app.account_progress("Open https://work.example.org/sso".into());
+        // `a` shows it again, and Enter starts no second one.
+        app.on_event(key(KeyCode::Char('a')));
+        let form = |app: &App| match app.overlays.get::<AccountsDialog>() {
+            Some(AccountsDialog {
+                mode: AccountsMode::Add(form),
+                ..
+            }) => form.clone(),
+            _ => panic!("no form"),
+        };
+        assert!(form(&app).busy);
+        assert_eq!(form(&app).status, "Open https://work.example.org/sso");
+        assert_eq!(form(&app).fields[SERVER].text(), "work.example.org");
+        app.on_event(key(KeyCode::Enter));
+        assert_eq!(app.take_account_request(), None);
+        // Once it ended, the next one may start.
+        app.on_event(key(KeyCode::Esc));
+        app.account_added(Err("gave up".into()));
+        assert!(app.notice.as_deref().unwrap().contains("gave up"));
+        app.on_event(key(KeyCode::Char('a')));
+        assert!(!form(&app).busy && form(&app).fields[SERVER].is_empty());
     }
 
     #[test]

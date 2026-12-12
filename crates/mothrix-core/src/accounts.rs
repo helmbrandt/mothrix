@@ -315,11 +315,22 @@ pub fn start_sign_in(
             password,
         } = request;
         // The name typed is the label; without one the profile was made
-        // from the server.
-        let free = free_profile(&profile, !label.is_empty(), |name| {
-            matrix::account::Paths::for_profile(name)
-                .is_ok_and(|paths| matrix::account::has_session(&paths))
-        });
+        // from the server. A name another sign-in of this mothrix is
+        // still at (its form closed, its browser tab open) is taken too.
+        let typed = !label.is_empty();
+        let paths = |name: &str| matrix::account::Paths::for_profile(name);
+        let under_way =
+            |name: &str| paths(name).is_ok_and(|paths| matrix::account::signing_in(&paths));
+        let free = if typed && under_way(&profile) {
+            Err(format!(
+                "Another sign-in under the name '{profile}' is still under way; choose another name."
+            ))
+        } else {
+            free_profile(&profile, typed, |name| {
+                under_way(name)
+                    || paths(name).is_ok_and(|paths| matrix::account::has_session(&paths))
+            })
+        };
         let (profile, result) = match free {
             Ok(profile) => {
                 let signed_in =

@@ -159,17 +159,32 @@ fn holds(paths: &Paths) -> bool {
         .any(|(known, _)| *known == path)
 }
 
+/// Whether this process is signing in to a profile now: it holds it,
+/// and no session is written there yet.
+pub fn signing_in(paths: &Paths) -> bool {
+    holds(paths) && !has_session(paths)
+}
+
 /// Keep other mothrix processes away from a profile while this one uses
 /// it: two at once on one store would mix up its encryption keys. Held
 /// until the process ends. Not when stores are shared ([`share_stores`]).
 fn hold(paths: &Paths) -> Result<()> {
+    take(paths, true)
+}
+
+/// [`hold`], or the reason why not; `again`: a profile this process
+/// holds already is fine (else refused, as for a second sign-in there).
+fn take(paths: &Paths, again: bool) -> Result<()> {
     if SHARED_AS.get().is_some() {
         return Ok(());
     }
     let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = paths.data_dir.join(LOCK);
     if held.iter().any(|(known, _)| *known == path) {
-        return Ok(());
+        if again {
+            return Ok(());
+        }
+        bail!("a sign-in to this account's name is under way here already");
     }
     crate::folders::private_dir(&paths.data_dir)?;
     let file = std::fs::File::options()
@@ -508,15 +523,14 @@ pub async fn sign_in(
     }
     refuse_over_an_account(paths)?;
     // Before anything is touched: another mothrix may be signing in here.
-    let held_before = holds(paths);
-    hold(paths)?;
+    // A profile this process holds without an account in it is another
+    // sign-in's under way, whose files a second one would delete.
+    take(paths, false)?;
     // Again, now that nobody else can be at it.
     let signed_in = match refuse_over_an_account(paths) {
         Ok(()) => sign_in_held(paths, server, password_login, credentials, say).await,
         Err(error) => {
-            if !held_before {
-                release(paths);
-            }
+            release(paths);
             return Err(error);
         }
     };
@@ -830,6 +844,31 @@ mod tests {
         super::logout(&paths).await.unwrap();
         assert!(!paths.session_file().exists() && !paths.store_dir().exists());
         assert!(!super::holds(&paths));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_second_sign_in_to_a_profile_leaves_the_first_one_s_files_alone() {
+        let (dir, paths) = profile("twice");
+        // The first sign-in holds the profile and has begun its store.
+        super::hold(&paths).unwrap();
+        assert!(super::signing_in(&paths));
+        let begun = paths.store_dir().join("begun");
+        std::fs::create_dir_all(paths.store_dir()).unwrap();
+        std::fs::write(&begun, "first").unwrap();
+        let signed_in = super::sign_in(
+            &paths,
+            "example.invalid",
+            true,
+            || Ok(("amy".to_owned(), "pw".to_owned())),
+            |_| {},
+        )
+        .await;
+        let error = signed_in.expect_err("refused");
+        assert!(error.to_string().contains("under way"), "{error}");
+        assert_eq!(std::fs::read(&begun).unwrap(), b"first");
+        assert!(super::holds(&paths), "still the first one's");
+        super::release(&paths);
         let _ = std::fs::remove_dir_all(dir);
     }
 
