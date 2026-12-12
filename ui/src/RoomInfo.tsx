@@ -240,7 +240,8 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
               <Row
                 label="Rename"
                 onPress={async () => {
-                  const name = await ask("Room name", "Name", entry()?.name ?? "");
+                  // The whole name: the room list's is cut to one short line.
+                  const name = await ask("Room name", "Name", shown()?.name || entry()?.name || "");
                   if (name) act("rename_room", { room: props.room, name });
                 }}
               />
