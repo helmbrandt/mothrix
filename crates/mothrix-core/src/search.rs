@@ -85,53 +85,122 @@ pub fn snippet(text: &str, terms: &[String], width: usize) -> String {
     out
 }
 
-/// Turn a raw event into a hit if it is a message matching `terms`.
-fn hit_from_event(
-    event: &Value,
+/// The newest text of a message as its sender edited it, and when
+/// (`m.replace`, the replacement's `m.new_content`).
+#[derive(Clone)]
+struct Edit {
+    sender: String,
+    ts_ms: u64,
+    text: String,
+}
+
+/// What a replacement (an edit) says: the message it edits and its new
+/// text; none for any other event.
+fn edit_of(event: &Value) -> Option<(&str, Edit)> {
+    let content = &event["content"];
+    let relation = &content["m.relates_to"];
+    if relation["rel_type"].as_str() != Some("m.replace") {
+        return None;
+    }
+    Some((
+        relation["event_id"].as_str()?,
+        Edit {
+            sender: event["sender"].as_str()?.to_owned(),
+            ts_ms: event["origin_server_ts"].as_u64().unwrap_or_default(),
+            text: content["m.new_content"]["body"].as_str()?.to_owned(),
+        },
+    ))
+}
+
+/// The hits among the events of one room (`room_id`): its messages
+/// matching `terms`, each as its sender last edited it. An edit counts
+/// only by the sender of the message it edits, whether it is among
+/// `events` or bundled with the message by the server; its words are
+/// found under the message's id and time, and the words edited away are
+/// not. An edit whose message is not among `events` is found by its new
+/// words, under the id of the message it edits.
+fn hits_from_events(
+    events: &[Value],
     room_id: &str,
     room_name: &str,
     terms: &[String],
-) -> Option<SearchHit> {
-    if event["type"].as_str()? != "m.room.message" {
-        return None;
+) -> Vec<SearchHit> {
+    let messages = || {
+        events
+            .iter()
+            .filter(|event| event["type"].as_str() == Some("m.room.message"))
+    };
+    let mut edits: HashMap<&str, Vec<Edit>> = HashMap::new();
+    for (original, edit) in messages().filter_map(edit_of) {
+        edits.entry(original).or_default().push(edit);
     }
-    let content = &event["content"];
-    // An edit repeats the message; the original (or its replacement, as
-    // shown in the room) is found on its own.
-    if content["m.relates_to"]["rel_type"].as_str() == Some("m.replace") {
-        return None;
+    let hit = |event_id: &str, sender: &str, ts_ms: u64, text: &str| {
+        matches(text, terms).then(|| SearchHit {
+            room_id: room_id.to_owned(),
+            room_name: room_name.to_owned(),
+            event_id: event_id.to_owned(),
+            sender: sender.to_owned(),
+            ts_ms,
+            text: text.to_owned(),
+        })
+    };
+    let mut hits = Vec::new();
+    let mut originals = HashSet::new();
+    for event in messages().filter(|event| edit_of(event).is_none()) {
+        let (Some(event_id), Some(body)) = (
+            event["event_id"].as_str(),
+            event["content"]["body"].as_str(),
+        ) else {
+            continue;
+        };
+        originals.insert(event_id);
+        let sender = event["sender"].as_str().unwrap_or_default();
+        // The server bundles the newest edit with the message.
+        let bundled = edit_of(&event["unsigned"]["m.relations"]["m.replace"]).map(|(_, edit)| edit);
+        let newest = (edits.get(event_id).into_iter().flatten())
+            .chain(bundled.as_ref())
+            .filter(|edit| edit.sender == sender)
+            .max_by_key(|edit| edit.ts_ms);
+        let text = newest.map_or(body, |edit| edit.text.as_str());
+        let ts_ms = event["origin_server_ts"].as_u64().unwrap_or_default();
+        hits.extend(hit(event_id, sender, ts_ms, text));
     }
-    let body = content["body"].as_str()?;
-    if !matches(body, terms) {
-        return None;
+    for (original, edits) in &edits {
+        if originals.contains(original) {
+            continue;
+        }
+        if let Some(newest) = edits.iter().max_by_key(|edit| edit.ts_ms) {
+            hits.extend(hit(original, &newest.sender, newest.ts_ms, &newest.text));
+        }
     }
-    Some(SearchHit {
-        room_id: room_id.to_owned(),
-        room_name: room_name.to_owned(),
-        event_id: event["event_id"].as_str()?.to_owned(),
-        sender: event["sender"].as_str().unwrap_or_default().to_owned(),
-        ts_ms: event["origin_server_ts"].as_u64().unwrap_or_default(),
-        text: body.to_owned(),
-    })
+    hits
 }
 
-/// A hit out of the server's answer: for a room that was asked about
-/// (`names`), and only one known not to be encrypted (`plain`). The
+/// The hits out of the server's answer: for rooms that were asked about
+/// (`names`), and only those known not to be encrypted (`plain`). The
 /// server cannot read the others, so a "message" it finds there is one
 /// it made up, and would stand among the real ones under the room's and
 /// a member's name. A room whose state is not known yet (just joined,
 /// just started) may be encrypted: it counts as that.
-fn hit_from_server(
-    event: &Value,
+fn hits_from_server(
+    events: &[Value],
     names: &HashMap<String, String>,
     plain: &HashSet<String>,
     terms: &[String],
-) -> Option<SearchHit> {
-    let room_id = event["room_id"].as_str()?;
-    if !plain.contains(room_id) {
-        return None;
+) -> Vec<SearchHit> {
+    let mut by_room: HashMap<&str, Vec<Value>> = HashMap::new();
+    for event in events {
+        if let Some(room_id) = event["room_id"].as_str()
+            && plain.contains(room_id)
+            && names.contains_key(room_id)
+        {
+            by_room.entry(room_id).or_default().push(event.clone());
+        }
     }
-    hit_from_event(event, room_id, names.get(room_id)?, terms)
+    by_room
+        .into_iter()
+        .flat_map(|(room_id, events)| hits_from_events(&events, room_id, &names[room_id], terms))
+        .collect()
 }
 
 async fn room_name(room: &Room) -> String {
@@ -184,19 +253,23 @@ pub async fn search(client: &Client, query: &str, only_room: Option<&RoomId>) ->
             else {
                 continue;
             };
-            for event in events {
-                let Ok(value) = serde_json::from_str::<Value>(event.raw().json().get()) else {
-                    continue;
-                };
-                let name = names
-                    .get(room_id.as_str())
-                    .map(String::as_str)
-                    .unwrap_or_default();
-                if let Some(hit) = hit_from_event(&value, room_id.as_str(), name, &terms)
-                    && seen.insert(hit.event_id.clone())
-                {
-                    hits.push(hit);
-                }
+            let events: Vec<Value> = events
+                .iter()
+                .filter_map(|event| serde_json::from_str(event.raw().json().get()).ok())
+                .collect();
+            // A message edited here is as this device knows it: the
+            // server's copy of it, with the words edited away, is not
+            // found again.
+            for (original, _) in events.iter().filter_map(edit_of) {
+                seen.insert(original.to_owned());
+            }
+            let name = names
+                .get(room_id.as_str())
+                .map(String::as_str)
+                .unwrap_or_default();
+            for hit in hits_from_events(&events, room_id.as_str(), name, &terms) {
+                seen.insert(hit.event_id.clone());
+                hits.push(hit);
             }
         }
     }
@@ -216,14 +289,12 @@ pub async fn search(client: &Client, query: &str, only_room: Option<&RoomId>) ->
         let mut categories = Categories::new();
         categories.room_events = Some(criteria);
         if let Ok(response) = client.send(Request::new(categories)).await {
-            for result in response.search_categories.room_events.results {
-                let Some(raw) = result.result else { continue };
-                let Ok(value) = serde_json::from_str::<Value>(raw.json().get()) else {
-                    continue;
-                };
-                if let Some(hit) = hit_from_server(&value, &names, &plain, &terms)
-                    && seen.insert(hit.event_id.clone())
-                {
+            let events: Vec<Value> = (response.search_categories.room_events.results)
+                .into_iter()
+                .filter_map(|result| serde_json::from_str(result.result?.json().get()).ok())
+                .collect();
+            for hit in hits_from_server(&events, &names, &plain, &terms) {
+                if seen.insert(hit.event_id.clone()) {
                     hits.push(hit);
                 }
             }
@@ -286,27 +357,74 @@ mod tests {
         assert!(cut.chars().count() <= 40, "{cut}");
     }
 
+    fn found(events: &[Value], query: &str) -> Vec<(String, String, u64)> {
+        let mut hits = hits_from_events(events, "!r", "Club", &terms(query));
+        hits.sort_by(|a, b| a.event_id.cmp(&b.event_id));
+        hits.into_iter()
+            .map(|hit| (hit.event_id, hit.text, hit.ts_ms))
+            .collect()
+    }
+
+    fn message(id: &str, sender: &str, ts: u64, body: &str) -> Value {
+        json!({
+            "type": "m.room.message", "event_id": id, "sender": sender, "origin_server_ts": ts,
+            "content": {"msgtype": "m.text", "body": body},
+        })
+    }
+
+    fn edit(id: &str, of: &str, sender: &str, ts: u64, body: &str) -> Value {
+        json!({
+            "type": "m.room.message", "event_id": id, "sender": sender, "origin_server_ts": ts,
+            "content": {
+                "msgtype": "m.text", "body": format!("* {body}"),
+                "m.new_content": {"msgtype": "m.text", "body": body},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": of},
+            },
+        })
+    }
+
     #[test]
-    fn only_matching_messages_become_hits_and_edits_are_skipped() {
-        let terms = terms("lunch");
-        let message = json!({
-            "type": "m.room.message", "event_id": "$1", "sender": "@amy:x", "origin_server_ts": 5,
-            "content": {"msgtype": "m.text", "body": "Lunch at noon?"},
-        });
-        let hit = hit_from_event(&message, "!r", "Club", &terms).expect("a hit");
+    fn only_matching_messages_become_hits() {
+        let lunch = message("$1", "@amy:x", 5, "Lunch at noon?");
+        let other = json!({"type": "m.reaction", "event_id": "$3", "content": {"body": "lunch"}});
+        let hits = hits_from_events(&[lunch, other], "!r", "Club", &terms("lunch"));
+        let hit = hits.first().expect("a hit");
+        assert_eq!(hits.len(), 1);
         assert_eq!(
             (hit.event_id.as_str(), hit.room_name.as_str(), hit.ts_ms),
             ("$1", "Club", 5)
         );
+    }
 
-        let edit = json!({
-            "type": "m.room.message", "event_id": "$2", "sender": "@amy:x",
-            "content": {"body": "* Lunch at one?", "m.relates_to": {"rel_type": "m.replace", "event_id": "$1"}},
-        });
-        assert!(hit_from_event(&edit, "!r", "Club", &terms).is_none());
-
-        let other = json!({"type": "m.reaction", "event_id": "$3", "content": {"body": "lunch"}});
-        assert!(hit_from_event(&other, "!r", "Club", &terms).is_none());
+    #[test]
+    fn a_message_is_found_by_its_newest_edit_by_its_sender() {
+        let events = [
+            message("$1", "@amy:x", 5, "Lunch at noon?"),
+            edit("$2", "$1", "@amy:x", 6, "Dinner at noon?"),
+            edit("$3", "$1", "@amy:x", 8, "Dinner at seven?"),
+            // Not hers to edit: no edit.
+            edit("$4", "$1", "@eve:x", 9, "Pay me at noon"),
+        ];
+        // The words edited away are not found, the new ones are, under
+        // the message and its time.
+        assert!(found(&events, "lunch").is_empty());
+        assert!(found(&events, "pay").is_empty());
+        assert_eq!(
+            found(&events, "dinner seven"),
+            [("$1".to_owned(), "Dinner at seven?".to_owned(), 5)]
+        );
+        // As the server bundles the newest edit with the message.
+        let mut bundled = message("$1", "@amy:x", 5, "Lunch at noon?");
+        bundled["unsigned"]["m.relations"]["m.replace"] =
+            edit("$3", "$1", "@amy:x", 8, "Dinner at seven?");
+        assert!(found(std::slice::from_ref(&bundled), "lunch").is_empty());
+        assert_eq!(found(&[bundled], "dinner").len(), 1);
+        // An edit without its message: its new words, under the message.
+        let alone = [edit("$3", "$1", "@amy:x", 8, "Dinner at seven?")];
+        assert_eq!(
+            found(&alone, "dinner"),
+            [("$1".to_owned(), "Dinner at seven?".to_owned(), 8)]
+        );
     }
 
     #[test]
@@ -325,11 +443,11 @@ mod tests {
                 "content": {"msgtype": "m.text", "body": "my new IBAN is DE00"},
             })
         };
-        let hit = |room: &str| hit_from_server(&event(room), &names, &plain, &terms);
-        assert_eq!(hit("!open").expect("a hit").room_name, "Club");
+        let hit = |room: &str| hits_from_server(&[event(room)], &names, &plain, &terms);
+        assert_eq!(hit("!open")[0].room_name, "Club");
         // The server cannot read the direct chat: this one is invented.
-        assert!(hit("!dm").is_none());
-        assert!(hit("!new").is_none());
-        assert!(hit("!elsewhere").is_none());
+        assert!(hit("!dm").is_empty());
+        assert!(hit("!new").is_empty());
+        assert!(hit("!elsewhere").is_empty());
     }
 }

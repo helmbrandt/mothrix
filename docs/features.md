@@ -186,7 +186,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - `Ctrl+F` or the `search` button: in the open chat or in all chats;
   `Enter` on a result jumps to the message. It searches what this device
   has loaded (encrypted rooms included) plus the server's search for
-  unencrypted history. On the iPhone the search lists the chats whose
+  unencrypted history. An edited message is found by its words as last
+  edited, not by those edited away. On the iPhone the search lists the chats whose
   name has the words too, as they are typed (also those the unread view
   leaves out)
 
