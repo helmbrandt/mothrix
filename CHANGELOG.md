@@ -3,6 +3,58 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.18.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **IServ mode, per account**, in every front end (`i` in the terminal's accounts dialog, the account's menu in the app and the GUI): for an account on IServ's messenger, mothrix offers only what that messenger has: no spaces, no new threads, no new rooms or direct chats, no notification setting per room, nothing of encryption.
+- **The unread view** shows what is unread on top and the sections it keeps (pinned rooms, own sections picked for it) below. Spaces are off and pinned rooms are in the unread view by default.
+- **iPhone**: a message swiped right is replied to; holding a message opens a sheet with your favourite emoji; a double tap can react with an emoji you choose (off by default); the search page lists the chats found as you type. The classic screens are gone; Settings has About (version, source code, send the log).
+- **Search finds edited messages by their newest words**, and no longer by the words edited away.
+- **A mail link says everyone it sends to**, including those named after its `?` (to, cc, bcc).
+
+### Changed
+
+- `M` on a room goes round its notification settings back to the account's own rules too.
+- Help and notices name the keys you gave in the keys dialog; the search and section dialogs close with the key that opened them.
+- `/me`, `/file` and `/recover` without what they need stay in the message box with a word on how they go.
+- A proxy or LanguageTool address with a password in it is shown without it, in every front end's settings and in notices.
+- Pictures in a conversation are fetched as their sender's small version where that has enough pixels.
+- A file, voice message or poll refused because its conversation is no longer open is named in the notice.
+- The app's screens and the desktop GUI redraw only the messages that changed, and send the room list and settings only when they changed.
+
+### Fixed
+
+- After signing an account out, what was typed in its room no longer moved into the next room opened (where Enter would have sent it to another account).
+- `mothrix pushers add --profile NAME` registered the push for "default"; `--room`, `--say` and `--size` work before `--snapshot` too.
+- The first message in a room marked as unread did not notify.
+- Opening a chat with a draft in the desktop GUI told the room you were typing; a key pressed in another room's box no longer tells the open room.
+- A voice message being recorded on the iPhone went on recording after its message box went away.
+- In the info panel, `?` and pasted text now go into its field (invite, name, topic).
+- A broken config file no longer makes the app and the GUI run silently on defaults and offer every account for removal; it is said, as the terminal says it.
+- Two sign-ins at once into the same account name could delete each other's files.
+- While the open room was missing from a room list still loading, commands could go to another account.
+- In the unread view, a subsection kept there was hidden when its parent was folded in the list of all chats.
+- Names of many lines or thousands of characters are cut to one line also in quotes, membership lines, the room list and pushes.
+- Links and files opened left a finished process behind each; the open room's task outlived a backend that ended on an error; on the iPhone, work already started touched the store after the app was paused.
+- Esc in the conversation with no message selected now leads back to the message box.
+- People picked with @ stay with a draft, and are not sent along with an edit.
+- Another conversation opened in the app no longer shows the last one's messages until its own come; a link preview that did not come is asked again.
+- The share sheet's cancel no longer deletes the files while it sends.
+- In the terminal, a tab in the message box shows as a space and no longer puts the cursor and clicks off; the cursor in one-line fields sits right after emoji with a skin tone or joined ones; a long paste no longer stalls; dragging over a picture no longer blanks strips of it; "Copy part" keeps accents and emoji whole.
+- Room names of many lines or thousands of characters are cut to one line in the room list, search, pushes and notices.
+- Updates on Windows: a second mothrix still running from the old program no longer stops the next update.
+
+### Security
+
+- A link's text names its site only where an address begins it: `bank.example://evil.example` no longer hides where a link leads.
+- Section names lose control characters and bidi overrides; a push target's name is cleaned for the screens.
+- An HTTP client that cannot be made with the configured proxy reaches nothing rather than going around it.
+- The desktop GUI's engine takes a file by its path only from its own file dialog, not from the screens.
+- `/Recover KEY` in any case is never kept as a draft.
+
 ## 0.17.3
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
