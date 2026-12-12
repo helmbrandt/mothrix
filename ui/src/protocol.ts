@@ -227,7 +227,7 @@ export interface Settings {
   /** The preferences as rows of this front end, in Rust's words
    * (pref_rows.rs). A change is `set_pref` with the row's key. */
   rows: PrefRow[];
-  /** The own sections' names (the classic screens'). */
+  /** The own sections' names (a room's menu moves it into one). */
   sections: string[];
   /** The own sections as rows to change them by (sections.rs). */
   section_rows: SectionRow[];
@@ -501,8 +501,6 @@ export interface Snapshot {
   verify: Verify | null;
   sign_in: SignIn;
   problems: Problem[];
-  /** For the classic screens; these ask Rust per @-word (`mention`). */
-  members: Member[];
   favourites: string[];
   emoji: EmojiGroup[];
   formats: FormatEntry[];
@@ -531,7 +529,6 @@ export type Event =
   | { type: "pushers"; asked: number; account: number; pushers: PushTarget[] }
   | { type: "room_details"; asked: number; details: RoomDetails; admin: Admin }
   | ({ type: "sign_in" } & SignIn)
-  | { type: "members"; room: string; members: Member[] }
   | { type: "search_results"; asked: number; query: string; hits: SearchHit[] }
   | { type: "reveal"; event_id: string }
   | { type: "media"; asked: number; event_id: string; path: string }
@@ -919,9 +916,6 @@ export function reduce(state: State, event: Input): Step {
       return next({ reveal: event.event_id });
     case "problems":
       return next({ problems: event.problems });
-    case "members":
-      // For the classic screens: these ask Rust per @-word (`mention`).
-      return next({});
     case "mentions":
       if (!answers(state, "mention", event.asked)) return next({});
       return next({

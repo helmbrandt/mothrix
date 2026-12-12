@@ -152,11 +152,6 @@ pub enum Event {
         admin: Cleaned<Admin>,
     },
     SignIn(Cleaned<SignIn>),
-    /// Who can be @-mentioned in the open room.
-    Members {
-        room: String,
-        members: Cleaned<Vec<Member>>,
-    },
     /// What was found (all accounts' together, newest first). `asked`:
     /// the last `search`, where it looked for `query` there.
     SearchResults {
@@ -375,7 +370,8 @@ pub struct Settings {
     /// end (core's `pref_rows`): what each is, means and may become. A
     /// change is `set_pref` with the row's key and a value it offers.
     pub rows: Vec<PrefRow>,
-    /// The names of the user's own sections (the classic screens').
+    /// The names of the user's own sections (a room's menu moves it into
+    /// one).
     pub sections: Vec<String>,
     /// The own sections as rows to change them by: how deep, whether the
     /// unread view lists each (picked, with its parent, or not), which
@@ -475,7 +471,6 @@ pub struct Snapshot {
     pub sign_in: Cleaned<SignIn>,
     /// Accounts that could not be started, and why.
     pub problems: Cleaned<Vec<Problem>>,
-    pub members: Cleaned<Vec<Member>>,
     pub favourites: Vec<String>,
     /// Every emoji, by group, for the picker.
     pub emoji: Vec<emoji::Group>,
@@ -1144,8 +1139,7 @@ struct Told {
 /// question it answers (`asked`, the screens chose it), and with 0 where
 /// it answers none of these (a room's details sent again for another
 /// room, a search's answer for other words): the screens take only the
-/// answer to their last question of a kind (`ui/src/protocol.ts`), and
-/// the classic screens, which ask with none, all of them.
+/// answer to their last question of a kind (`ui/src/protocol.ts`).
 #[derive(Default)]
 struct Asked {
     /// What was looked for, and in which room (its key; none: everywhere).
@@ -1351,7 +1345,6 @@ impl View {
             verify: shown(self.verify.clone()),
             sign_in: shown(self.sign_in.clone()),
             problems: shown(self.problems.clone()),
-            members: shown(self.state.members.clone()),
             favourites: self.favourites(),
             emoji: emoji::groups(),
             formats: formats(),
@@ -2627,14 +2620,8 @@ impl Frontend for View {
                     });
                 }
             }
-            ForFrontEnd::Members => {
-                if let Some(room) = self.state.open_room.clone() {
-                    self.events.push(Event::Members {
-                        room,
-                        members: shown(self.state.members.clone()),
-                    });
-                }
-            }
+            // Who an @-word is for is asked (`Action::Mention`).
+            ForFrontEnd::Members => {}
             ForFrontEnd::LinkPreview(url) => {
                 if let Some((title, description)) = self.state.link_previews.get(&url).cloned() {
                     self.events.push(Event::LinkPreview {
@@ -3506,7 +3493,6 @@ mod tests {
             "sidebar",
             "timeline",
             "typing",
-            "members",
             "mentions",
             "link_preview",
             "edit_history",
@@ -4685,13 +4671,6 @@ mod tests {
                 lines: vec!["Signing in…".into()],
                 error: Some("password sign-in failed".into()),
             })),
-            Event::Members {
-                room: "!a".into(),
-                members: shown(vec![Member {
-                    user_id: "@amy:example.org".into(),
-                    name: "Amy".into(),
-                }]),
-            },
             Event::SearchResults {
                 asked: 5,
                 query: "lunch".into(),
@@ -4815,9 +4794,9 @@ mod tests {
         ]);
         // Every kind of event has to be among them. A new variant does
         // not compile here until it has a number: give it the next one,
-        // raise `KINDS`, and add a sample above (and its decoding in
-        // `ios/App/Models.swift`).
-        const KINDS: usize = 33;
+        // raise `KINDS`, and add a sample above (and its case in
+        // `ui/src/protocol.ts`).
+        const KINDS: usize = 32;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -4833,25 +4812,24 @@ mod tests {
             Event::RecoveryKey { .. } => 11,
             Event::RoomDetails { .. } => 12,
             Event::SignIn(_) => 13,
-            Event::Members { .. } => 14,
-            Event::SearchResults { .. } => 15,
-            Event::Reveal { .. } => 16,
-            Event::Media { .. } => 17,
-            Event::Favourites { .. } => 18,
-            Event::Problems { .. } => 19,
-            Event::MediaKept { .. } => 20,
-            Event::NotSent { .. } => 21,
-            Event::Avatar { .. } => 22,
-            Event::Snapshot { .. } => 23,
-            Event::Notify { .. } => 24,
-            Event::EditHistory { .. } => 25,
-            Event::Formatted { .. } => 26,
-            Event::Checked { .. } => 27,
-            Event::Pushers { .. } => 28,
-            Event::Mentions { .. } => 29,
-            Event::ForwardTargets { .. } => 30,
-            Event::FoundEmoji { .. } => 31,
-            Event::FoundRooms { .. } => 32,
+            Event::SearchResults { .. } => 14,
+            Event::Reveal { .. } => 15,
+            Event::Media { .. } => 16,
+            Event::Favourites { .. } => 17,
+            Event::Problems { .. } => 18,
+            Event::MediaKept { .. } => 19,
+            Event::NotSent { .. } => 20,
+            Event::Avatar { .. } => 21,
+            Event::Snapshot { .. } => 22,
+            Event::Notify { .. } => 23,
+            Event::EditHistory { .. } => 24,
+            Event::Formatted { .. } => 25,
+            Event::Checked { .. } => 26,
+            Event::Pushers { .. } => 27,
+            Event::Mentions { .. } => 28,
+            Event::ForwardTargets { .. } => 29,
+            Event::FoundEmoji { .. } => 30,
+            Event::FoundRooms { .. } => 31,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -6652,7 +6630,7 @@ mod tests {
         }
         assert_eq!(answered(&mut view, "pushers"), [0, 17]);
 
-        // The classic screens ask with none: every answer comes to them.
+        // Asked with no number: the answer names none.
         act(
             &mut view,
             serde_json::json!({"type": "room_details", "room": "work/!b"}),

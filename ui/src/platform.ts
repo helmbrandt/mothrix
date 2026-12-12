@@ -10,7 +10,7 @@ import { host } from "nsh";
 
 /** How actions reach Rust, its events come back, and what the platform does. */
 export interface Transport {
-  /** Where it runs: what the platform can do differs (a camera, the classic screens). */
+  /** Where it runs: what the platform can do differs (a camera, voice messages). */
   platform: "ios" | "desktop";
   /** One action, as JSON. */
   send(json: string): void;
@@ -37,8 +37,17 @@ export interface Transport {
   voiceStart?(): Promise<boolean>;
   /** The recording ends, sent or not. */
   voiceEnd?(send: boolean): void;
-  /** Back to the classic SwiftUI screens (the iPhone's). */
-  classic?(): void;
+  /** Which mothrix this is (the iPhone's: Rust's version and the app's
+   * build number), and where its source is. */
+  about?(): Promise<About | null>;
+  /** Hand the logs of the app and its extensions over (the share sheet). */
+  sendLog?(): void;
+}
+
+/** What the iPhone's host says about the app. */
+export interface About {
+  version: string;
+  source: string;
 }
 
 /** Nothing comes of a host call that failed (no such handler, cancelled). */
@@ -62,7 +71,13 @@ export const swiftHost: Transport = {
   camera: () => call("camera"),
   voiceStart: () => host.call<boolean>("voiceStart").catch(() => false),
   voiceEnd: (send) => call(send ? "voiceSend" : "voiceCancel"),
-  classic: () => host.post("classic"),
+  // A JSON string: {"version", "source"}.
+  about: () =>
+    host
+      .call<string>("about")
+      .then((json) => JSON.parse(json) as About)
+      .catch(() => null),
+  sendLog: () => call("sendLog"),
 };
 
 let transport: Transport = swiftHost;
@@ -77,7 +92,7 @@ export function platform(): Transport {
   return transport;
 }
 
-/** Running on the desktop (no camera, no voice messages, no classic screens). */
+/** Running on the desktop (no camera, no voice messages). */
 export function onDesktop(): boolean {
   return transport.platform === "desktop";
 }

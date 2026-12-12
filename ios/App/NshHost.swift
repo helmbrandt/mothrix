@@ -96,9 +96,26 @@ final class NshBridge {
             }
             reply.resolve()
         }
-        view.handle("classic") { _, reply in
-            UserDefaults.standard.set(true, forKey: "classicUI")
+        // Which mothrix this is, for the settings' "About": Rust's version
+        // (with the commit for a build that is not a release) and the
+        // app's build number, and where the source is; as JSON.
+        view.handle("about") { [weak store] _, reply in
+            let about = ["version": store?.versionText ?? mothrixVersion(), "source": mothrixRepository()]
+            let json = (try? JSONSerialization.data(withJSONObject: about))
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            reply.resolve(json)
+        }
+        // The logs of the app and its extensions, through the share sheet.
+        view.handle("sendLog") { [weak self, weak store] _, reply in
             reply.resolve()
+            guard let store else { return }
+            Task { @MainActor in
+                if let file = await store.logFile() {
+                    self?.present(UIActivityViewController(activityItems: [file], applicationActivities: nil))
+                } else {
+                    store.tell("The log could not be written.")
+                }
+            }
         }
         view.handle("ready") { [weak self, weak store] _, reply in
             self?.ready = true
@@ -124,7 +141,7 @@ final class NshBridge {
     }
 
     private func takePhoto(for store: Store, in place: Conversation) {
-        guard CameraPicker.available else {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
             store.tell("This device has no camera.")
             return
         }
@@ -221,7 +238,6 @@ struct NshScreen: UIViewRepresentable {
             NSLog("nsh: %@", message)
         }
         NshBridge.shared.attach(view, store: store)
-        DispatchQueue.main.async { store.nshShown = true }
         #if DEBUG
         if let address = ProcessInfo.processInfo.environment["MOTHRIX_NSH_DEV"]
             ?? UserDefaults.standard.string(forKey: "nshDevServer"),
@@ -246,10 +262,6 @@ struct NshScreen: UIViewRepresentable {
     }
 
     func updateUIView(_ view: NshAppView, context: Context) {}
-
-    static func dismantleUIView(_ view: NshAppView, coordinator: ()) {
-        NshBridge.shared.store?.nshShown = false
-    }
 }
 
 /// Hands what a picker chose (its bytes and name) to `send`, on the main

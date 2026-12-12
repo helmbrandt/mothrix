@@ -788,7 +788,7 @@ mod tests {
         let off = change(&count, "read_receipts", "off".into()).unwrap();
         assert_eq!(receipts(&off), (false, false));
         assert!(change(&off, "read_receipts", "some".into()).is_err());
-        // A switch of its own still goes (the classic screens send one).
+        // The preference by itself, as the config file holds it, still goes.
         assert!(
             change(&off, "read_receipts", true.into())
                 .unwrap()

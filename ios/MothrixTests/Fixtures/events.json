@@ -1320,16 +1320,6 @@
     "type": "sign_in"
   },
   {
-    "members": [
-      {
-        "name": "Amy",
-        "user_id": "@amy:example.org"
-      }
-    ],
-    "room": "!a",
-    "type": "members"
-  },
-  {
     "asked": 5,
     "hits": [
       {

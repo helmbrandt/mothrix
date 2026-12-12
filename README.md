@@ -73,7 +73,7 @@ All of it in [docs/features.md](docs/features.md).
 
 <p align="center">
   <img src="docs/screenshots/terminal-polls.png" alt="polls with bars, a hidden ballot, a thread" width="49%">
-  <img src="docs/screenshots/iphone.png" alt="the iPhone app" width="49%">
+  <img src="docs/screenshots/iphone-nsh.png" alt="the iPhone app" width="49%">
 </p>
 
 ## Getting started

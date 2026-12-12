@@ -472,14 +472,34 @@ export function SettingsPage() {
             </Group>
           );
         }}
-        {onDesktop() ? null : (
-          <Group title="Look" footer="The SwiftUI screens of mothrix 0.4, in the terminal's style.">
-            <Row label="Classic screens" onPress={() => platform().classic?.()} last />
-          </Group>
-        )}
+        {onDesktop() ? null : <About />}
       </Scroll>
     </Page>
   );
+}
+
+/** Which mothrix this is, its source, and its logs to send (the
+ * iPhone's: its host knows them). */
+function About() {
+  const about = signal<{ version: string; source: string } | null>(null);
+  void platform().about?.().then((said) => about.set(said));
+  return () => {
+    const said = about();
+    return (
+      <Group
+        title="About"
+        footer="The log is what mothrix noted while running (warnings, errors, the app going to the background and back; no messages), for when something goes wrong."
+      >
+        <Row label={said ? `mothrix ${said.version}` : "mothrix"} value="MPL-2.0" />
+        {said?.source ? (
+          <Row label="Source code" onPress={() => openUrl(said.source)}>
+            <Text class="text-muted-foreground text-[17px]">›</Text>
+          </Row>
+        ) : null}
+        {platform().sendLog ? <Row label="Send log" onPress={() => platform().sendLog?.()} last /> : null}
+      </Group>
+    );
+  };
 }
 
 /** A newer release of the desktop GUI, and installing it. */

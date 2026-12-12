@@ -156,10 +156,11 @@ the TUI they are `crate::matrix` and so on, like its own.
 |------|---------------|
 | `build-rust.sh` | mothrix-ffi for iPhone and simulator as `build/MothrixFFI.xcframework`, the bindings in `Generated/` |
 | `project.yml` | the Xcode project (XcodeGen): the app, the notification and share extensions, the tests |
-| `App/Models.swift` | Rust's JSON events as Swift values |
-| `App/Store.swift` | starts mothrix-ffi, keeps what the events say, sends actions; push token to pushers |
-| `App/Screens.swift`, `App/Look.swift` | sign-in, room list, conversation; theme colours, monospace, the moth |
-| `App/Capture.swift` | the camera, recording voice messages |
+| `App/MothrixApp.swift` | the start screen until Rust is up, then the nsh screens (`ui/`); push permission, notification taps and actions |
+| `App/NshHost.swift` | the nsh screens' host: every event of Rust to them as JSON, their actions back; what only the system does (pickers, camera, voice, share sheet, Quick Look, the version and the log) |
+| `App/Models.swift` | what of Rust's JSON events the app reads itself, as Swift values |
+| `App/Store.swift` | starts mothrix-ffi, keeps what push, the icon's number and the share extension need, sends actions; push token to pushers |
+| `App/Look.swift`, `App/Capture.swift` | the start screen's colours and moth; recording voice messages |
 | `Shared/StoreKey.swift` | in the app and both extensions: the stores' passphrase, made once and kept in the Keychain (the app group's access group), handed to Rust (`store_passphrase`) before anything starts |
 | `Shared/Badge.swift` | the number on the app's icon: one count per account in the app group's settings, written by the app (its unread chats) and by the notification extension (what each push says), shown as their sum |
 | `Share/ShareViewController.swift` | the share extension: rooms from `share-rooms.json` (the app writes it), sends through Rust's `share` |
@@ -400,8 +401,8 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   drawn by `MessageBox.tsx`, takes only those, never a thread's box's
   over its room's); the emoji page is asked the same way and answered by
   the pick (`picked`), without Rust. A new question needs its kind in
-  `Asking`, `asked` in its action (`#[serde(default)]`, for the classic
-  screens) and its answer event, and a case in `ui/protocol.test.tsx`'s
+  `Asking`, `asked` in its action (`#[serde(default)]`: without one, the
+  answer names none) and its answer event, and a case in `ui/protocol.test.tsx`'s
   `QUESTION_OF`. Link previews are no question: many are asked at once,
   each once by its address (`bridge.askPreview`), and all are kept.
 - **Two sync loops.** The SDK's `SyncService` runs the room list and

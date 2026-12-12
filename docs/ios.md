@@ -1,14 +1,11 @@
 # mothrix on the iPhone
 
 An iPhone app (iOS 26 or newer) on the same Rust core as the terminal
-client, in its look: monospace, the themes, words in brackets rather than
-icons, made for the thumb.
+client, with the themes, made for the thumb. Its screens are the desktop
+GUI's (`ui/`, made with [nsh](https://nsh.dev); see
+[nsh-spike.md](nsh-spike.md)).
 
-![the iPhone app's nsh screens: room list and a conversation](screenshots/iphone-nsh.png)
-
-The classic screens, the terminal's look:
-
-![the iPhone app: room list, conversation, a message's menu](screenshots/iphone.png)
+![the iPhone app's screens: room list and a conversation](screenshots/iphone-nsh.png)
 
 It has the room list with sections, pins and several accounts;
 conversations with Markdown, pictures, files, voice messages, replies,
@@ -29,10 +26,13 @@ It is not in the App Store; testers get it through TestFlight.
 
 - **`crates/mothrix-ffi`** is mothrix-core for the app, through
   [UniFFI](https://mozilla.github.io/uniffi-rs/). What the app shows is
-  kept in Rust (`view.rs`, tested on Linux); Swift draws it. Between them
-  is JSON: the app sends actions (`Mothrix.act`), Rust sends events
-  (`Listener.onEvent`), each `{"type": …}`, decoded with `Codable`.
-- **`ios/`** is the SwiftUI app, built with
+  kept in Rust (`view.rs`, tested on Linux); the nsh screens (`ui/`)
+  draw it. Between them is JSON: the screens send actions
+  (`Mothrix.act`), Rust sends events (`Listener.onEvent`), each
+  `{"type": …}`, which the Swift host hands to the screens as they are
+  (`NshHost.swift`) and of which it reads, with `Codable`, only what
+  push, the icon's number and the share extension need.
+- **`ios/`** is the app around them, built with
   [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`project.yml`):
   - `Mothrix`: the app;
   - `MothrixNSE`: the notification service extension, which fetches and
@@ -188,7 +188,7 @@ How signing works there, and why:
   reviews the first build of every new version before external testers
   get it (hours, up to a day; 0.17.3 waited so, 2026-12-11), and later
   builds of a version it passed in minutes. mothrix's version is the
-  workspace's (`Cargo.toml`): the app's menu shows it (Rust's, with the
+  workspace's (`Cargo.toml`): Settings, About shows it (Rust's, with the
   commit for a build that is not a release, and the build number), and
   each build's "What to Test" starts with it.
 
@@ -214,8 +214,8 @@ the notification extension does not run for it), and its actions work.
 
 Every build logs, to `mothrix-app.log` (and `mothrix-nse.log`, …), the
 SDK's warnings, when the app comes to the front, goes to the background
-and is paused, and any panic with where it happened; `[send log]` in the
-menu hands the last part of each over. The Rust code keeps its names
+and is paused, and any panic with where it happened; "Send log" under
+Settings, About hands the last part of each over. The Rust code keeps its names
 and line numbers in a dSYM of its own (`build-rust.sh` makes it, and the
 xcframework hands it to the archive),
 so a crash report from TestFlight or the phone's Analytics Data names

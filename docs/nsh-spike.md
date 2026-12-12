@@ -22,13 +22,11 @@ longbridge/nsh: TSX screens drawn with UIKit, Android views, AppKit, GTK
   extensions, the Keychain and pausing in the background are unchanged
   Swift. What the screens cannot do themselves is a host call:
   `pickPhoto`, `pickFile`, `pickAvatar`, `camera`, `voiceStart`,
-  `voiceSend`, `voiceCancel`, `share`, `classic`.
+  `voiceSend`, `voiceCancel`, `share`, `openFile`, `about`, `sendLog`.
 - `ios/fetch-nsh.sh dev|release` fetches nsh 0.8.0 on the Mac (the CLI
   and the iOS SDK, checksums checked), copies one framework into
   `ios/build/` and builds `ui/` into the app (`build/nsh`). The iOS
   workflow runs it with `release`.
-- In the app: Settings → "Classic screens" goes back to the SwiftUI ones,
-  whose menu has "[new look (nsh)]".
 - The core got two things for it: each room's newest message
   (`RoomEntry.latest`, from the SDK's latest events), and its picture
   (`RoomEntry.avatar`: the room's, in a direct chat the other person's),
@@ -112,5 +110,5 @@ that signs in.
   accounts' own pictures only), and who is writing in the room list.
 - Never run on a phone but through TestFlight builds of the branch; how
   nsh behaves while iOS suspends the app is not documented and not seen.
-- The SwiftUI screens and the nsh ones both stay in the app; one of them
-  would go before this could be merged.
+- The SwiftUI screens went after 0.17.3 (2026-12-12): the nsh ones are the
+  app's only screens.

@@ -1,42 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //
-// Taking a photo with the camera, and recording a voice message.
+// Recording a voice message (the nsh screens' `voiceStart`, `voiceSend`,
+// `voiceCancel`, in `NshHost.swift`).
 
 import AVFoundation
 import SwiftUI
 import UIKit
-
-/// The system camera; hands over the photo taken, or nothing.
-struct CameraPicker: UIViewControllerRepresentable {
-    let taken: (UIImage?) -> Void
-
-    static var available: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
-
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(taken: taken) }
-
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let taken: (UIImage?) -> Void
-        init(taken: @escaping (UIImage?) -> Void) { self.taken = taken }
-
-        func imagePickerController(
-            _ picker: UIImagePickerController,
-            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
-        ) {
-            taken(info[.originalImage] as? UIImage)
-        }
-
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { taken(nil) }
-    }
-}
 
 /// Records a voice message as AAC (`.m4a`), and how loud it was over time
 /// for the waveform other clients draw.
@@ -160,34 +129,5 @@ final class VoiceRecorder: ObservableObject {
             let to = max(from + 1, Int(Double(index + 1) * size))
             return levels[from..<min(to, levels.count)].max() ?? 0
         }
-    }
-}
-
-/// In place of the message box while recording: the time, the last
-/// moments' loudness, and cancel or send.
-struct VoiceBar: View {
-    @EnvironmentObject var store: Store
-    @ObservedObject var recorder: VoiceRecorder
-    let send: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text("●").foregroundStyle(store.theme.errorColor)
-            Text(String(format: "%d:%02d", Int(recorder.seconds) / 60, Int(recorder.seconds) % 60))
-                .monospacedDigit()
-            Text(bars).foregroundStyle(store.theme.accentColor).lineLimit(1)
-            Spacer()
-            WordButton("[cancel]") { recorder.cancel() }
-            WordButton("[send]", action: send)
-        }
-        .font(.mono())
-    }
-
-    /// The last levels as block characters, newest at the right.
-    private var bars: String {
-        let blocks = Array("▁▂▃▄▅▆▇█")
-        return String(recorder.levels.suffix(16).map { level in
-            blocks[min(blocks.count - 1, Int(level * Float(blocks.count)))]
-        })
     }
 }

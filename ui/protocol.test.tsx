@@ -50,7 +50,6 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   pushers: ["asked", "account", "pushers"],
   room_details: ["asked", "details", "admin"],
   sign_in: ["busy", "error", "lines"],
-  members: ["room", "members"],
   search_results: ["asked", "query", "hits"],
   reveal: ["event_id"],
   media: ["asked", "event_id", "path"],
@@ -319,8 +318,6 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     changed: ["signIn"],
     check: (after) => expect(after.signIn).toEqual({ busy: false, error: "password sign-in failed", lines: ["Signing in…"] }),
   },
-  // The classic screens': these ask Rust per @-word.
-  members: { changed: [] },
   search_results: {
     from: asking("search", 5),
     changed: ["searchHits"],

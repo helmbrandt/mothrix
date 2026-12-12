@@ -53,8 +53,6 @@ struct MothrixApp: App {
 
 struct Root: View {
     @EnvironmentObject var store: Store
-    /// The SwiftUI screens instead of the nsh ones.
-    @AppStorage("classicUI") private var classic = false
 
     var body: some View {
         Group {
@@ -73,55 +71,17 @@ struct Root: View {
                         ProgressView().tint(store.theme.accentColor)
                     }
                 }
-            } else if !classic {
+            } else {
                 // The screens made with nsh (ui/), signing in included;
                 // attachments open over them.
                 NshScreen().ignoresSafeArea()
                     .quickLookPreview($store.mediaFile)
-            } else if store.accounts.isEmpty {
-                SignInView()
-            } else {
-                RoomList()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(store.theme.bg)
         .foregroundStyle(store.theme.text)
         .preferredColorScheme(.dark)
-        // The nsh screens show verification themselves (Verify.tsx).
-        .sheet(isPresented: Binding(get: { store.verify != nil && !store.nshShown }, set: { _ in })) {
-            VerifyView().environmentObject(store)
-        }
-        .notices()
-    }
-}
-
-extension View {
-    /// The notices at the bottom: on the main view and on every sheet
-    /// (a sheet would cover the main view's).
-    func notices() -> some View { modifier(Notices()) }
-}
-
-struct Notices: ViewModifier {
-    @EnvironmentObject var store: Store
-
-    func body(content: Content) -> some View {
-        content.overlay(alignment: .bottom) {
-            // The nsh screens show the notices themselves: Rust's as its
-            // events, the app's own as `Store.tell` hands them over.
-            if let notice = store.notice, !store.nshShown {
-                Text(notice)
-                    .font(.mono(.footnote))
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(store.theme.line)
-                    .onTapGesture { store.notice = nil }
-                    .task(id: notice) {
-                        try? await Task.sleep(for: .seconds(6))
-                        if store.notice == notice { store.notice = nil }
-                    }
-            }
-        }
     }
 }
 

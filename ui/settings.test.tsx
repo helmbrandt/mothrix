@@ -118,3 +118,17 @@ test("picking a section for the unread view names it alone", async () => {
   expect([kept.name, kept.keep]).toEqual(["Family", true]);
   expect(sent(app).some((action) => action.type === "set_pref")).toBe(false);
 });
+
+test("the iPhone's settings say which mothrix this is, and send the log", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  told.snapshot.open_room = null;
+  const about = JSON.stringify({ version: "0.17.3 (abc1234), build 7", source: "https://example.org/mothrix" });
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null, about, sendLog: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:Settings");
+  await app.press("text:Settings");
+  await app.waitFor("text:mothrix 0.17.3 (abc1234), build 7");
+  await app.waitFor("text:Source code");
+  await app.press("text:Send log");
+  expect(app.host.calls().some((call) => call.name === "sendLog")).toBe(true);
+});

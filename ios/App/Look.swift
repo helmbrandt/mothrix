@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //
-// mothrix's look on the phone: the theme's colours, a monospace font, the
-// moth, and words in brackets instead of icons, as in the terminal.
+// mothrix's look on the start screen (before the nsh screens are up): the
+// theme's colours, a monospace font, the moth.
 
 import SwiftUI
 
@@ -32,29 +32,6 @@ extension Palette {
 extension Font {
     static func mono(_ style: Font.TextStyle = .body) -> Font {
         .system(style, design: .monospaced)
-    }
-}
-
-/// A word that does something, like `[reply]` in the terminal.
-struct WordButton: View {
-    @EnvironmentObject var store: Store
-    let word: String
-    let action: () -> Void
-
-    init(_ word: String, action: @escaping () -> Void) {
-        self.word = word
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Text(word)
-                .font(.mono(.footnote))
-                .foregroundStyle(store.theme.accentColor)
-                .lineLimit(1)
-                .fixedSize()
-        }
-        .buttonStyle(.plain)
     }
 }
 
