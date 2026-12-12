@@ -805,6 +805,28 @@ export interface Step {
 
 /** What `event` (Rust's, or the screens' own) does to `state` (which
  * stays as it is). */
+/**
+ * The messages of a timeline, with the object of the one before for
+ * each message that did not change: Rust sends the whole timeline at
+ * every change (a read receipt, a reaction), and the conversation draws
+ * again only a row whose message is another object.
+ */
+function keepSame(before: Message[], items: Message[]): Message[] {
+  if (before.length === 0) return items;
+  const was = new Map(before.map((m) => [m.key, m]));
+  let same = items.length === before.length;
+  const kept = items.map((m, index) => {
+    // Where it was (most often), else by its key (older ones came in front).
+    const told = JSON.stringify(m);
+    const keep =
+      [before[index], was.get(m.key)].find((old) => old?.key === m.key && JSON.stringify(old) === told) ?? m;
+    if (keep !== before[index]) same = false;
+    return keep;
+  });
+  // Nothing changed: the list itself stays, and nothing is drawn again.
+  return same ? before : kept;
+}
+
 export function reduce(state: State, event: Input): Step {
   const effects: Effect[] = [];
   const next = (changes: Partial<State>): Step => ({ state: { ...state, ...changes }, effects });
@@ -860,7 +882,7 @@ export function reduce(state: State, event: Input): Step {
     case "timeline":
       // Only the conversation shown: one Rust told before `opened` is gone.
       if (event.room !== state.openRoom || (event.thread ?? null) !== state.openThread) return next({});
-      return next({ items: event.items });
+      return next({ items: keepSame(state.items, event.items) });
     case "avatar": {
       // A room's picture, or under a user id an account's own; empty: none.
       const avatars = { ...state.avatars };

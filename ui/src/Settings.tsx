@@ -218,6 +218,7 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
         <Avatar
           name={props.account.own_name ?? props.account.label}
           src={avatars()[props.account.user_id]}
+          fallbackDelay={Infinity}
           class="w-10 h-10 rounded-full"
           imageClass="rounded-full"
           fallbackClass="rounded-full items-center justify-center text-[16px] font-semibold text-background"

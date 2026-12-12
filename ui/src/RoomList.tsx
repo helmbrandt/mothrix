@@ -206,6 +206,10 @@ function RoomRow(props: { line: Line }) {
             <Avatar
               name={row().name}
               src={row().avatars === "pictures" ? avatars()[key()] : undefined}
+              // A row made anew (its room got a message) loads its picture
+              // again: no initials in between (a picture that fails shows
+              // them at once).
+              fallbackDelay={Infinity}
               class="w-[52px] h-[52px] rounded-full"
               imageClass="rounded-full"
               fallbackClass="rounded-full items-center justify-center text-[19px] font-semibold text-background"

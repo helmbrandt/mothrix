@@ -65,6 +65,12 @@ function keyOf(m: Message): string {
   return m.event_id || `local:${m.key}`;
 }
 
+/** A row's key among the conversation's: the timeline's own id, which a
+ * message keeps when it reaches the server (its event id comes then). */
+function rowKey(m: Message, index: number): string {
+  return m.key ? `k:${m.key}` : `${keyOf(m)}#${index}`;
+}
+
 /** A page the conversation opens above itself. */
 export type Subpage =
   | { name: "forward"; event_id: string }
@@ -582,17 +588,22 @@ export function Conversation(props: {
     props.thread ? (pinnedView ? "Pinned" : "Thread") : roomOf(props.room)?.name ?? "";
   // Who is writing, in Rust's words.
   const subtitle = () => typing();
-  // In reading order, with the pictures that came. nsh 0.8 redraws a
-  // row only for a new item object: a message whose picture came is a
-  // copy with it.
+  // In reading order, with the pictures that came. A row is drawn again
+  // only for another message object (`reduce` keeps the object of one
+  // that did not change): a message whose picture came is a copy with
+  // it, made once for that message and picture.
+  const withPicture = new WeakMap<Message, Message>();
   const shown = computed(() => {
     const got = pictures();
-    return items().map((m) => (m.image && got[m.event_id] ? { ...m, picture: got[m.event_id] } : m));
-  });
-  // The messages that start a group (their sender's name above them).
-  const firsts = computed(() => {
-    const list = items();
-    return new Set(list.filter((m) => !m.continues).map(keyOf));
+    return items().map((m) => {
+      const url = m.image ? got[m.event_id] : undefined;
+      if (!url) return m;
+      const made = withPicture.get(m);
+      if (made?.picture === url) return made;
+      const copy = { ...m, picture: url };
+      withPicture.set(m, copy);
+      return copy;
+    });
   });
   // At the end, the view stays at the end as messages come.
   let scroller: ScrollRef | undefined;
@@ -616,8 +627,18 @@ export function Conversation(props: {
   cleanup(() => {
     if (ends.get(end) === toNewest) ends.delete(end);
   });
+  // Read by the scroll view's content: only whether there is a message,
+  // so that the rows are not all made again at every change.
+  const empty = computed(() => shown().length === 0);
+  // A new message at the end is scrolled to; other changes (read
+  // receipts, reactions, pictures) only grow the rows, which the content's
+  // layout follows below without an animation of its own.
+  let newest = "";
   effect(() => {
-    shown();
+    const list = items();
+    const last = list.length ? keyOf(list[list.length - 1]) : "";
+    if (last === newest) return;
+    newest = last;
     if (isAtEnd()) toEnd(true);
   });
   // The keyboard coming or going changes what fits: the end stays in view.
@@ -724,23 +745,35 @@ export function Conversation(props: {
               }
             }}>
             {() =>
-              shown().length === 0 ? (
+              empty() ? (
                 <View class="items-center p-10">
                   <Text class="text-muted-foreground">{pinnedView ? "Nothing pinned." : ""}</Text>
                 </View>
               ) : (
-                shown().map((m) => (
-                  <View onLayout={({ bounds }) => m.event_id && rowTop.set(m.event_id, bounds.origin.y)}>
-                    <MessageRow
-                      message={m}
-                      first={firsts().has(keyOf(m))}
-                      picture={m.picture}
-                      marked={reveal() === m.event_id}
-                      onMode={(next) => box?.setMode(next)}
-                      onPage={props.onPage}
-                    />
-                  </View>
-                ))
+                // Kept by message: a row is made again only when its
+                // message changed, never all of them (they would jump).
+                <Each of={shown()} key={rowKey}>
+                  {(item) => {
+                    const marked = computed(() => reveal() === item().event_id);
+                    return (
+                      <View onLayout={({ bounds }) => item().event_id && rowTop.set(item().event_id, bounds.origin.y)}>
+                        {() => {
+                          const m = item();
+                          return (
+                            <MessageRow
+                              message={m}
+                              first={!m.continues}
+                              picture={m.picture}
+                              marked={marked()}
+                              onMode={(next) => box?.setMode(next)}
+                              onPage={props.onPage}
+                            />
+                          );
+                        }}
+                      </View>
+                    );
+                  }}
+                </Each>
               )
             }
             </View>

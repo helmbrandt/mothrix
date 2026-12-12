@@ -290,3 +290,29 @@ test("a message swiped right is replied to, a short pull is not", async () => {
   await app.waitUntil(() => app.count("text:Yes!") === 2);
   await app.waitFor("text:✕");
 });
+
+test("a timeline told again changes only the message that changed, in its place", async () => {
+  const app = await started();
+  const told = JSON.parse(JSON.stringify(snapshot)).snapshot;
+  const timeline = { type: "timeline", room: told.open_room, thread: null, items: told.items };
+  // Keys as Rust gives them, and the same timeline once more: as it was.
+  told.items.forEach((m: { key: string }, index: number) => (m.key = `id${index}`));
+  await app.host.send("event", JSON.stringify(timeline));
+  await app.host.send("event", JSON.stringify(timeline));
+  await app.waitFor("text:Yes!");
+  expect(app.count("text:✓ read by Amy")).toBe(1);
+  // Read by someone else now: the line changes under that message alone.
+  told.items[1].read_by_line = "✓ read by Amy, Ben";
+  await app.host.send("event", JSON.stringify(timeline));
+  await app.waitFor("text:✓ read by Amy, Ben");
+  expect(app.count("text:✓ read by Amy")).toBe(0);
+  const texts = app.texts();
+  const at = (text: string) => texts.findIndex((shown) => shown.includes(text));
+  expect(at("Yes!")).toBeLessThan(at("✓ read by Amy, Ben"));
+  expect(at("✓ read by Amy, Ben")).toBeLessThan(at("Lunch?"));
+  // A message that came at the end is shown after the others.
+  told.items.push({ ...told.items[1], key: "id9", event_id: "$9", body: "Later", copy: "Later", blocks: [], read_by_line: null });
+  await app.host.send("event", JSON.stringify(timeline));
+  await app.waitFor("text:Later");
+  expect(app.texts().findIndex((shown) => shown.includes("Later"))).toBeGreaterThan(at("Lunch?"));
+});

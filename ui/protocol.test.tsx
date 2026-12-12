@@ -252,9 +252,11 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     },
   },
   timeline: {
+    // Told into an empty conversation (the snapshot's holds the same).
+    from: { items: [] },
     changed: ["items"],
     check: (after, event) => {
-      expect(after.items).toBe(event.items);
+      expect(after.items).toEqual(event.items);
       expect(after.items[0].blocks[0]).toEqual({
         type: "text",
         runs: [
@@ -551,6 +553,24 @@ test("another room opened leaves the last one's pictures and asked file behind; 
   // A timeline of the conversation shown before is not taken.
   const late = step(other.state, sample("timeline"));
   expect(late.changed).toEqual([]);
+});
+
+test("a timeline told again keeps the messages that did not change, and the list when none did", () => {
+  const before = afterSnapshot();
+  const told = sample("timeline");
+  const first = step({ ...before, items: [], openRoom: told.room, openThread: told.thread ?? null }, told).state;
+  expect(first.items.length).toBeGreaterThan(1);
+  // The same again, as new objects from JSON: nothing changes.
+  const again = step(first, JSON.parse(JSON.stringify(told)));
+  expect(again.changed).toEqual([]);
+  expect(again.state.items).toBe(first.items);
+  // One message read by someone: only its object is new.
+  const read = JSON.parse(JSON.stringify(told));
+  read.items[0].read_by_line = "Read by Amy";
+  const after = step(first, read).state;
+  expect(after.items[0]).not.toBe(first.items[0]);
+  expect(after.items[0].read_by_line).toBe("Read by Amy");
+  for (let i = 1; i < first.items.length; i++) expect(after.items[i]).toBe(first.items[i]);
 });
 
 test("the desktop engine's events: a release with what to say, and raising the window", () => {

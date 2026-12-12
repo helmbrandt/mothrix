@@ -194,6 +194,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                 <Avatar
                   name={name}
                   src={avatars()[props.room]}
+                  fallbackDelay={Infinity}
                   class="w-24 h-24 rounded-full"
                   imageClass="rounded-full"
                   fallbackClass="rounded-full items-center justify-center text-[36px] font-semibold text-background"
