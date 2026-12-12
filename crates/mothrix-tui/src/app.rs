@@ -1577,6 +1577,13 @@ impl App {
                 self.filter.insert_str(line.trim());
                 self.snap_cursor_to_filter();
             }
+            // Typing into the panel's field: one line, as in the dialog.
+            Event::Paste(text) if self.panel_input().is_some() => {
+                let line = text.split(['\r', '\n']).collect::<Vec<_>>().join(" ");
+                if let Some(input) = self.panel_input() {
+                    input.insert_str(line.trim());
+                }
+            }
             Event::Paste(text) => {
                 self.focus = Focus::Composer;
                 // Dropping a file onto the terminal pastes its path.
@@ -1684,7 +1691,11 @@ impl App {
             return;
         }
         // `?` is the help, except where it is typed.
-        if key.code == KeyCode::Char('?') && self.focus != Focus::Composer && !self.filtering {
+        if key.code == KeyCode::Char('?')
+            && self.focus != Focus::Composer
+            && !self.filtering
+            && self.panel_input().is_none()
+        {
             return self.toggle_help();
         }
         if self.focus == Focus::Composer && !ctrl && !alt && self.on_mention_key(key) {

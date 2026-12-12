@@ -173,6 +173,25 @@ impl App {
         self.send_later(Command::RoomDetails { room_id });
     }
 
+    /// The panel's text field (who to invite, the room's name or topic)
+    /// while the panel has the keys and one is being typed in.
+    pub(super) fn panel_input(&mut self) -> Option<&mut crate::input::Input> {
+        if self.focus != Focus::Panel || !self.panel_shown() {
+            return None;
+        }
+        match self.panel.as_mut()? {
+            InfoPanel {
+                info:
+                    RoomInfo {
+                        mode: InfoMode::Input(_, input),
+                        ..
+                    },
+                settings: None,
+            } => Some(input),
+            _ => None,
+        }
+    }
+
     /// Keys while the panel has them: those of the page it shows.
     pub(super) fn on_panel_key(
         &mut self,
@@ -332,6 +351,33 @@ mod tests {
         // Alt+I again closes it, and it stays closed.
         app.on_event(key(KeyCode::Char('i'), KeyModifiers::ALT));
         assert!(app.panel.is_none() && !app.state.prefs.info_panel);
+    }
+
+    #[test]
+    fn the_panel_s_text_field_takes_a_question_mark_and_what_is_pasted() {
+        let mut app = app_in_room(160);
+        app.on_event(key(KeyCode::Char('i'), KeyModifiers::ALT));
+        app.on_room_details(crate::model::RoomDetails {
+            room_id: "!a".into(),
+            name: "A".into(),
+            can_invite: true,
+            ..Default::default()
+        });
+        // Not typing: `?` is the help.
+        app.on_event(key(KeyCode::Char('?'), KeyModifiers::NONE));
+        assert!(app.overlays.is_open::<crate::app::Help>());
+        app.on_event(key(KeyCode::Esc, KeyModifiers::NONE));
+        app.on_event(key(KeyCode::Char('i'), KeyModifiers::NONE));
+        app.on_event(key(KeyCode::Char('?'), KeyModifiers::NONE));
+        assert!(!app.overlays.is_open::<crate::app::Help>());
+        app.on_event(Event::Paste("@amy:x\n".into()));
+        app.on_event(Event::Paste("and\nben".into()));
+        assert!(app.composer.is_empty());
+        assert_eq!(app.focus, Focus::Panel);
+        let InfoMode::Input(_, input) = &app.panel.as_ref().unwrap().info.mode else {
+            panic!("no longer typing");
+        };
+        assert_eq!(input.text(), "?@amy:xand ben");
     }
 
     #[test]
