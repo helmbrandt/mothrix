@@ -395,6 +395,23 @@ fn text(now: &str, empty: &str, placeholder: &'static str) -> (String, Kind) {
     )
 }
 
+/// An address, which may hold a password (`http://amy:pw@proxy:3128`):
+/// then it shows without it, and is typed anew, as a secret is.
+fn address(now: &str, empty: &str, placeholder: &'static str) -> (String, Kind) {
+    match crate::config::without_password(now) {
+        Some(shown) => (
+            shown,
+            Kind::Text {
+                text: String::new(),
+                placeholder,
+                secret: true,
+                list: false,
+            },
+        ),
+        None => text(now, empty, placeholder),
+    }
+}
+
 fn list(now: &[String], empty: &str, placeholder: &'static str) -> (String, Kind) {
     let joined = now.join(", ");
     (
@@ -519,7 +536,7 @@ fn row(def: &Def, prefs: &Prefs, sections: &[Section]) -> PrefRow {
             "your system's language and US English",
             "de_DE, en_US",
         ),
-        "languagetool_url" => text(&prefs.languagetool_url, "not set", "https://lt.example.org"),
+        "languagetool_url" => address(&prefs.languagetool_url, "not set", "https://lt.example.org"),
         "languagetool_languages" => list(
             &prefs.languagetool_languages,
             "any (detected)",
@@ -545,7 +562,7 @@ fn row(def: &Def, prefs: &Prefs, sections: &[Section]) -> PrefRow {
                 list: false,
             },
         ),
-        "proxy" => text(
+        "proxy" => address(
             &prefs.proxy,
             "none (direct)",
             "http://proxy:3128 or socks5://…",
@@ -589,8 +606,13 @@ fn unread_view(prefs: &Prefs, sections: &[Section]) -> String {
 /// name) given `value`: one a row offers, or what the config file would
 /// hold. The read receipts' row takes its way ("names", "count", "off"),
 /// the pictures' switch on or off (on: as they were, else "auto"), a
-/// list typed text. The error says what is wrong; then nothing changed.
+/// list typed text, a number what its row allows (the nearest end of
+/// it). The error says what is wrong; then nothing changed.
 pub fn change(prefs: &Prefs, key: &str, value: Value) -> Result<Prefs, String> {
+    let value = match (range(prefs, key), value.as_i64()) {
+        (Some((least, most)), Some(number)) => Value::from(number.clamp(least, most)),
+        _ => value,
+    };
     match (key, &value) {
         ("read_receipts", Value::String(way)) => {
             let Some(((shown, count), _, _)) = RECEIPTS.iter().find(|(_, name, _)| name == way)
@@ -618,6 +640,15 @@ pub fn change(prefs: &Prefs, key: &str, value: Value) -> Result<Prefs, String> {
             prefs.with(key, Value::Array(words))
         }
         _ => prefs.with(key, value),
+    }
+}
+
+/// The numbers the row `key` allows, where it is a number.
+fn range(prefs: &Prefs, key: &str) -> Option<(i64, i64)> {
+    let def = DEFS.iter().find(|def| def.key == key)?;
+    match row(def, prefs, &[]).kind {
+        Kind::Number { least, most, .. } => Some((least, most)),
+        _ => None,
     }
 }
 
@@ -656,8 +687,45 @@ mod tests {
                 .map(|row| row.key)
                 .collect();
             let mut once = keys.clone();
+            once.sort_unstable();
             once.dedup();
-            assert_eq!(keys, once, "{front:?}");
+            assert_eq!(keys.len(), once.len(), "{front:?}");
+        }
+    }
+
+    #[test]
+    fn a_number_stays_within_its_row() {
+        let prefs = Prefs::default();
+        let (least, most) = LIST_WIDTHS;
+        let width = |value: i64| {
+            change(&prefs, "room_list_width", Value::from(value))
+                .unwrap()
+                .room_list_width
+        };
+        assert_eq!(width(0), least);
+        assert_eq!(width(-5), least);
+        assert_eq!(width(10_000), most);
+        assert_eq!(width(30), 30);
+        let panel = change(&prefs, "info_panel_width", Value::from(1)).unwrap();
+        assert_eq!(panel.info_panel_width, PANEL_WIDTHS.0);
+    }
+
+    #[test]
+    fn an_address_with_a_password_shows_without_it() {
+        for key in ["proxy", "languagetool_url"] {
+            let prefs =
+                change(&Prefs::default(), key, Value::from("http://amy:pw@host:1")).unwrap();
+            for front in every_front_end() {
+                let Some(row) = row_of(key, &prefs, &[], front) else {
+                    continue;
+                };
+                assert_eq!(row.value, "http://amy:***@host:1", "{key}");
+                assert!(
+                    matches!(&row.kind, Kind::Text { text, secret: true, .. } if text.is_empty()),
+                    "{key}"
+                );
+                assert!(!serde_json::to_string(&row).unwrap().contains("pw"));
+            }
         }
     }
 

@@ -440,5 +440,19 @@ mod tests {
         app.on_event(key(KeyCode::Enter));
         assert_eq!(app.state.prefs.proxy, "http://p:3128");
         assert!(app.state.config_dirty);
+        // One with a password shows without it, and is typed anew.
+        app.set_pref("proxy", "http://amy:pw@p:3128".into());
+        assert_eq!(
+            app.setting_value(Setting::Pref("proxy")),
+            "http://amy:***@p:3128"
+        );
+        app.on_event(key(KeyCode::Enter));
+        let edit = app.overlays.get::<SettingsDialog>().unwrap().edit.as_ref();
+        assert_eq!(edit.map(|input| input.text()), Some(""));
+        for c in "http://amy:new@p:3128".chars() {
+            app.on_event(key(KeyCode::Char(c)));
+        }
+        app.on_event(key(KeyCode::Enter));
+        assert_eq!(app.state.prefs.proxy, "http://amy:new@p:3128");
     }
 }

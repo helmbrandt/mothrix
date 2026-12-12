@@ -455,6 +455,24 @@ fn proxy_rules(configured: &str, env: impl Fn(&str) -> Option<String>) -> Vec<Pr
     .collect()
 }
 
+/// An address as it may be shown (a proxy's, a LanguageTool server's):
+/// what stands before an `@` in front of its host is a password, or a
+/// token given as the user, and shows as `***`; a user before a `:`
+/// stays. None when there is nothing to hide.
+pub fn without_password(address: &str) -> Option<String> {
+    let (scheme, rest) = match address.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None => (String::new(), address),
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let at = rest[..host_end].rfind('@')?;
+    let hidden = match rest[..at].split_once(':') {
+        Some((user, _)) => format!("{user}:***"),
+        None => "***".to_owned(),
+    };
+    Some(format!("{scheme}{hidden}{}", &rest[at..]))
+}
+
 /// An HTTP client that goes through `proxies`.
 fn client_through(proxies: Result<Vec<matrix_sdk::reqwest::Proxy>>) -> matrix_sdk::reqwest::Client {
     // A server that stops answering must not keep a download or a
@@ -466,12 +484,20 @@ fn client_through(proxies: Result<Vec<matrix_sdk::reqwest::Proxy>>) -> matrix_sd
         Ok(proxies) => through(builder, proxies),
         // A proxy that cannot be understood is no reason to go around
         // it: nothing gets out, and the request says why not.
-        Err(_) => match matrix_sdk::reqwest::Proxy::all("http://proxy.invalid:9") {
-            Ok(nowhere) => builder.proxy(nowhere),
-            Err(_) => builder,
-        },
+        Err(_) => through(builder, vec![nowhere()]),
     };
-    builder.build().unwrap_or_default()
+    // Nor is a client that cannot be made with them: the HTTP library's
+    // own would go by its own rules, around the proxy.
+    builder.build().unwrap_or_else(|_| {
+        through(matrix_sdk::reqwest::Client::builder(), vec![nowhere()])
+            .build()
+            .expect("the HTTP library makes no client at all")
+    })
+}
+
+/// A proxy that leads nowhere: what goes through it does not get out.
+fn nowhere() -> matrix_sdk::reqwest::Proxy {
+    matrix_sdk::reqwest::Proxy::all("http://proxy.invalid:9").expect("a valid proxy address")
 }
 
 /// `builder` with these proxies, and no others: without any, the HTTP
@@ -532,6 +558,28 @@ mod tests {
             "http://proxy:3128"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_password_in_an_address_is_not_shown() {
+        for (address, shown) in [
+            ("http://amy:pw@proxy:3128", "http://amy:***@proxy:3128"),
+            ("amy:p@ss@proxy:3128", "amy:***@proxy:3128"),
+            ("socks5://token@proxy:1080/", "socks5://***@proxy:1080/"),
+            (
+                "https://amy:pw@lt.example/v2/check",
+                "https://amy:***@lt.example/v2/check",
+            ),
+        ] {
+            assert_eq!(without_password(address).as_deref(), Some(shown));
+        }
+        for plain in [
+            "http://proxy:3128",
+            "proxy:3128",
+            "https://lt.example/v2/check?mail=a@b",
+        ] {
+            assert_eq!(without_password(plain), None, "{plain}");
+        }
     }
 
     #[test]

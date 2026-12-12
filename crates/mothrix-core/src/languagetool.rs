@@ -305,6 +305,8 @@ pub async fn check(
     variants: &str,
 ) -> Result<Vec<GrammarMatch>, String> {
     let endpoint = endpoint(&access.url);
+    // What the notices say: without a password in the address.
+    let named = crate::config::without_password(&endpoint).unwrap_or_else(|| endpoint.clone());
     let mut pairs = vec![("text", text), ("language", language)];
     // Variants only apply when the server picks the language.
     if language == "auto" && !variants.is_empty() {
@@ -325,26 +327,23 @@ pub async fn check(
         .timeout(Duration::from_secs(30))
         .send()
         .await
-        .map_err(|_| format!("cannot reach {endpoint}"))?;
+        .map_err(|_| format!("cannot reach {named}"))?;
     if matches!(response.status().as_u16(), 401 | 403) {
         return Err(format!(
-            "{endpoint} refused the login (check user and API key)"
+            "{named} refused the login (check user and API key)"
         ));
     }
     if !response.status().is_success() {
-        return Err(format!(
-            "{endpoint} answered {}",
-            response.status().as_u16()
-        ));
+        return Err(format!("{named} answered {}", response.status().as_u16()));
     }
     let body = response
         .text()
         .await
-        .map_err(|_| format!("no answer from {endpoint}"))?;
-    let value: Value = serde_json::from_str(&body)
-        .map_err(|_| format!("{endpoint} is not a LanguageTool server"))?;
+        .map_err(|_| format!("no answer from {named}"))?;
+    let value: Value =
+        serde_json::from_str(&body).map_err(|_| format!("{named} is not a LanguageTool server"))?;
     if !value["matches"].is_array() {
-        return Err(format!("{endpoint} is not a LanguageTool server"));
+        return Err(format!("{named} is not a LanguageTool server"));
     }
     Ok(parse(text, &value))
 }

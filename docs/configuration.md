@@ -84,7 +84,8 @@ no settings until the file is put right.
   and `ALL_PROXY`, none of them for the hosts `NO_PROXY` names; else
   direct (automatic proxy discovery is not used). A proxy address that
   cannot be used stops mothrix from connecting rather than going around
-  it
+  it. A password in it (`http://user:password@proxy:3128`) is not shown
+  in the settings: the address is typed anew there
 - `account` (the profile the room list shows; empty for all),
   `[account_names]` (your names for accounts), `iserv` (the profiles in
   IServ mode, like `["school"]`: only what IServ's messenger has is
