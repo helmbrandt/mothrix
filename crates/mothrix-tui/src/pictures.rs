@@ -6,7 +6,7 @@
 //! be written to the terminal for them. Nothing else asks which
 //! protocol is in use to show a picture.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ratatui::{
     buffer::Buffer,
@@ -89,6 +89,9 @@ pub struct Pictures {
     /// make them again for another cell size: a Sixel picture has its
     /// size in pixels.
     sixel_made_of: HashMap<String, (Vec<u8>, usize, usize)>,
+    /// Those of them made for a cell size that is no more: made again
+    /// when they are painted next ([`Pictures::sixel_for`]).
+    sixel_outdated: HashSet<String>,
     /// Smaller copies of those, for where the whole one has no room: the
     /// last size each was painted at (columns, rows), and its sequence.
     sixel_fitted: HashMap<String, ((usize, usize), String)>,
@@ -114,6 +117,7 @@ impl Default for Pictures {
             next_kitty_id: 1,
             sixel: HashMap::new(),
             sixel_made_of: HashMap::new(),
+            sixel_outdated: HashSet::new(),
             sixel_fitted: HashMap::new(),
             cell_px: (10, 20),
             logo_for: None,
@@ -133,20 +137,17 @@ impl Pictures {
     /// The terminal's cells have this size in pixels (Sixel pictures are
     /// made to fit them).
     /// When that changed (the terminal zoomed), the pictures are made
-    /// again for it and painted anew; the logo is made again by itself
-    /// ([`Pictures::ensure_logo`]).
+    /// again for it as they are painted next, and painted anew; the logo
+    /// is made again by itself ([`Pictures::ensure_logo`]). Only those
+    /// painted are made: a terminal that counts its padding can say
+    /// another size now and then, while a drag goes on.
     pub fn set_cell_px(&mut self, cell_px: (u16, u16)) {
         if cell_px == self.cell_px {
             return;
         }
         self.cell_px = cell_px;
-        for (key, (png, columns, rows)) in &self.sixel_made_of {
-            match crate::sixel::for_preview(png, *columns, *rows, cell_px) {
-                Some(sixel) => self.sixel.insert(key.clone(), sixel),
-                None => self.sixel.remove(key),
-            };
-        }
-        // Made again when they are painted next.
+        self.sixel_outdated
+            .extend(self.sixel_made_of.keys().cloned());
         self.sixel_fitted.clear();
         self.painted.clear();
     }
@@ -168,6 +169,7 @@ impl Pictures {
                         self.cell_px,
                     ) {
                         self.sixel.insert(key.clone(), sixel);
+                        self.sixel_outdated.remove(&key);
                         if key != crate::logo::KEY {
                             self.sixel_made_of.insert(
                                 key.clone(),
@@ -203,6 +205,7 @@ impl Pictures {
         self.previews.retain(|key, _| key == logo);
         self.sixel.retain(|key, _| key == logo);
         self.sixel_made_of.clear();
+        self.sixel_outdated.clear();
         self.sixel_fitted.clear();
         let gone: Vec<String> = self
             .kitty_ids
@@ -303,6 +306,18 @@ impl Pictures {
         self.placements.push(placement);
     }
 
+    /// Whether the cell at (`x`, `y`) is kept for a picture this frame:
+    /// one placed for Sixel, or one of kitty's placeholders (`symbol`).
+    /// Drawing a cell of it again in another style would wipe the Sixel
+    /// picture's pixels there unseen, or show another of kitty's.
+    pub fn holds(&self, x: u16, y: u16, symbol: &str) -> bool {
+        crate::kitty::is_placeholder(symbol)
+            || self.placements.iter().any(|placement| {
+                (placement.x..placement.x + placement.columns).contains(&x)
+                    && (placement.y..placement.y + placement.rows).contains(&y)
+            })
+    }
+
     /// The placements of the frame just drawn into `buffer` that can be
     /// painted: those whose cells are all blank (nothing covers them).
     pub fn visible(&self, buffer: &Buffer) -> Vec<Placement> {
@@ -352,6 +367,14 @@ impl Pictures {
             .get(key)
             .map(|preview| (preview.png_columns, preview.png_rows));
         if whole == Some(size) || !self.sixel_made_of.contains_key(key) {
+            if self.sixel_outdated.remove(key)
+                && let Some((png, columns, rows)) = self.sixel_made_of.get(key)
+            {
+                match crate::sixel::for_preview(png, *columns, *rows, self.cell_px) {
+                    Some(sixel) => self.sixel.insert(key.clone(), sixel),
+                    None => self.sixel.remove(key),
+                };
+            }
             return self.sixel.get(key);
         }
         if self
@@ -546,18 +569,28 @@ mod tests {
         let mut pictures = pictures(Graphics::Sixel);
         pictures.add("$a".into(), Preview { png, ..preview() });
         let before = pictures.sixel["$a"].clone();
-        pictures.painted = vec![Placement {
+        let placement = Placement {
             key: "$a".into(),
             x: 0,
             y: 0,
             columns: 6,
             rows: 2,
             selected: false,
-        }];
-        // Zoomed out: smaller cells, a smaller picture in the same cells.
+        };
+        pictures.painted = vec![placement.clone()];
+        // Zoomed out: smaller cells, a smaller picture in the same cells,
+        // made as it is painted next (not for every size said meanwhile).
+        pictures.set_cell_px((9, 18));
         pictures.set_cell_px((8, 16));
-        assert_ne!(pictures.sixel["$a"], before);
         assert!(pictures.painted.is_empty(), "painted again");
+        assert_eq!(pictures.sixel["$a"], before);
+        let painted = pictures.paint(vec![placement.clone()]);
+        let after = pictures.sixel["$a"].clone();
+        assert_ne!(after, before);
+        assert!(painted.contains(&after));
+        // Once.
+        pictures.paint(vec![placement]);
+        assert!(pictures.sixel_outdated.is_empty());
         pictures.clear();
         assert!(pictures.sixel_made_of.is_empty());
     }
@@ -677,6 +710,9 @@ mod tests {
         buffer.set_string(22, 2, "x", Style::new());
         let visible = pictures.visible(&buffer);
         assert_eq!(visible, [placement(2, "$a")]);
+        // Their cells are kept for them, and only theirs.
+        assert!(pictures.holds(2, 1, " ") && pictures.holds(7, 2, " "));
+        assert!(!pictures.holds(8, 1, " ") && !pictures.holds(2, 3, " "));
 
         assert!(pictures.stale(&visible));
         assert_eq!(pictures.paint(visible.clone()), "\x1b7\x1b[2;3HSIXEL\x1b8");

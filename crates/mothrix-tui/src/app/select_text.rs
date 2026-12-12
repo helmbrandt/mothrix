@@ -150,39 +150,51 @@ pub fn word_around(chars: &[char], at: usize) -> Option<(usize, usize)> {
 
 /// The rows `text` takes at `width` cells, as char ranges (start, end):
 /// broken at its line ends, and where a row is full after its last space
-/// (inside a word that has none).
+/// (inside a word that has none). Characters drawn as one (an emoji with
+/// a skin tone, a letter with its accent) are measured as one and stay on
+/// one row.
 pub fn rows(text: &str, width: usize) -> Vec<(usize, usize)> {
-    let chars: Vec<char> = text.chars().collect();
-    let cells = |c: &char| crate::inline::cells(*c);
+    use crate::input::grapheme_cells;
+    use unicode_segmentation::UnicodeSegmentation;
+    // Each grapheme with the char index it starts at.
+    let mut graphemes = Vec::new();
+    let mut chars = 0;
+    for grapheme in text.graphemes(true) {
+        graphemes.push((chars, grapheme));
+        chars += grapheme.chars().count();
+    }
+    let cells = |(_, grapheme): &(usize, &str)| grapheme_cells(grapheme);
     let width = width.max(1);
     let mut rows = Vec::new();
+    // The row's start and the space last seen, as indices of `graphemes`.
     let (mut start, mut used, mut space, mut at) = (0, 0, None, 0);
-    while at < chars.len() {
-        let c = chars[at];
-        if c == '\n' {
-            rows.push((start, at));
+    let char_at = |index: usize| graphemes.get(index).map_or(chars, |(char_at, _)| *char_at);
+    while at < graphemes.len() {
+        let grapheme = graphemes[at].1;
+        if grapheme == "\n" || grapheme == "\r\n" {
+            rows.push((char_at(start), char_at(at)));
             (start, used, space) = (at + 1, 0, None);
             at += 1;
             continue;
         }
-        if used + cells(&c) > width && at > start {
+        if used + cells(&graphemes[at]) > width && at > start {
             let cut = match space {
                 Some(space) if space > start => space + 1,
                 _ => at,
             };
-            rows.push((start, cut));
+            rows.push((char_at(start), char_at(cut)));
             start = cut;
-            used = chars[start..at].iter().map(cells).sum();
+            used = graphemes[start..at].iter().map(cells).sum();
             space = None;
             continue;
         }
-        if c == ' ' {
+        if grapheme == " " {
             space = Some(at);
         }
-        used += cells(&c);
+        used += cells(&graphemes[at]);
         at += 1;
     }
-    rows.push((start, chars.len()));
+    rows.push((char_at(start), chars));
     rows
 }
 
@@ -395,6 +407,10 @@ mod tests {
         assert_eq!(rows("", 10), [(0, 0)]);
         // A wide character that does not fit goes to the next row.
         assert_eq!(rows("abc👋", 4), [(0, 3), (3, 4)]);
+        // A thumb with a skin tone is two chars in two cells, never parted;
+        // an accent made of two chars is one cell.
+        assert_eq!(rows("ab👍🏽", 3), [(0, 2), (2, 4)]);
+        assert_eq!(rows("ae\u{301}b", 2), [(0, 3), (3, 4)]);
     }
 
     #[test]

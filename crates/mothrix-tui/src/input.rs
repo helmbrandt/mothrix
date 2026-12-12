@@ -65,27 +65,40 @@ impl Input {
 
     /// What of the text fits into `width` terminal cells with the cursor in
     /// view, and the cell the cursor is in (counted from the left of it).
+    /// Characters drawn as one (an emoji with a skin tone, a family joined
+    /// of several) are measured as one and never cut; a tab shows as a
+    /// space.
     pub fn view(&self, width: usize) -> (String, u16) {
-        let chars: Vec<char> = self.text.chars().collect();
-        let cursor = self.cursor.min(chars.len());
-        let cells = |c: &char| crate::inline::cells(*c);
+        let graphemes: Vec<&str> = self.text.graphemes(true).collect();
+        let cursor = self.cursor.min(self.len_chars());
+        // The graphemes wholly before the cursor.
+        let mut before = 0;
+        let mut at = 0;
+        for grapheme in &graphemes {
+            at += grapheme.chars().count();
+            if at > cursor {
+                break;
+            }
+            before += 1;
+        }
+        let cells = |grapheme: &&str| grapheme_cells(grapheme);
         // Start as far left as the cursor (and a cell for it) allows.
-        let mut skip = cursor;
+        let mut skip = before;
         let mut used = 1;
-        while skip > 0 && used + cells(&chars[skip - 1]) <= width {
+        while skip > 0 && used + cells(&graphemes[skip - 1]) <= width {
             skip -= 1;
-            used += cells(&chars[skip]);
+            used += cells(&graphemes[skip]);
         }
         let mut shown = String::new();
         let mut filled = 0;
-        for c in &chars[skip..] {
-            if filled + cells(c) > width {
+        for grapheme in &graphemes[skip..] {
+            if filled + cells(grapheme) > width {
                 break;
             }
-            filled += cells(c);
-            shown.push(*c);
+            filled += cells(grapheme);
+            shown.extend(grapheme.chars().map(drawn));
         }
-        let column: usize = chars[skip..cursor].iter().map(cells).sum();
+        let column: usize = graphemes[skip..before].iter().map(cells).sum();
         (shown, column as u16)
     }
 
@@ -127,10 +140,13 @@ impl Input {
         self.cursor += 1;
     }
 
+    /// Put `s` in at the cursor, without its carriage returns (a pasted
+    /// Windows line end is one line break), and the cursor after it.
     pub fn insert_str(&mut self, s: &str) {
-        for c in s.chars().filter(|c| *c != '\r') {
-            self.insert(c);
-        }
+        let s: String = s.chars().filter(|c| *c != '\r').collect();
+        let at = self.byte_index(self.cursor);
+        self.text.insert_str(at, &s);
+        self.cursor += s.chars().count();
     }
 
     /// Where the characters the screen draws as one begin (a letter with
@@ -352,6 +368,25 @@ impl Input {
     }
 }
 
+/// The cells ratatui draws `grapheme` in: the width of all of it, so an
+/// emoji with a skin tone, or several joined, is two. A line break takes
+/// none; a tab or another control character is drawn as a space
+/// ([`drawn`]), one cell.
+pub fn grapheme_cells(grapheme: &str) -> usize {
+    match grapheme {
+        "\n" | "\r\n" => 0,
+        _ if grapheme.contains(char::is_control) => 1,
+        _ => unicode_width::UnicodeWidthStr::width(grapheme),
+    }
+}
+
+/// A character as it is drawn: ratatui leaves out what holds a control
+/// character, so a tab (or another) is a space, the one cell
+/// [`grapheme_cells`] gives it. What is sent keeps it.
+pub fn drawn(c: char) -> char {
+    if c.is_control() { ' ' } else { c }
+}
+
 /// What a character is to the word keys: letters and digits make words,
 /// and so does a run of other marks (`...`, `://`); spaces part them.
 #[derive(PartialEq)]
@@ -411,6 +446,35 @@ mod tests {
         input.set_cursor(1);
         assert_eq!(input.view(20), ("日本語です".to_owned(), 2));
         assert_eq!(input.masked().view(20), ("•••••".to_owned(), 1));
+    }
+
+    #[test]
+    fn the_view_measures_an_emoji_drawn_as_one_as_two_cells() {
+        let mut input = Input::default();
+        // A thumb with a skin tone, a family joined of four: two cells each.
+        input.set("👍🏽x👨‍👩‍👧‍👦");
+        assert_eq!(input.view(20), ("👍🏽x👨‍👩‍👧‍👦".to_owned(), 5));
+        // Where only part fits, none of it is cut.
+        assert_eq!(input.view(4), ("x👨‍👩‍👧‍👦".to_owned(), 3));
+        input.set_cursor(2);
+        assert_eq!(input.view(20).1, 2);
+        // A tab is drawn as a space, one cell, and kept in the text.
+        input.set("a\tb");
+        assert_eq!(input.view(20), ("a b".to_owned(), 3));
+        assert_eq!(input.text(), "a\tb");
+    }
+
+    #[test]
+    fn a_long_paste_goes_in_at_once_without_carriage_returns() {
+        let mut input = Input::default();
+        input.set("[]");
+        input.set_cursor(1);
+        let line = "line with ümlauts\r\n";
+        let pasted = line.repeat(4000);
+        input.insert_str(&pasted);
+        let expected = format!("[{}]", "line with ümlauts\n".repeat(4000));
+        assert_eq!(input.text(), expected);
+        assert_eq!(input.cursor(), expected.chars().count() - 1);
     }
 
     #[test]

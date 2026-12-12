@@ -28,7 +28,7 @@ use crate::{
     },
     codeblock::{self, Segment},
     inline,
-    input::Input,
+    input::{Input, grapheme_cells},
     keys::Act,
     matrix::SyncStatus,
     model::{Item, ItemKind, Poll, VerifyState},
@@ -140,8 +140,9 @@ fn line_at(inner: Rect, offset: u16) -> Rect {
 }
 
 /// Keep the conversation's text as it was drawn, for copying a part of it
-/// (`App::timeline_text`), and mark the cells a drag passed over. The
-/// cell after a wide character is kept empty, so that it adds no space.
+/// (`App::timeline_text`), and mark the cells a drag passed over, but for
+/// those of pictures. The cell after a wide character is kept empty, so
+/// that it adds no space.
 fn record_timeline(frame: &mut Frame, app: &mut App) {
     let area = app.timeline_text.area.intersection(frame.area());
     let marked = Style::new()
@@ -166,7 +167,10 @@ fn record_timeline(frame: &mut Frame, app: &mut App) {
                         .collect(),
                 );
             }
-            if app.drag.is_some_and(|drag| drag.covers(Position { x, y })) {
+            // A picture is not marked: its cells stay as they are.
+            if app.drag.is_some_and(|drag| drag.covers(Position { x, y }))
+                && !app.pictures.holds(x, y, cell.symbol())
+            {
                 cell.set_style(marked);
             }
         }
@@ -1051,15 +1055,6 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
 // Composer
 // ---------------------------------------------------------------------------
 
-/// The cells ratatui draws `grapheme` in: the width of all of it, so an
-/// emoji with a skin tone, or several joined, is two.
-fn grapheme_cells(grapheme: &str) -> usize {
-    match grapheme {
-        "\n" => 0,
-        _ => unicode_width::UnicodeWidthStr::width(grapheme),
-    }
-}
-
 /// Break the composer text into rows of at most `width` cells and locate the
 /// cursor: returns (rows, cursor row, cursor column in cells). Characters
 /// drawn as one (graphemes) are laid out as one.
@@ -1302,7 +1297,7 @@ fn draw_composer(frame: &mut Frame, app: &mut App, area: Rect) {
             }
             run_kind = kind;
             if c != '\n' {
-                run.push(c);
+                run.push(crate::input::drawn(c));
             }
             char_index += 1;
         }
@@ -2306,18 +2301,25 @@ fn draw_text_select(frame: &mut Frame, app: &mut App, area: Rect, select: &TextS
     let mark = Style::new().fg(theme.selection_fg).bg(theme.selection_bg);
     let at_cursor = Style::new().add_modifier(Modifier::REVERSED);
     for (offset, &(start, end)) in rows.iter().enumerate().skip(first).take(visible) {
-        let mut spans: Vec<Span> = (start..end)
-            .map(|at| {
-                let style = if at == cursor {
-                    at_cursor
-                } else if marked.is_some_and(|(from, to)| (from..to).contains(&at)) {
-                    mark
-                } else {
-                    Style::new()
-                };
-                Span::styled(chars[at].to_string(), style)
-            })
-            .collect();
+        // A span for each grapheme, so that an accent or a skin tone stays
+        // with the character it goes with (ratatui draws a span's graphemes,
+        // and drops one made of a zero-width char alone).
+        let row: String = chars[start..end].iter().collect();
+        let mut at = start;
+        let mut spans: Vec<Span> = Vec::new();
+        for grapheme in unicode_segmentation::UnicodeSegmentation::graphemes(row.as_str(), true) {
+            let within = at..at + grapheme.chars().count();
+            at = within.end;
+            let style = if within.contains(&cursor) {
+                at_cursor
+            } else if marked.is_some_and(|(from, to)| within.start < to && from < within.end) {
+                mark
+            } else {
+                Style::new()
+            };
+            let shown: String = grapheme.chars().map(crate::input::drawn).collect();
+            spans.push(Span::styled(shown, style));
+        }
         if offset == cursor_row && cursor == end {
             spans.push(Span::styled(" ", at_cursor));
         }
@@ -5900,6 +5902,30 @@ mod tests {
             "no half-block fallback when the terminal draws it"
         );
 
+        // A drag over all of it marks the text, not the picture: its
+        // cells keep the colour that says which picture they show.
+        let area = app.timeline_text.area;
+        app.drag = Some(crate::app::Drag {
+            from: Position::new(area.x, area.y),
+            to: Position::new(area.right() - 1, area.bottom() - 1),
+        });
+        let backend = ratatui::backend::TestBackend::new(100, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let cells = terminal.backend().buffer().content();
+        let pieces: Vec<_> = cells
+            .iter()
+            .filter(|cell| cell.symbol().starts_with('\u{10EEEE}'))
+            .collect();
+        assert_eq!(pieces.len(), 12);
+        assert!(pieces.iter().all(|cell| cell.fg != app.theme.selection_fg));
+        assert!(
+            cells
+                .iter()
+                .any(|cell| cell.symbol() == "A" && cell.bg == app.theme.selection_bg)
+        );
+        app.drag = None;
+
         // Leaving the room removes the picture from the terminal.
         let mut commands = Vec::new();
         app.on_hit(HitAction::OpenRoom("!dev".into()), &mut commands);
@@ -5930,6 +5956,56 @@ mod tests {
         assert_eq!(composer_index_at("👍🏽x", 20, 0, 2), 2);
         // A click on its second cell is before it, never inside.
         assert_eq!(composer_index_at("👍🏽x", 20, 0, 1), 0);
+    }
+
+    #[test]
+    fn a_tab_in_the_message_box_is_a_cell_where_it_is_drawn_and_clicked() {
+        let mut app = sample();
+        open_lunch(&mut app);
+        app.focus = Focus::Composer;
+        app.composer.set("a\tb");
+        let backend = ratatui::backend::TestBackend::new(100, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let area = app.composer_text_area;
+        let buffer = terminal.backend().buffer();
+        let drawn: String = (0..4)
+            .map(|x| buffer[(area.x + x, area.y)].symbol().to_owned())
+            .collect();
+        assert_eq!(drawn, "a b ");
+        // The cursor after the text, right behind the "b".
+        let cursor = terminal.get_cursor_position().unwrap();
+        assert_eq!((cursor.x, cursor.y), (area.x + 3, area.y));
+        // A click on the "b" lands before it.
+        assert_eq!(composer_index_at("a\tb", area.width, 0, 2), 2);
+        // What is sent keeps the tab.
+        assert_eq!(app.composer.text(), "a\tb");
+    }
+
+    #[test]
+    fn copy_part_keeps_an_accent_and_a_skin_tone_with_their_character() {
+        let mut app = sample();
+        open_lunch(&mut app);
+        // "café" with the accent as a char of its own, then a thumb with a
+        // skin tone; the cursor on the "é", "👍🏽" marked.
+        let mut select = TextSelect::new("cafe\u{301} 👍🏽!");
+        select.text.set_cursor(6);
+        select.anchor = Some(8);
+        select.text.set_cursor(3);
+        app.overlays.open(select);
+        let backend = ratatui::backend::TestBackend::new(100, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let cell_of = |symbol: &str| {
+            buffer
+                .content()
+                .iter()
+                .find(|cell| cell.symbol() == symbol)
+                .unwrap_or_else(|| panic!("no cell shows {symbol:?}"))
+        };
+        assert!(cell_of("e\u{301}").modifier.contains(Modifier::REVERSED));
+        assert_eq!(cell_of("👍🏽").bg, app.theme.selection_bg);
     }
 
     #[test]

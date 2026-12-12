@@ -48,6 +48,11 @@ pub fn placeholder(row: usize, column: usize) -> String {
     cell
 }
 
+/// Whether a cell holding `symbol` is a piece of a picture.
+pub fn is_placeholder(symbol: &str) -> bool {
+    symbol.starts_with(PLACEHOLDER)
+}
+
 /// The foreground colour (r, g, b) that selects picture `id`.
 pub fn id_color(id: u32) -> (u8, u8, u8) {
     ((id >> 16) as u8, (id >> 8) as u8, id as u8)
