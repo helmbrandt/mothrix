@@ -357,10 +357,10 @@ impl Sidebar<'_> {
         rows
     }
 
-    /// The unread view: first the sections it keeps (pinned, own ones
-    /// picked), whole and as in the list, across all accounts; then one
-    /// list of what else is unread, from all accounts and sections,
-    /// mentions first. The open room stays, so that it does not vanish
+    /// The unread view: first one list of what is unread, from all
+    /// accounts and sections, mentions first; then the sections it keeps
+    /// (pinned, own ones picked), whole and as in the list, across all
+    /// accounts. The open room stays, so that it does not vanish
     /// from under the cursor once it has been read.
     fn unread_rows(&self, needle: &str) -> Vec<Row> {
         let shown = self
@@ -383,8 +383,7 @@ impl Sidebar<'_> {
                 unread.push(index);
             }
         }
-        // As in the list, folded apart from it.
-        let mut rows = self.section_rows(&kept, None, needle, true);
+        let mut rows = Vec::new();
         unread.sort_by_key(|index| self.rooms[*index].mentions == 0);
         if !unread.is_empty() {
             rows.push(Row::Header {
@@ -392,6 +391,8 @@ impl Sidebar<'_> {
             });
             rows.extend(unread.into_iter().map(|index| Row::Room { index }));
         }
+        // Under them, as in the list, folded apart from it.
+        rows.extend(self.section_rows(&kept, None, needle, true));
         rows
     }
 

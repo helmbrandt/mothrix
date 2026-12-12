@@ -582,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn the_unread_view_keeps_pinned_rooms_and_picked_sections_above_the_unread() {
+    fn the_unread_view_keeps_pinned_rooms_and_picked_sections_below_the_unread() {
         let mut app = app();
         let mut rooms = app.state.rooms.clone();
         let mut family = room("!f", "Family", 0);
@@ -604,21 +604,21 @@ mod tests {
             ])
         );
 
-        // Pinned rooms, read or not, and an own section with its
-        // subsection, each under its header; then the rest of the unread.
+        // The rest of the unread on top; then pinned rooms, read or not,
+        // and an own section with its subsection, each under its header.
         app.state.prefs.unread_pinned = true;
         app.state.prefs.keep_section_unread("Team", true);
         assert_eq!(
             labels(&app),
             owned(&[
+                ("UNREAD", false),
+                ("News · default", false),
                 ("PINNED", false),
                 ("Family · default", false),
                 ("Team", false),
                 ("Standup · Work", false),
                 ("Ops", true),
                 ("Pager · Work", true),
-                ("UNREAD", false),
-                ("News · default", false),
             ])
         );
 
@@ -629,12 +629,12 @@ mod tests {
         assert_eq!(
             labels(&app),
             owned(&[
-                ("Team", false),
-                ("Ops", true),
-                ("Pager · Work", true),
                 ("UNREAD", false),
                 ("Standup · Work", false),
                 ("News · default", false),
+                ("Team", false),
+                ("Ops", true),
+                ("Pager · Work", true),
             ])
         );
 

@@ -306,15 +306,15 @@ mod tests {
 
         // Team kept: its header folds there, under a key of its own.
         state.keep_section_unread("Team", true);
-        let (kept, foldable) = header(&state, 0);
+        let (kept, foldable) = header(&state, 2);
         assert_eq!(kept, ":unread:Team");
         assert!(foldable);
         assert!(state.fold(&kept));
         let lines = state.sidebar("").lines();
-        assert!(lines[0].folded);
-        // Folded: its header, then what else is unread (!x).
+        assert!(lines[2].folded);
+        // What else is unread (!x) on top, then its header, folded.
         let rooms: Vec<&str> = lines.iter().map(|line| line.label.as_str()).collect();
-        assert_eq!(rooms, ["Team", "UNREAD", "X"]);
+        assert_eq!(rooms, ["UNREAD", "X", "Team"]);
         assert_eq!(
             state.sidebar("").room_fold_key(&state.rooms[0]).as_deref(),
             Some(":unread:Team")

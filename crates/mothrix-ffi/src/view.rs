@@ -5852,7 +5852,7 @@ mod tests {
         assert_eq!(view.settings().prefs.unread_sections, ["Family"]);
         assert_eq!(
             labels(&view),
-            ["PINNED", "!pinned", "Family", "!family", "UNREAD", "!news"]
+            ["UNREAD", "!news", "PINNED", "!pinned", "Family", "!family"]
         );
 
         // Renamed, the section stays picked; removed, it is forgotten.

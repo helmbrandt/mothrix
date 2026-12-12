@@ -46,7 +46,7 @@ Everything the terminal client can do, by topic. Keys and commands are in
   something new, from all accounts and sections in one list, mentions
   first. It can list pinned rooms (settings, "Unread view") and own
   sections you mark (`u` in the sections dialog, `G`) too, read or not,
-  each under its header above the rest; this is kept per device. In the
+  each under its header below the unread ones; this is kept per device. In the
   iPhone app: "pinned rooms in the unread view" and the `[x]` before a
   section in the menu. The view is on again at the next start if that is
   how it was left. The sections it keeps fold there (`z`, a click or tap on
