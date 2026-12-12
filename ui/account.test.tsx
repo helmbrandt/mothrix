@@ -34,7 +34,7 @@ test("an account's push targets are listed and one is stopped", async () => {
   const asked = sent(app).find((action) => action.type === "pushers");
   expect(asked.account).toBe(1);
   // An answer to no question the screens asked is not listed.
-  const targets = [{ app_id: "app", pushkey: "gone", app: "mothrix", device: "Gone", this_device: false }];
+  const targets = [{ app_id: "app", pushkey: "gone", app: "mothrix", device: "Gone", name: "Gone", this_device: false }];
   await app.host.send("event", JSON.stringify({ type: "pushers", asked: asked.asked + 1, account: 1, pushers: targets }));
   await app.host.send(
     "event",
@@ -43,8 +43,8 @@ test("an account's push targets are listed and one is stopped", async () => {
       asked: asked.asked,
       account: 1,
       pushers: [
-        { app_id: "app", pushkey: "mine", app: "mothrix", device: "iPhone", this_device: true },
-        { app_id: "app", pushkey: "old", app: "mothrix", device: "Old phone", this_device: false },
+        { app_id: "app", pushkey: "mine", app: "mothrix", device: "iPhone", name: "iPhone", this_device: true },
+        { app_id: "app", pushkey: "old", app: "mothrix", device: "Old phone", name: "Old phone", this_device: false },
       ],
     }),
   );

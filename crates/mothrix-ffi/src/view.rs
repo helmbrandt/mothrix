@@ -266,9 +266,13 @@ pub struct Problem {
     pub profile: String,
     /// The line to show: the profile and why it did not start.
     pub text: String,
+    /// Whether it may be taken off ([`Action::RemoveAccount`]): not while
+    /// the config file cannot be read, which every account needs to start
+    /// (its proxy), so that one that is fine is not removed with its keys.
+    pub removable: bool,
 }
 
-words!(Problem { text; profile });
+words!(Problem { text; profile, removable });
 
 /// A conversation item as the app gets it: with its text's Markdown
 /// parsed.
@@ -1128,11 +1132,14 @@ pub struct PushTarget {
     pub app: String,
     /// The device's name, as it registered.
     pub device: String,
+    /// What it is called on the screen: its device's name, else its app
+    /// id.
+    pub name: String,
     /// This phone's own (the token this app registered).
     pub this_device: bool,
 }
 
-words!(PushTarget { app, device; app_id, pushkey, this_device });
+words!(PushTarget { app, device, name; app_id, pushkey, this_device });
 
 /// Something marked in the message box: a word misspelled, or what
 /// LanguageTool found.
@@ -1162,9 +1169,37 @@ const SUGGESTED: usize = 8;
 #[derive(Default)]
 struct Told {
     accounts: Vec<Account>,
-    lines: Cleaned<Vec<Line>>,
+    rooms: Vec<RoomEntry>,
+    /// The room list's lines, as they were before they were cleaned.
+    lines: Vec<Line>,
     opened: (Option<String>, Option<String>),
     settings: Option<Settings>,
+    /// What the settings were made of: the same again, they are not
+    /// made again.
+    settings_of: Option<SettingsOf>,
+}
+
+/// What [`View::settings`] makes them of (the shortcuts stay as the
+/// config gave them).
+struct SettingsOf {
+    prefs: Prefs,
+    sections: OwnSections,
+    account_filter: Option<usize>,
+    unread_only: bool,
+    themes: ThemeChoice,
+    front_end: FrontEnd,
+}
+
+impl SettingsOf {
+    /// Whether `view`'s settings are made of these.
+    fn is_of(&self, view: &View) -> bool {
+        self.prefs == view.state.prefs
+            && self.sections == view.state.sections
+            && self.account_filter == view.state.account_filter
+            && self.unread_only == view.state.unread_only
+            && self.themes == view.themes
+            && self.front_end == view.front_end
+    }
 }
 
 /// The screens' last question of each kind whose answer comes later,
@@ -1183,8 +1218,9 @@ struct Asked {
     history: Option<(u64, String)>,
     /// Whose file (an event id).
     media: Option<(u64, String)>,
-    /// By account.
-    pushers: HashMap<usize, u64>,
+    /// By account (its profile: an account's place changes when one
+    /// before it goes).
+    pushers: HashMap<String, u64>,
 }
 
 impl Asked {
@@ -1219,7 +1255,9 @@ pub struct View {
     emoji_usage: emoji::Usage,
     /// Which theme is shown, and what the config keeps of it.
     themes: ThemeChoice,
-    /// The spelling languages, for tidying what is typed for LanguageTool.
+    /// The spelling languages, for tidying what is typed for LanguageTool:
+    /// those chosen, then (on the desktop) those whose dictionaries
+    /// loaded, as the terminal has them.
     dictionaries: Vec<String>,
     /// Checking the message box (the dictionaries on the desktop,
     /// LanguageTool where a server is set).
@@ -1235,6 +1273,9 @@ pub struct View {
     push_token: Option<String>,
     /// The open room was told that someone writes ([`Action::Typing`]).
     typing: bool,
+    /// The rooms left here and not opened since: listed until the server
+    /// says otherwise, but no draft is kept for them any more.
+    left: HashSet<String>,
     shortcuts: Vec<Shortcut>,
     /// Which screens these are: their preferences' rows differ.
     front_end: FrontEnd,
@@ -1283,7 +1324,8 @@ impl View {
         let mut state = ClientState::new(accounts);
         state.account_filter = account_filter;
         state.unread_only = config.unread_only;
-        state.prefs = config.prefs.clone();
+        // What was typed by hand tidied, as the terminal reads it.
+        state.prefs = config.prefs.tidied(&config.dictionaries());
         state.sections = OwnSections::new(config.sections.clone());
         state.folded = Folds::new(config.folded.iter().cloned());
         let mut view = Self {
@@ -1308,14 +1350,17 @@ impl View {
             asked: Asked::default(),
             told_missing: false,
             typing: false,
+            left: HashSet::new(),
             push_token: None,
             shortcuts: shortcuts(config),
             front_end: FrontEnd::Iphone,
         };
         // The app gets these with the snapshot.
         view.told.accounts = view.state.accounts.clone();
-        view.told.lines = view.lines();
+        view.told.rooms = view.state.rooms.clone();
+        view.told.lines = view.state.sidebar("").lines();
         view.told.settings = Some(view.settings());
+        view.told.settings_of = Some(view.settings_of());
         view
     }
 
@@ -1395,6 +1440,17 @@ impl View {
         shown(self.state.sidebar("").lines())
     }
 
+    fn settings_of(&self) -> SettingsOf {
+        SettingsOf {
+            prefs: self.state.prefs.clone(),
+            sections: self.state.sections.clone(),
+            account_filter: self.state.account_filter,
+            unread_only: self.state.unread_only,
+            themes: self.themes.clone(),
+            front_end: self.front_end,
+        }
+    }
+
     fn settings(&self) -> Settings {
         Settings {
             prefs: self.state.prefs.clone(),
@@ -1423,6 +1479,7 @@ impl View {
         {
             return;
         }
+        self.dictionaries = loaded.languages.clone();
         if !loaded.missing.is_empty() && self.state.prefs.spellcheck && !self.told_missing {
             self.told_missing = true;
             self.notice(format!(
@@ -1532,14 +1589,26 @@ impl View {
                 accounts: shown(self.accounts_shown()),
             });
         }
-        let lines = self.lines();
+        if self.state.rooms != self.told.rooms {
+            self.told.rooms = self.state.rooms.clone();
+            events.push(Event::Rooms {
+                rooms: shown(self.state.rooms.clone()),
+            });
+        }
+        let lines = self.state.sidebar("").lines();
         if lines != self.told.lines {
             self.told.lines = lines.clone();
-            events.push(Event::Sidebar { lines });
+            events.push(Event::Sidebar {
+                lines: shown(lines),
+            });
         }
         let opened = (self.state.open_room.clone(), self.state.open_thread.clone());
         let switched = opened != self.told.opened;
         if switched {
+            // Joined again, perhaps: its drafts are kept again.
+            if let Some(room) = &opened.0 {
+                self.left.remove(room);
+            }
             self.told.opened = opened.clone();
             events.push(Event::Opened {
                 room: opened.0,
@@ -1549,10 +1618,18 @@ impl View {
             });
             events.extend(self.timeline());
         }
-        let settings = self.settings();
-        if self.told.settings.as_ref() != Some(&settings) {
-            self.told.settings = Some(settings.clone());
-            events.push(Event::Settings(Box::new(settings)));
+        if !self
+            .told
+            .settings_of
+            .as_ref()
+            .is_some_and(|of| of.is_of(self))
+        {
+            self.told.settings_of = Some(self.settings_of());
+            let settings = self.settings();
+            if self.told.settings.as_ref() != Some(&settings) {
+                self.told.settings = Some(settings.clone());
+                events.push(Event::Settings(Box::new(settings)));
+            }
         }
         events.extend(
             std::mem::take(&mut self.events)
@@ -1608,6 +1685,7 @@ impl View {
     }
 
     /// The conversation shown, as an action names it.
+    #[cfg(test)]
     fn place_shown(&self) -> Place {
         Place {
             room: self.state.open_room.clone(),
@@ -1620,8 +1698,9 @@ impl View {
     /// in the box is carried out as the terminal does it: `/recover KEY`
     /// (what the settings' "Enter recovery key" does, for the open
     /// room's account). The rest is refused, and the text is given back
-    /// to be put right (or sent with `//`).
-    fn command(&mut self, text: &str, name: &str, argument: &str) -> Vec<Command> {
+    /// to the box of `place`, where it was typed, to be put right (or
+    /// sent with `//`).
+    fn command(&mut self, text: &str, name: &str, argument: &str, place: &Place) -> Vec<Command> {
         let key = argument.trim();
         // In whatever case it is typed, as core reads it
         // (`Composed::holds_secret`).
@@ -1645,13 +1724,12 @@ impl View {
                       There are: /me, /recover."
                 .to_owned(),
         });
-        let place = self.place_shown();
         self.give_back(
             Action::Send {
                 text: text.to_owned(),
                 mentions: Vec::new(),
             },
-            &place,
+            place,
         );
         Vec::new()
     }
@@ -1682,6 +1760,14 @@ impl View {
     /// it changed.
     fn keep_draft(&mut self, room: Option<&str>, thread: Option<&str>, text: &str) {
         let Some(room) = room else { return };
+        // Told late (a box closing after its room was left or its account
+        // signed out): nothing is kept for a room that is gone, which
+        // nothing would ever take away. Emptied, it may go.
+        let gone =
+            self.left.contains(room) || !self.state.rooms.iter().any(|entry| entry.id == room);
+        if gone && !text.is_empty() {
+            return;
+        }
         if self.state.drafts.keep(room, thread, text) {
             self.state.drafts_dirty = true;
         }
@@ -1747,34 +1833,38 @@ impl View {
     /// another opened meanwhile, nor a message of the room into a thread
     /// of it.
     pub fn act_in(&mut self, action: Action, place: &Place) -> Vec<Command> {
-        // A draft belongs to the conversation it was written in, open or not.
-        if let Action::Draft { text } = &action {
-            self.keep_draft(place.room.as_deref(), place.thread.as_deref(), text);
+        // A link is looked up for the room its message was seen in (the
+        // thread makes no difference to whom is asked), and the room is
+        // told who writes in it, or neither at all, and without a word:
+        // nobody sent anything.
+        if matches!(action, Action::PreviewLink { .. } | Action::Typing { .. })
+            && (self.state.open_room.is_none() || self.state.open_room != place.room)
+        {
             return Vec::new();
         }
-        // A link is looked up for the room its message was seen in (the
-        // thread makes no difference to whom is asked), or not at all,
-        // and without a word: nobody sent anything.
-        if matches!(action, Action::PreviewLink { .. }) {
-            return match self.state.open_room.is_some() && self.state.open_room == place.room {
-                true => self.act(action),
-                false => Vec::new(),
-            };
-        }
-        if !action.writes_into_conversation() {
-            return self.act(action);
-        }
-        let same = self.state.open_room == place.room && self.state.open_thread == place.thread;
-        if !same {
+        if action.writes_into_conversation()
+            && (self.state.open_room != place.room || self.state.open_thread != place.thread)
+        {
             self.notice("Not sent: another chat was opened meanwhile.");
             self.give_back(action, place);
             return Vec::new();
         }
-        self.act(action)
+        self.act_at(action, place)
     }
 
-    /// Do what the app asked. Returns the commands for the accounts.
+    /// Do what the app asked, in the conversation shown (the tests'
+    /// way: the app's actions say where they were begun). Returns the
+    /// commands for the accounts.
+    #[cfg(test)]
     pub fn act(&mut self, action: Action) -> Vec<Command> {
+        let place = self.place_shown();
+        self.act_at(action, &place)
+    }
+
+    /// Do what the app asked, begun at `place`, which is the conversation
+    /// shown for what writes into it ([`View::act_in`]): a draft is kept
+    /// for that one, and what is not sent goes back to its box.
+    fn act_at(&mut self, action: Action, place: &Place) -> Vec<Command> {
         // What is for an account an action names goes to that one.
         let to = |account: usize, command: Command| Command::To {
             account,
@@ -1789,8 +1879,7 @@ impl View {
         // (it would not land where it seems to).
         if self.state.pinned_view() && action.writes_into_conversation() {
             self.notice("Back to the room to write: nothing is written among the pinned messages.");
-            let place = self.place_shown();
-            self.give_back(action, &place);
+            self.give_back(action, place);
             return Vec::new();
         }
         // A command line in the message box is carried out (or refused),
@@ -1798,7 +1887,7 @@ impl View {
         if let Action::Send { text, .. } | Action::Reply { text, .. } = &action
             && let Composed::Command { name, argument } = Composed::of(text)
         {
-            return self.command(text, &name, &argument);
+            return self.command(text, &name, &argument, place);
         }
         match action {
             Action::Open { room } => return self.open(room),
@@ -1937,10 +2026,10 @@ impl View {
                 return vec![Command::React { event_id, key }];
             }
             Action::UsedEmoji { emoji } => self.used_emoji(emoji),
+            // A draft belongs to the conversation it was written in, open
+            // or not.
             Action::Draft { text } => {
-                let room = self.state.open_room.clone();
-                let thread = self.state.open_thread.clone();
-                self.keep_draft(room.as_deref(), thread.as_deref(), &text);
+                self.keep_draft(place.room.as_deref(), place.thread.as_deref(), &text);
             }
             Action::Check { asked, text } => {
                 self.checked_for = asked;
@@ -2211,6 +2300,7 @@ impl View {
             Action::Leave { room } => {
                 // Closed if open, its drafts (and its threads') gone.
                 let left = self.state.leave(&room);
+                self.left.insert(room);
                 if left.closed {
                     self.pictures.clear();
                 }
@@ -2387,7 +2477,8 @@ impl View {
                 }
             }
             Action::Pushers { asked, account } if self.has_account(account) => {
-                self.asked.pushers.insert(account, asked);
+                let profile = self.state.accounts[account].profile.clone();
+                self.asked.pushers.insert(profile, asked);
                 return vec![to(account, Command::Pushers)];
             }
             Action::RemovePusher {
@@ -2424,12 +2515,12 @@ impl View {
                     self.tell_items();
                 }
             }
-            // Only one that is listed as not started.
+            // Only one that is listed as not started, and may go.
             Action::RemoveAccount { profile } => {
                 if self
                     .problems
                     .iter()
-                    .any(|problem| problem.profile == profile)
+                    .any(|problem| problem.profile == profile && problem.removable)
                 {
                     self.effects.push(Effect::Remove(profile));
                 }
@@ -2441,13 +2532,22 @@ impl View {
                     Ok(changed) => {
                         // Join and leave lines come or go, read receipts
                         // and link previews are shown or not.
-                        if messages != self.messages() {
-                            self.events.extend(self.timeline());
+                        let now = self.messages();
+                        if messages != now
+                            && let Some(room) = self.state.open_room.clone()
+                        {
+                            self.events.push(Event::Timeline {
+                                room,
+                                thread: self.state.open_thread.clone(),
+                                items: now,
+                            });
                         }
                         if changed.pictures_off {
                             self.pictures.clear();
                         }
                         if dictionaries != self.state.prefs.dictionaries() {
+                            // Until (on the desktop) they have loaded.
+                            self.dictionaries = self.state.prefs.dictionaries();
                             self.told_missing = false;
                             self.effects
                                 .push(Effect::LoadSpelling(self.state.prefs.dictionaries()));
@@ -2698,9 +2798,7 @@ impl Frontend for View {
                         body: news.body,
                     });
                 }
-                self.events.push(Event::Rooms {
-                    rooms: shown(self.state.rooms.clone()),
-                });
+                // `take_events` tells the rooms, where they changed.
                 let asked = self.ask_avatars();
                 self.later.extend(asked);
                 if let Some(room) = show {
@@ -2804,6 +2902,10 @@ impl Frontend for View {
                     .into_iter()
                     .map(|pusher| PushTarget {
                         this_device: self.push_token.as_deref() == Some(pusher.pushkey.as_str()),
+                        name: match pusher.device_name.trim() {
+                            "" => pusher.app_id.clone(),
+                            device => device.to_owned(),
+                        },
                         app: pusher.app_name,
                         device: pusher.device_name,
                         app_id: pusher.app_id,
@@ -2811,7 +2913,13 @@ impl Frontend for View {
                     })
                     .collect();
                 self.events.push(Event::Pushers {
-                    asked: self.asked.pushers.get(&account).copied().unwrap_or(0),
+                    asked: self
+                        .state
+                        .accounts
+                        .get(account)
+                        .and_then(|account| self.asked.pushers.get(&account.profile))
+                        .copied()
+                        .unwrap_or(0),
                     account,
                     pushers: shown(pushers),
                 });
@@ -2893,13 +3001,11 @@ impl Frontend for View {
         }
     }
 
+    // `take_events` tells the rooms without it.
     fn account_gone(&mut self, closed: bool) {
         if closed {
             self.pictures.clear();
         }
-        self.events.push(Event::Rooms {
-            rooms: shown(self.state.rooms.clone()),
-        });
     }
 }
 
@@ -3215,6 +3321,88 @@ mod tests {
         assert!(view.take_effects().is_empty());
     }
 
+    #[test]
+    fn a_box_that_tells_its_text_after_its_room_went_keeps_no_draft() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.act(Action::Leave { room: "!a".into() });
+        view.take_events();
+        view.take_effects();
+        let late = |view: &mut View, room: &str, text: &str| {
+            view.act_in(Action::Draft { text: text.into() }, &place(room, None));
+            view.take_effects()
+        };
+        // Left here, still listed until the server says so.
+        assert!(late(&mut view, "!a", "half a thought").is_empty());
+        // Its account signed out: its rooms are gone.
+        let closed = view.state.forget_account(1);
+        view.account_gone(closed);
+        view.take_effects();
+        assert!(late(&mut view, "work/!b", "another").is_empty());
+        assert_eq!(view.state.drafts, Drafts::default());
+        // Opened again (joined again): its drafts are kept again.
+        view.act(Action::Open { room: "!a".into() });
+        view.take_events();
+        assert!(!late(&mut view, "!a", "back again").is_empty());
+        assert_eq!(view.state.drafts.get("!a", None), Some("back again"));
+    }
+
+    #[test]
+    fn the_rooms_the_list_and_the_settings_are_told_where_they_changed() {
+        let mut view = view();
+        let told = |view: &mut View| -> Vec<&'static str> {
+            view.take_events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Rooms { .. } => Some("rooms"),
+                    Event::Sidebar { .. } => Some("sidebar"),
+                    Event::Settings(_) => Some("settings"),
+                    _ => None,
+                })
+                .collect()
+        };
+        // The same list again (an account's sync): nothing is new.
+        view.tell(Update::Rooms(vec![room("!a", 0), room("work/!b", 1)]));
+        assert!(told(&mut view).is_empty());
+        let mut renamed = room("!a", 0);
+        renamed.name = "Lunch".into();
+        view.tell(Update::Rooms(vec![renamed, room("work/!b", 1)]));
+        assert_eq!(told(&mut view), ["rooms", "sidebar"]);
+        view.act(Action::UnreadOnly { value: true });
+        assert_eq!(told(&mut view), ["sidebar", "settings"]);
+    }
+
+    #[test]
+    fn the_preferences_are_tidied_and_typed_for_the_languages_in_use() {
+        let config: Config = toml::from_str(
+            r#"
+            images = "  "
+            proxy = "  http://proxy:3128 "
+            spell_languages = ["de_DE", " de_DE"]
+            "#,
+        )
+        .unwrap();
+        let mut view = view_with(&config);
+        assert_eq!(view.state.prefs.proxy, "http://proxy:3128");
+        assert_eq!(view.state.prefs.spell_languages, ["de_DE"]);
+        assert_eq!(view.state.prefs.images, Prefs::default().images);
+        // Other spelling languages: what is typed for LanguageTool is read
+        // by them, not by those of the start.
+        view.act(Action::SetPref {
+            name: "spell_languages".into(),
+            value: serde_json::json!(["en_GB"]),
+        });
+        assert_eq!(view.dictionaries, ["en_GB"]);
+        view.dictionaries_loaded(checking::Loaded {
+            asked: vec!["en_GB".into()],
+            speller: None,
+            languages: vec!["en_GB".into()],
+            missing: Vec::new(),
+            problem: None,
+        });
+        assert_eq!(view.dictionaries, ["en_GB"]);
+    }
+
     /// Drafts as the file keeps them, by conversation key.
     fn drafts_of(kept: &[(&str, &str)]) -> Drafts {
         let kept: std::collections::BTreeMap<String, String> = kept
@@ -3441,6 +3629,7 @@ mod tests {
         let problem = Problem {
             profile: "old".into(),
             text: words(),
+            removable: true,
         };
         let mut view = View::new(vec![account("default")], vec![problem], &Config::default());
         view.tell(Update::Rooms(vec![RoomEntry {
@@ -4150,6 +4339,17 @@ mod tests {
                 "{events:?}"
             );
         }
+        // Typed in a box of a conversation no longer shown: it goes back
+        // to that one, not into the box of the one shown now.
+        assert!(
+            view.act_in(send("/foo"), &place("work/!b", Some("$t")))
+                .is_empty()
+        );
+        assert!(view.take_events().contains(&Event::NotSent {
+            room: "work/!b".into(),
+            thread: Some("$t".into()),
+            text: "/foo".into(),
+        }));
     }
 
     #[test]
@@ -4257,6 +4457,22 @@ mod tests {
         // Sent: no longer.
         view.act(send("//x"));
         assert!(typing(&mut view, "").is_empty());
+        // A key pressed in another room's box, told after this one
+        // opened, tells this one nothing; a thread's box is its room's.
+        assert!(
+            view.act_in(
+                Action::Typing { text: "hi".into() },
+                &place("work/!b", None)
+            )
+            .is_empty()
+        );
+        assert!(matches!(
+            view.act_in(
+                Action::Typing { text: "hi".into() },
+                &place("!a", Some("$t"))
+            )[..],
+            [Command::Typing(true)]
+        ));
     }
 
     #[test]
@@ -4486,8 +4702,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("mine", true), ("old", false)]
         );
-        // Their names as the screens may show them.
+        // Their names as the screens may show them: the device's, else
+        // the app id (neither as it came).
         assert_eq!(told[0].device, "iPhone");
+        assert_eq!(told[0].name, "iPhone");
+        let nameless = mothrix_core::push::Registered {
+            app_id: "other.app\u{202e}".into(),
+            device_name: " ".into(),
+            ..pusher("theirs")
+        };
+        view.tell(Update::Pushers {
+            account: 1,
+            pushers: vec![nameless],
+        });
+        let named = view
+            .take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Pushers { pushers, .. } => Some(pushers[0].name.to_string()),
+                _ => None,
+            });
+        assert_eq!(named.as_deref(), Some("other.app"));
     }
 
     #[test]
@@ -4686,6 +4921,7 @@ mod tests {
         view.problems = vec![Problem {
             profile: "old".into(),
             text: "old: its store could not be opened".into(),
+            removable: true,
         }];
         // What came of the above (the rooms, the conversation, what is
         // open), and one of every other kind.
@@ -4958,6 +5194,7 @@ mod tests {
                     pushkey: "a1b2c3".into(),
                     app: "mothrix".into(),
                     device: "iPhone".into(),
+                    name: "iPhone".into(),
                     this_device: true,
                 }]),
             },
@@ -6307,20 +6544,28 @@ mod tests {
             vec![Problem {
                 profile: "old".into(),
                 text: "old: its store could not be opened".into(),
+                removable: true,
             }],
             &config,
         );
         view.set_drafts(drafts_of(&[("old/!x", "old's"), ("!a", "mine")]));
         view.take_effects();
-        // Only one that is listed as not started: not a running one, and
-        // no name the app made up.
-        for profile in ["default", "../x", ""] {
+        // Only one that is listed as not started: not a running one, no
+        // name the app made up, and not one that did not start because
+        // the config file cannot be read (it may be fine).
+        view.problems.push(Problem {
+            profile: "kept".into(),
+            text: "kept: config.toml has a mistake in line 3".into(),
+            removable: false,
+        });
+        for profile in ["default", "../x", "", "kept"] {
             act(
                 &mut view,
                 serde_json::json!({"type": "remove_account", "profile": profile}),
             );
             assert!(view.take_effects().is_empty(), "{profile}");
         }
+        view.problems.pop();
         act(
             &mut view,
             serde_json::json!({"type": "remove_account", "profile": "old"}),
@@ -6825,6 +7070,19 @@ mod tests {
             });
         }
         assert_eq!(answered(&mut view, "pushers"), [0, 17]);
+        // By the account itself, not its place: the one before it went
+        // meanwhile, and the answer comes for its new place.
+        act(
+            &mut view,
+            serde_json::json!({"type": "pushers", "asked": 18, "account": 1}),
+        );
+        let closed = view.state.forget_account(0);
+        view.account_gone(closed);
+        view.tell(Update::Pushers {
+            account: 0,
+            pushers: vec![pusher()],
+        });
+        assert_eq!(answered(&mut view, "pushers"), [18]);
 
         // Asked with no number: the answer names none.
         act(

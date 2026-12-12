@@ -401,6 +401,9 @@ export interface RoomDetails {
 export interface Problem {
   profile: string;
   text: string;
+  /** Whether "Remove" is offered: not while the config file cannot be
+   * read, which every account needs to start. */
+  removable: boolean;
 }
 
 /** Someone in the open room, for @-mentions. */
@@ -429,6 +432,8 @@ export interface PushTarget {
   pushkey: string;
   app: string;
   device: string;
+  /** What it is called: its device's name, else its app id (Rust's words). */
+  name: string;
   this_device: boolean;
 }
 

@@ -657,19 +657,24 @@ async fn run(
     requests: Requests,
     mut incoming: mpsc::UnboundedReceiver<Request>,
 ) {
-    let config = config_file()
-        .map(|file| Config::load(&file))
-        .unwrap_or_default();
+    // `read`: a config with a mistake in it is not taken for an empty one
+    // (nor saved over: `Effect::SaveConfig` reads it again).
+    let read = config_file().map_or(Ok(Config::default()), |file| Config::read(&file));
+    let broken = read.as_ref().err().map(mothrix_core::config::unusable);
+    let config = read.unwrap_or_default();
     let _ = std::fs::remove_dir_all(folders::uploads());
     // Not while a short-lived client of this process is on the stores (a
     // notification's Reply still being sent when the app is opened): the
     // accounts wait for its turn to end, and `respond` looks for them
     // again once it has the turn.
     let turn = alone().await;
-    let (clients, problems) = restore_accounts(&config).await;
+    let (clients, problems) = restore_accounts(&config, broken.is_none()).await;
     drop(turn);
     let (mut accounts, list) = accounts::spawn(clients);
     let mut view = View::new(list, problems, &config);
+    if let Some(said) = &broken {
+        view.say(said);
+    }
     view.set_emoji_usage(mothrix_core::emoji::Usage::load());
     view.set_drafts(load_drafts());
     if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
@@ -695,6 +700,7 @@ async fn run(
     let mut pausing: Vec<std::sync::mpsc::Sender<()>> = Vec::new();
     // Sign-ins and removals under way: they work on the stores too.
     let mut busy = 0usize;
+    let mut grammar = GrammarClient::default();
     loop {
         if !pausing.is_empty() && accounts.paused() && busy == 0 {
             tracing::info!("paused: no account syncs");
@@ -712,7 +718,14 @@ async fn run(
                 if matches!(effect, Effect::SignIn(_) | Effect::Remove(_)) {
                     busy += 1;
                 }
-                carry_out(effect, &mut view, &mut accounts, &*listener, &requests);
+                carry_out(
+                    effect,
+                    &mut view,
+                    &mut accounts,
+                    &*listener,
+                    &requests,
+                    &mut grammar,
+                );
             }
         }
         // Sections changed here go to the accounts that keep them.
@@ -805,12 +818,41 @@ fn send_all(accounts: &mut Accounts, view: &View, commands: Vec<Command>) {
     }
 }
 
+/// The HTTP client LanguageTool is asked with, through the proxy the
+/// config file names now: made again only when that changed, so that
+/// its connections are kept from one check to the next.
+#[derive(Default)]
+struct GrammarClient(Option<(Option<String>, matrix_sdk::reqwest::Client)>);
+
+impl GrammarClient {
+    fn get(&mut self) -> matrix_sdk::reqwest::Client {
+        let file = config_file();
+        // The proxy named; none where the file cannot be read (the
+        // client then reaches nothing).
+        let proxy = file
+            .as_deref()
+            .and_then(|file| Config::read(file).ok())
+            .map(|config| config.prefs.proxy);
+        match &self.0 {
+            Some((made_for, client)) if *made_for == proxy => client.clone(),
+            _ => {
+                let client = file
+                    .map(|file| Config::http_client_at(&file))
+                    .unwrap_or_default();
+                self.0 = Some((proxy, client.clone()));
+                client
+            }
+        }
+    }
+}
+
 fn carry_out(
     effect: Effect,
     view: &mut View,
     accounts: &mut Accounts,
     listener: &dyn Listener,
     requests: &Requests,
+    grammar: &mut GrammarClient,
 ) {
     match effect {
         Effect::SaveConfig => {
@@ -889,10 +931,7 @@ fn carry_out(
             }
         }
         Effect::CheckGrammar(request) => {
-            // Through the proxy the config file names now.
-            let http = config_file()
-                .map(|file| Config::http_client_at(&file))
-                .unwrap_or_default();
+            let http = grammar.get();
             let requests = requests.clone();
             tokio::spawn(async move {
                 let result = request.send(&http).await;
@@ -987,9 +1026,12 @@ fn finish_sign_in(
 }
 
 /// Every signed-in account, in the config's order. One that cannot start
-/// is left out and named.
+/// is left out and named. While the config file cannot be read
+/// (`config_read` false), none can start, and none is offered for
+/// removal: it may be fine.
 async fn restore_accounts(
     config: &Config,
+    config_read: bool,
 ) -> (Vec<(String, matrix_sdk::Client)>, Vec<view::Problem>) {
     let mut profiles = matrix::account::signed_in_profiles();
     config.order_profiles(&mut profiles);
@@ -999,6 +1041,7 @@ async fn restore_accounts(
         .map(|(profile, error)| view::Problem {
             text: format!("{profile}: {error:#}"),
             profile,
+            removable: config_read,
         })
         .collect();
     (clients, problems)

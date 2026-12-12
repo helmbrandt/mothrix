@@ -796,11 +796,7 @@ fn user_of(client: &Client) -> String {
 
 fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
     let read = Config::read(&paths.config_file);
-    let broken = read.as_ref().err().map(|error| {
-        format!(
-            "{error}. mothrix runs with its defaults and saves no settings until that is put right"
-        )
-    });
+    let broken = read.as_ref().err().map(mothrix_core::config::unusable);
     let config = read.unwrap_or_default();
     let (_, mut problems) = config.all_themes();
     let (followed, followed_problems) = mothrix_core::theme_files::all();

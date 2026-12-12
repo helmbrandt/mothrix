@@ -8316,6 +8316,7 @@
     "problems": [
       {
         "profile": "old",
+        "removable": true,
         "text": "old: its store could not be opened"
       }
     ],

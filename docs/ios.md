@@ -77,7 +77,10 @@ on the sign-in screen, and can be removed from the phone there. It is
 signed out on its server too (with its session's token alone when its
 store does not open), so that its pusher stops; when the server cannot
 be told, the app says so, and the session is to be removed from another
-device.
+device. While the config file cannot be read (a mistake typed into it on
+the desktop), no account starts and none is offered for removal: the
+app says what is wrong with the file, runs with the defaults and saves
+no settings until it is put right.
 
 An attachment of a kind that is not opened (a web page, a program) is
 saved, and its message then offers `[share …]`: the share sheet passes it

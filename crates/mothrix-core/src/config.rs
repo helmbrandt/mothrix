@@ -144,6 +144,12 @@ pub struct Shown<'a> {
     pub folded: &'a Folds,
 }
 
+/// What every front end says where the config file cannot be used
+/// ([`Config::read`]'s error).
+pub fn unusable(error: &anyhow::Error) -> String {
+    format!("{error}. mothrix runs with its defaults and saves no settings until that is put right")
+}
+
 impl Config {
     /// The config in `path`; the defaults where there is none or it cannot
     /// be read.

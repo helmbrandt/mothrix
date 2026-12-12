@@ -1,5 +1,46 @@
 [
   {
+    "rooms": [
+      {
+        "account": 0,
+        "avatar": null,
+        "favourite": false,
+        "id": "!a",
+        "is_dm": true,
+        "is_invite": false,
+        "is_space": false,
+        "latest": null,
+        "low_priority": false,
+        "marked_unread": false,
+        "mentions": 1,
+        "name": "!a",
+        "notify": "Default",
+        "space": "",
+        "topic": "",
+        "unread": 2
+      },
+      {
+        "account": 1,
+        "avatar": null,
+        "favourite": false,
+        "id": "work/!b",
+        "is_dm": false,
+        "is_invite": false,
+        "is_space": false,
+        "latest": null,
+        "low_priority": false,
+        "marked_unread": false,
+        "mentions": 0,
+        "name": "work/!b",
+        "notify": "Default",
+        "space": "",
+        "topic": "",
+        "unread": 0
+      }
+    ],
+    "type": "rooms"
+  },
+  {
     "lines": [
       {
         "foldable": true,
@@ -481,47 +522,6 @@
     "room": "!a",
     "thread": null,
     "type": "timeline"
-  },
-  {
-    "rooms": [
-      {
-        "account": 0,
-        "avatar": null,
-        "favourite": false,
-        "id": "!a",
-        "is_dm": true,
-        "is_invite": false,
-        "is_space": false,
-        "latest": null,
-        "low_priority": false,
-        "marked_unread": false,
-        "mentions": 1,
-        "name": "!a",
-        "notify": "Default",
-        "space": "",
-        "topic": "",
-        "unread": 2
-      },
-      {
-        "account": 1,
-        "avatar": null,
-        "favourite": false,
-        "id": "work/!b",
-        "is_dm": false,
-        "is_invite": false,
-        "is_space": false,
-        "latest": null,
-        "low_priority": false,
-        "marked_unread": false,
-        "mentions": 0,
-        "name": "work/!b",
-        "notify": "Default",
-        "space": "",
-        "topic": "",
-        "unread": 0
-      }
-    ],
-    "type": "rooms"
   },
   {
     "body": "Amy: Lunch?",
@@ -1400,6 +1400,7 @@
     "problems": [
       {
         "profile": "old",
+        "removable": true,
         "text": "old: its store could not be opened"
       }
     ],
@@ -1463,6 +1464,7 @@
         "app": "mothrix",
         "app_id": "de.tmrk.mothrix",
         "device": "iPhone",
+        "name": "iPhone",
         "pushkey": "a1b2c3",
         "this_device": true
       }

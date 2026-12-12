@@ -46,7 +46,9 @@ updates itself (Settings, Update; [updates.md](updates.md)).
 - Files and pictures to send, and new pictures for an account or a room,
   are picked with the system's file dialog, which the engine opens
   (`rfd`, through the desktop portal on Linux) and sends by path
-  (`upload_path`, `set_avatar` with `path`).
+  (`upload_path`, `set_avatar` with `path`). These come only from that
+  dialog: the engine refuses them (and `send_voice`) from the screens,
+  which could otherwise send any file the user can read.
 - Notifications: the View decides as everywhere (a room with news that
   is not the one being read; `focus true|false` from the window) and
   says what they say (the room's name; who wrote and the newest message,

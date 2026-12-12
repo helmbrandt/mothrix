@@ -23,6 +23,11 @@ pub enum Input {
     /// An action, as the iPhone app sends them (`{"type": "send", …}`):
     /// `Mothrix::act` reads it.
     Act(String),
+    /// An action of this kind that names a file on this computer
+    /// (`upload_path`, `set_avatar` with a `path`, `send_voice`): only the
+    /// engine's file dialog gives those ([`Pick::action`]), so that the
+    /// screens cannot send any file the user can read.
+    Refused(String),
 }
 
 /// The View's `{"type": "notify", "room", "title", "body"}`: a room's
@@ -101,6 +106,12 @@ struct Kind<'a> {
     kind: std::borrow::Cow<'a, str>,
 }
 
+/// Whether an action names a file by its path, without reading it.
+#[derive(Deserialize)]
+struct Path {
+    path: Option<serde::de::IgnoredAny>,
+}
+
 /// What a line from the screens says; nothing for an empty one.
 pub fn parse(line: &str) -> Option<Input> {
     let line = line.trim();
@@ -118,13 +129,21 @@ pub fn parse(line: &str) -> Option<Input> {
     if let Some(room) = line.strip_prefix("clicked ") {
         return serde_json::from_str(room).ok().map(Input::Clicked);
     }
-    if serde_json::from_str::<Kind>(line).is_ok_and(|kind| kind.kind == "update") {
-        return Some(Input::Update);
-    }
-    if serde_json::from_str::<Kind>(line).is_ok_and(|kind| kind.kind == "pick")
-        && let Ok(pick) = serde_json::from_str(line)
-    {
-        return Some(Input::Pick(pick));
+    let kind = serde_json::from_str::<Kind>(line).map(|kind| kind.kind);
+    match kind.as_deref() {
+        Ok("update") => return Some(Input::Update),
+        Ok("pick") => {
+            if let Ok(pick) = serde_json::from_str(line) {
+                return Some(Input::Pick(pick));
+            }
+        }
+        Ok(kind @ ("upload_path" | "send_voice")) => return Some(Input::Refused(kind.to_owned())),
+        Ok(kind @ "set_avatar")
+            if serde_json::from_str::<Path>(line).map_or(true, |named| named.path.is_some()) =>
+        {
+            return Some(Input::Refused(kind.to_owned()));
+        }
+        _ => {}
     }
     Some(Input::Act(line.to_owned()))
 }
@@ -165,6 +184,21 @@ mod tests {
         // An action, also when its text speaks of picking.
         let send = r#"{"text": "\"pick\" one", "type": "send", "in_room": "!a"}"#;
         assert_eq!(parse(send), Some(Input::Act(send.into())));
+    }
+
+    #[test]
+    fn a_file_by_its_path_comes_only_from_the_file_dialog() {
+        for line in [
+            r#"{"type": "upload_path", "path": "/home/me/.ssh/id_ed25519", "in_room": "!a"}"#,
+            r#"{"type": "set_avatar", "account": 0, "path": "/home/me/.ssh/id_ed25519"}"#,
+            r#"{"type": "send_voice", "path": "/etc/passwd", "duration_ms": 1, "waveform": []}"#,
+        ] {
+            assert!(matches!(parse(line), Some(Input::Refused(_))), "{line}");
+        }
+        // A picture the screens read themselves is theirs to send.
+        let picture =
+            r#"{"type": "set_avatar", "account": 0, "data": "iVBORw0KGgo=", "path": null}"#;
+        assert_eq!(parse(picture), Some(Input::Act(picture.into())));
     }
 
     #[test]

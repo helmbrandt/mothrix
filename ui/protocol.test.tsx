@@ -300,7 +300,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
         type: "pushers",
         asked: 9,
         account: 0,
-        targets: [{ app: "mothrix", app_id: "de.tmrk.mothrix", device: "iPhone", pushkey: "a1b2c3", this_device: true }],
+        targets: [{ app: "mothrix", app_id: "de.tmrk.mothrix", device: "iPhone", name: "iPhone", pushkey: "a1b2c3", this_device: true }],
       },
     ],
   },
@@ -383,7 +383,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   },
   problems: {
     changed: ["problems"],
-    check: (after) => expect(after.problems).toEqual([{ profile: "old", text: "old: its store could not be opened" }]),
+    check: (after) => expect(after.problems).toEqual([{ profile: "old", text: "old: its store could not be opened", removable: true }]),
   },
   mentions: {
     from: asking("mention", 3, BOX),

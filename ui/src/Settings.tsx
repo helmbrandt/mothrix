@@ -129,7 +129,7 @@ async function pushTargets(account: number) {
     actions: [
       ...told.map((target, at) => ({
         id: String(at),
-        label: `${target.device || target.app_id}${target.app ? ` (${target.app})` : ""}${target.this_device ? " · this phone" : ""}`,
+        label: `${target.name}${target.app ? ` (${target.app})` : ""}${target.this_device ? " · this phone" : ""}`,
       })),
       { id: "cancel", label: told.length ? "Cancel" : "OK", role: "cancel" as const },
     ],
@@ -137,7 +137,7 @@ async function pushTargets(account: number) {
   const chosen = answer.action && answer.action !== "cancel" ? told[Number(answer.action)] : undefined;
   if (!chosen) return;
   const sure = await AlertDialog.show({
-    title: `Stop notifications to ${chosen.device || chosen.app_id}?`,
+    title: `Stop notifications to ${chosen.name}?`,
     description: chosen.this_device
       ? "This phone then gets no notifications for this account until the app registers again (at its next start)."
       : "It gets none for this account any more.",
@@ -256,9 +256,11 @@ function ProblemRow(props: { problem: Problem; last: boolean }) {
   return (
     <View class={`flex-row items-center gap-3 px-4 py-2.5 ${props.last ? "" : "border-b border-border/60"}`}>
       <Text class="flex-1 text-[14px] text-destructive">{props.problem.text}</Text>
-      <View role="button" onPress={remove} class="px-2 py-1">
-        <Text class="text-[15px] text-destructive">Remove</Text>
-      </View>
+      {props.problem.removable ? (
+        <View role="button" onPress={remove} class="px-2 py-1">
+          <Text class="text-[15px] text-destructive">Remove</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
