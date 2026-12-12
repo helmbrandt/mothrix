@@ -173,8 +173,20 @@ pub fn uploads() -> PathBuf {
 /// waited in [`uploads`] goes, with the folder made for it. Any other
 /// file is the user's own and stays.
 pub fn sent(path: &Path) {
+    sent_from(path, &uploads());
+}
+
+fn sent_from(path: &Path, uploads: &Path) {
+    // Named the plain way: `uploads/../x.png` is in the folder above,
+    // which is not ours to remove.
+    let plain = path.components().all(|part| {
+        !matches!(
+            part,
+            std::path::Component::ParentDir | std::path::Component::CurDir
+        )
+    });
     let Some(folder) = path.parent() else { return };
-    if folder.parent() == Some(uploads().as_path()) {
+    if plain && folder.parent() == Some(uploads) {
         let _ = std::fs::remove_dir_all(folder);
     }
 }
@@ -206,6 +218,28 @@ mod tests {
         assert!(file.exists(), "new files stay");
         sweep(&dir, std::time::Duration::ZERO);
         assert!(!file.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sent_copy_goes_with_its_folder_and_nothing_else_does() {
+        let dir = std::env::temp_dir().join(format!("mothrix-sent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let uploads = dir.join("uploads");
+        let copy = uploads.join("1234").join("photo.png");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, b"copy").unwrap();
+        let own = dir.join("mine.png");
+        std::fs::write(&own, b"mine").unwrap();
+        // The user's file, also when named through the uploads folder.
+        sent_from(&own, &uploads);
+        sent_from(&uploads.join("..").join("mine.png"), &uploads);
+        sent_from(&uploads.join("1234").join("..").join("x.png"), &uploads);
+        sent_from(&uploads.join(".").join("x.png"), &uploads);
+        assert!(own.exists() && uploads.exists() && copy.exists());
+        sent_from(&copy, &uploads);
+        assert!(!copy.parent().unwrap().exists());
+        assert!(own.exists() && uploads.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -404,7 +404,7 @@ impl Installed {
 
 /// Put a verified new program in place of `exe`. Windows will not
 /// overwrite a running program but lets it be renamed, so the current one
-/// moves aside (`.old`, removed at the next start by [`cleanup`]) and the
+/// moves aside (`.old.<pid>`, removed at a later start by [`cleanup`]) and the
 /// new one takes its name.
 pub fn install(exe: &Path, data: &[u8]) -> Result<Installed> {
     install_if(exe, data, |_| Ok(()))
@@ -469,9 +469,11 @@ fn says_version(
     let said = String::from_utf8_lossy(&output.stdout);
     let said = said.lines().next().unwrap_or_default().trim();
     let name = program.name();
+    // The version as a word of its own: "0.13.10" is not 0.13.1.
     if said
         .strip_prefix(&format!("{name} "))
-        .is_some_and(|rest| rest.starts_with(version))
+        .and_then(|rest| rest.split_whitespace().next())
+        == Some(version)
     {
         Ok(())
     } else if said.is_empty() {
@@ -490,13 +492,15 @@ fn install_if(
     data: &[u8],
     good: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<Installed> {
-    // Under a name of this process's own: `/update` here and
+    // Under names of this process's own: `/update` here and
     // `mothrix update` in another terminal would else write one file.
+    // And on Windows an old program another mothrix still runs from
+    // cannot be removed: the next one moved aside takes another name.
     let new = with_suffix(exe, &format!("{NEW}.{}", std::process::id()));
-    let old = with_suffix(exe, "old");
+    let old = with_suffix(exe, &format!("{OLD}.{}", std::process::id()));
     if let Err(error) = write_program(&new, data) {
         let _ = std::fs::remove_file(&new);
-        return Err(describe(error, exe));
+        return Err(cannot_write(error, exe));
     }
     // Who may start the old one may start the new one, no more.
     if let Ok(now) = std::fs::metadata(exe) {
@@ -516,7 +520,7 @@ fn install_if(
     let linked = cfg!(unix) && std::fs::hard_link(exe, &old).is_ok();
     if !linked && let Err(error) = std::fs::rename(exe, &old) {
         let _ = std::fs::remove_file(&new);
-        return Err(describe(error, exe));
+        return Err(not_in_place(error));
     }
     if let Err(error) = std::fs::rename(&new, exe) {
         // Whatever happens, mothrix must still be there next time.
@@ -526,7 +530,7 @@ fn install_if(
             std::fs::rename(&old, exe).context("could not put the old mothrix back")?;
         }
         let _ = std::fs::remove_file(&new);
-        return Err(describe(error, exe));
+        return Err(not_in_place(error));
     }
     Ok(Installed {
         exe: exe.to_owned(),
@@ -538,13 +542,18 @@ fn install_if(
 /// installing process's id after it (`mothrix.new.1234`).
 const NEW: &str = "new";
 
+/// What the old program is called once it was moved aside, with the
+/// installing process's id after it (`mothrix.old.1234`).
+const OLD: &str = "old";
+
 /// A new program still there after this long was left by an install that
 /// did not end (a crash, a kill): one under way takes seconds from
 /// writing the file to moving it into place.
 const LEFT_OVER: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// Remove what an earlier update left: the old program, and new ones
-/// that never got into place. Not a new one written lately: another
+/// Remove what an earlier update left: old programs (where one still
+/// runs, on Windows, it stays until a later start), and new ones that
+/// never got into place. Not a new one written lately: another
 /// mothrix may be installing right now, and would find its file gone.
 /// (Going by the file's age needs nothing of the system; which process
 /// wrote it, and whether that one still lives, would.) Failing is
@@ -554,30 +563,30 @@ pub fn cleanup(exe: &Path) {
 }
 
 fn cleanup_older(exe: &Path, left_over: std::time::Duration) {
-    let _ = std::fs::remove_file(with_suffix(exe, "old"));
     let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else {
         return;
     };
-    let new = format!("{}.{NEW}", name.to_string_lossy());
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let ours = entry
-            .file_name()
-            .to_string_lossy()
-            .strip_prefix(&new)
-            // `mothrix.new` (as it was called before) or `mothrix.new.<pid>`.
+    let name = name.to_string_lossy();
+    // `mothrix.new` (as it was called before) or `mothrix.new.<pid>`,
+    // and the same of `old`.
+    let ours = |file: &str, kind: &str| {
+        file.strip_prefix(&format!("{name}.{kind}"))
             .is_some_and(|rest| {
                 rest.is_empty()
                     || rest
                         .strip_prefix('.')
                         .is_some_and(|pid| pid.parse::<u32>().is_ok())
-            });
-        let old = entry
+            })
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let left = entry
             .metadata()
             .and_then(|data| data.modified())
             .ok()
             .and_then(|changed| changed.elapsed().ok())
             .is_some_and(|since| since >= left_over);
-        if ours && old {
+        if ours(&file, OLD) || (ours(&file, NEW) && left) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -603,16 +612,23 @@ fn write_program(path: &Path, data: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
-/// The usual cause, said: mothrix is somewhere its user cannot write.
-fn describe(error: std::io::Error, exe: &Path) -> anyhow::Error {
+/// The new program could not be written beside the old one; the usual
+/// cause, said: mothrix is somewhere its user cannot write.
+fn cannot_write(error: std::io::Error, exe: &Path) -> anyhow::Error {
     if error.kind() == std::io::ErrorKind::PermissionDenied {
         anyhow!(
             "mothrix is in a folder you cannot write to ({}): update it the way it was installed",
             exe.parent().unwrap_or(exe).display()
         )
     } else {
-        anyhow!("could not put the new mothrix in place: {error}")
+        not_in_place(error)
     }
+}
+
+/// Written, and then not moved into place (on Windows a file in use may
+/// be what stands in the way): the folder is no reason.
+fn not_in_place(error: std::io::Error) -> anyhow::Error {
+    anyhow!("could not put the new mothrix in place: {error}")
 }
 
 #[cfg(test)]
@@ -906,7 +922,8 @@ mod tests {
         // What the restart starts: the new program, not the one moved aside.
         assert_eq!(installed.program(), exe);
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        assert_eq!(std::fs::read(with_suffix(&exe, "old")).unwrap(), b"old");
+        let old = with_suffix(&exe, &format!("old.{}", std::process::id()));
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
         installed.undo().unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
 
@@ -931,7 +948,7 @@ mod tests {
         }
         std::fs::write(&exe, b"newer").unwrap();
         cleanup(&exe);
-        assert!(!with_suffix(&exe, "old").exists());
+        assert!(!old.exists());
         assert_eq!(std::fs::read(&exe).unwrap(), b"newer");
         // Nothing of the installs is left beside it.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
@@ -949,13 +966,25 @@ mod tests {
         // not in place yet.
         let theirs = dir.join("mothrix.new.4242");
         std::fs::write(&theirs, b"being installed").unwrap();
+        // Old programs, however old, go (one another mothrix still runs
+        // from stays where the system says so, on Windows).
+        let old = [dir.join("mothrix.old"), dir.join("mothrix.old.4242")];
+        for file in &old {
+            std::fs::write(file, b"old").unwrap();
+        }
         // Files of the user's, whatever they are called.
-        let users = [dir.join("mothrix.newsletter"), dir.join("mothrix.new.txt")];
+        let users = [
+            dir.join("mothrix.newsletter"),
+            dir.join("mothrix.new.txt"),
+            dir.join("mothrix.older"),
+            dir.join("mothrix.old.txt"),
+        ];
         for file in &users {
             std::fs::write(file, b"mine").unwrap();
         }
         cleanup(&exe);
         assert!(theirs.exists(), "an install under way keeps its file");
+        assert!(old.iter().all(|file| !file.exists()));
         // Once it is old, a crash left it there (also under the name
         // earlier versions wrote).
         let before = dir.join("mothrix.new");
@@ -1003,6 +1032,10 @@ mod tests {
             error.to_string(),
             "the new mothrix says \"mothrix 8.0.0\", not mothrix 9.0.0; the old one stays"
         );
+        // A version that only begins like it is another.
+        std::fs::write(&program, "#!/bin/sh\necho mothrix 9.0.10\n").unwrap();
+        assert!(says_version(&program, Program::Terminal, "9.0.1", limit).is_err());
+        says_version(&program, Program::Terminal, "9.0.10", limit).unwrap();
         // The GUI says its own name: one program is not taken for the other.
         std::fs::write(&program, "#!/bin/sh\necho mothrix-gui 9.0.0\n").unwrap();
         says_version(&program, Program::Gui, "9.0.0", limit).unwrap();
