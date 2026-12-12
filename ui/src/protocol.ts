@@ -869,10 +869,14 @@ export function reduce(state: State, event: Input): Step {
     case "opened": {
       const thread = event.thread ?? null;
       const room = event.room !== state.openRoom;
+      const other = room || thread !== state.openThread || !!event.pinned !== state.openPinned;
       return next({
         // Another room: its pictures go (Rust's View forgets them too, and
         // tells the new room's as they come).
         ...(room ? { pictures: {} } : {}),
+        // Another conversation: the last one's messages are not shown
+        // over it until its timeline comes (none comes for a room closed).
+        ...(other ? { items: [] } : {}),
         // A file asked for in the conversation shown before would open
         // over this one.
         ...(room || thread !== state.openThread ? { asked: forgotten(state, "open_media") } : {}),

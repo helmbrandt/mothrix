@@ -317,9 +317,14 @@ final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocument
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let url = urls.first, let data = try? Data(contentsOf: url) else { return }
+        guard let url = urls.first else { return }
         let name = url.lastPathComponent
-        Task { @MainActor in self.send(data, name) }
+        // Read away from the main thread: a large file would stop the
+        // screens until it is read. (A copy: it stays after this returns.)
+        Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url) else { return }
+            Task { @MainActor in self.send(data, name) }
+        }
     }
 }
 

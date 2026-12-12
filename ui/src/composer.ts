@@ -65,6 +65,11 @@ const SETTLE = 80;
 const boxes = new Map<string, Composer>();
 const keyOf = (place: Place) => `${place.room ?? ""}\n${place.thread ?? ""}`;
 
+/** Who was picked with @ in the draft of a box that went away, by its
+ * conversation: they go with the draft when it comes back (Rust keeps
+ * only its text; as the terminal's `draft_extras`). */
+const mentionedInDrafts = new Map<string, Member[]>();
+
 /** The message box of `place`, if one is there. */
 export function boxAt(place: Place): Composer | undefined {
   return boxes.get(keyOf(place));
@@ -94,8 +99,10 @@ export class Composer {
   readonly mode = signal<Mode>(null);
   /** What is selected (UTF-16 units), for a format and an emoji. */
   private selection = { start: 0, end: 0 };
-  /** Who was completed with @: sent as mentioned while their name stays. */
+  /** Who was completed with @: sent as mentioned while their name stays
+   * (Rust's rule). While a message is edited, the draft's are set aside. */
   private mentioned: Member[] = [];
+  private draftMentioned: Member[] = [];
   private widget: Widget | undefined;
   /** What waits for the field to be there. */
   private waiting: (() => void)[] = [];
@@ -113,6 +120,10 @@ export class Composer {
   private stopCheck: (() => void) | undefined;
   /** The text Rust was told last for typing notices. */
   private writing = "";
+  /** A text the field is given that is not being written (a draft that
+   * came back): taken without a word when the field tells it, so that
+   * nothing is told until the user changes it. */
+  private notNews: string | null = null;
   /** The draft as this box has it, and as Rust was told it last. */
   private kept = "";
   private told = "";
@@ -228,6 +239,11 @@ export class Composer {
   setMode(mode: Mode): void {
     this.mode.set(mode);
     if (mode && "edit" in mode) {
+      // Who the draft mentions is not who the edit does.
+      if (!this.wasEditing) {
+        this.draftMentioned = this.mentioned;
+        this.mentioned = [];
+      }
       this.wasEditing = true;
       this.replaceText(mode.edit.body);
       this.widget?.focus();
@@ -235,6 +251,9 @@ export class Composer {
     }
     if (this.wasEditing) {
       this.wasEditing = false;
+      this.mentioned = this.draftMentioned;
+      this.draftMentioned = [];
+      this.notNews = this.kept;
       this.give(this.kept);
     }
     if (mode && "reply" in mode) this.widget?.focus();
@@ -269,9 +288,11 @@ export class Composer {
     const mode = untracked(this.mode);
     const mentions = this.mentioned;
     this.mentioned = [];
-    if (mode && "reply" in mode) this.act("reply", { event_id: mode.reply.event_id, text: body, mentions });
-    else if (mode && "edit" in mode) this.act("edit", { event_id: mode.edit.event_id, text: body, mentions });
-    else this.act("send", { text: body, mentions });
+    // Into this box's conversation: where another was opened meanwhile,
+    // Rust gives it back rather than sending it there.
+    if (mode && "reply" in mode) this.act("reply", { event_id: mode.reply.event_id, text: body, mentions }, this.place);
+    else if (mode && "edit" in mode) this.act("edit", { event_id: mode.edit.event_id, text: body, mentions }, this.place);
+    else this.act("send", { text: body, mentions }, this.place);
     // Sent: no draft (an edit leaves the draft as it was).
     if (!(mode && "edit" in mode)) {
       this.kept = "";
@@ -280,18 +301,23 @@ export class Composer {
     this.replaceText("");
     this.text.set("");
     this.composing.set("");
+    this.tellWriting("");
     // After an edit the draft is back.
     this.setMode(null);
-    this.tellWriting("");
     return true;
   }
 
   /** Rust is told the text at every change: whether others are told
-   * that one writes (a message, not a command line) is its rule. */
+   * that one writes (a message, not a command line) is its rule, and
+   * that only the open room is told (not from a box of another). */
   private tellWriting(now: string): void {
     if (now === this.writing) return;
     this.writing = now;
-    this.act("typing", { text: now });
+    // (What the field held before passes through first on the iPhone:
+    // the same as before, nothing.)
+    const given = this.notNews;
+    this.notNews = null;
+    if (now !== given) this.act("typing", { text: now }, this.place);
   }
 
   // -- The draft -------------------------------------------------------------
@@ -330,6 +356,11 @@ export class Composer {
     if (said.room !== this.room || said.thread !== this.thread || !said.text) return;
     if (this.editing() || this.now() !== "") return;
     this.kept = this.told = said.text;
+    // With who was picked in it here before; and no typing notice for
+    // it: a draft found is not being written (as in the terminal).
+    this.mentioned = mentionedInDrafts.get(this.by) ?? [];
+    mentionedInDrafts.delete(this.by);
+    this.notNews = said.text;
     this.give(said.text);
     // Focused a moment after the field took it (on the iPhone the
     // keyboard comes up), to go on writing it.
@@ -446,6 +477,9 @@ export class Composer {
   /** The box goes away: its draft is told, and it takes no answers. */
   dispose(): void {
     this.leave();
+    const mentioned = this.editing() ? this.draftMentioned : this.mentioned;
+    if (this.kept && mentioned.length) mentionedInDrafts.set(this.by, mentioned);
+    else mentionedInDrafts.delete(this.by);
     this.stopCheck?.();
     this.asked = { format: 0, check: 0, mention: 0, emoji: 0 };
     if (boxes.get(keyOf(this.place)) === this) boxes.delete(keyOf(this.place));

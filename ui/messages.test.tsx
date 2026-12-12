@@ -316,3 +316,43 @@ test("a timeline told again changes only the message that changed, in its place"
   await app.waitFor("text:Later");
   expect(app.texts().findIndex((shown) => shown.includes("Later"))).toBeGreaterThan(at("Lunch?"));
 });
+
+test("a link's preview that did not come is asked again when its room is shown again; one that came is not", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  const url = "https://lunch.example/menu";
+  told.snapshot.items[0].preview_link = url;
+  told.snapshot.settings.prefs.link_previews = true;
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  const asked = () => sent(app).filter((action) => action.type === "preview_link" && action.url === url).length;
+  await app.waitUntil(() => asked() === 1);
+  // Another room and back: Rust dropped the question of the room left.
+  const shown = async (room: string, items: unknown[]) => {
+    await app.host.send("event", JSON.stringify({ type: "opened", room, thread: null, pinned: false, draft: "" }));
+    await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: null, items }));
+  };
+  await shown("work/!b", []);
+  await shown("!a", told.snapshot.items);
+  await app.waitUntil(() => asked() === 2);
+  // Answered: kept, and not asked for again.
+  await app.host.send("event", JSON.stringify({ type: "link_preview", url, title: "Menu", description: "Soup" }));
+  await app.waitFor("text:Menu");
+  await shown("work/!b", []);
+  await shown("!a", told.snapshot.items);
+  await app.waitFor("text:Menu");
+  expect(asked()).toBe(2);
+});
+
+test("a voice message being recorded is thrown away when its box goes, and only once", async () => {
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null, voiceStart: true, voiceSend: null, voiceCancel: null } } });
+  await app.host.send("event", JSON.stringify(snapshot));
+  await app.waitFor("text:Yes!");
+  const ended = () => app.host.calls().filter((call) => call.name === "voiceCancel" || call.name === "voiceSend");
+  app.onDialog((dialog) => (dialog.buttons.includes("Voice message") ? "Voice message" : null));
+  await app.press("text:+");
+  await app.waitFor("text:Cancel");
+  // Another room opened (a notification pressed): its box goes.
+  await app.host.send("event", JSON.stringify({ type: "opened", room: "work/!b", thread: null, pinned: false, draft: "" }));
+  await app.waitUntil(() => ended().length > 0);
+  expect(ended().map((call) => call.name)).toEqual(["voiceCancel"]);
+});

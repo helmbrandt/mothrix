@@ -247,7 +247,10 @@ Written without a Mac at hand and seen by no one yet (round two of the
 second audit): `[share …]` for a saved attachment, a refused message's
 text coming back into the message box or its conversation's draft, the
 removal of an account whose store does not open signing it out on the
-server, the time limit of a notification's Reply (25 s).
+server, the time limit of a notification's Reply (25 s). Nor of the
+review of #118: a recording still running stopped when the next one
+starts, a file from the file picker read away from the main thread, and
+the share sheet's `[cancel]` off while it sends.
 
 Known gaps:
 

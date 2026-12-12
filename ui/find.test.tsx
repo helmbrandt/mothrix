@@ -39,3 +39,24 @@ test("the rooms found are Rust's, in its order, and Enter opens its first", asyn
   await app.waitUntil(() => sent(app).some((action) => action.type === "open"));
   expect(sent(app).find((action) => action.type === "open").room).toBe(order[0]);
 });
+
+test("the rooms found for one page are not listed on the other, which asked for other words", async () => {
+  const app = await open("entries/search-and-find.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(snapshot));
+  const asked = (query: string) => sent(app).filter((action) => action.type === "find_room" && action.query === query);
+  const answer = (number: number, query: string, found: string[]) =>
+    app.host.send("event", JSON.stringify({ type: "found_rooms", asked: number, query, rooms: found }));
+  const room = snapshot.snapshot.rooms[snapshot.snapshot.rooms.length - 1];
+  // The search page's words, answered: listed under "Chats" (and on the
+  // other page, which asked for nothing typed before, not).
+  await app.type("id:search", room.name);
+  await app.waitUntil(() => asked(room.name).length > 0);
+  await answer(asked(room.name)[0].asked, room.name, [room.id]);
+  await app.waitFor("text:Chats");
+  // "Find a room" asks for its own: its answer is not the search page's.
+  await app.type("id:find", "!");
+  await app.waitUntil(() => asked("!").length > 0);
+  await answer(asked("!")[0].asked, "!", [room.id]);
+  await app.waitFor("text:work");
+  expect(app.shows("text:Chats")).toBe(false);
+});

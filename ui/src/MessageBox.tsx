@@ -221,16 +221,28 @@ function PhoneField(props: { model: Composer; onSubmit: () => void; class: strin
   );
 }
 
-/** Recording a voice message: how long so far (the platform records). */
+/** Recording a voice message: how long so far (the platform records).
+ * The box going away meanwhile (back, another room opened) throws it
+ * away: the platform would record on, unseen. */
 function VoiceBar(props: { onDone: () => void }) {
   const started = Date.now();
   const seconds = signal(0);
   const timer = setInterval(() => seconds.set(Math.floor((Date.now() - started) / 1000)), 250);
+  let ended = false;
   const end = (send: boolean) => {
+    if (ended) return;
+    ended = true;
     clearInterval(timer);
     platform().voiceEnd?.(send);
     props.onDone();
   };
+  cleanup(() => {
+    clearInterval(timer);
+    if (!ended) {
+      ended = true;
+      platform().voiceEnd?.(false);
+    }
+  });
   return (
     <View class="flex-row items-center gap-3 px-4 py-3">
       <View class="w-3 h-3 rounded-full bg-destructive" />

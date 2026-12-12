@@ -127,6 +127,9 @@ final class ShareModel: ObservableObject {
     }
 
     func cancel() {
+        // Not while sending: Rust still reads the copies, and the sheet
+        // closes once it is sent.
+        guard sending == nil else { return }
         cancelled = true
         tidy()
         context?.cancelRequest(withError: NSError(domain: "mothrix", code: 0))
@@ -243,7 +246,9 @@ struct ShareView: View {
             HStack {
                 Text("send to …").bold().foregroundStyle(accent)
                 Spacer()
-                Button("[cancel]") { model.cancel() }.foregroundStyle(accent)
+                Button("[cancel]") { model.cancel() }
+                    .foregroundStyle(accent)
+                    .disabled(model.sending != nil)
             }
             if !model.files.isEmpty {
                 Text(model.files.map(\.lastPathComponent).joined(separator: ", "))

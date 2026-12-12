@@ -177,15 +177,18 @@ export function ask(kind: Asking, fields: Record<string, unknown> = {}, by = "")
   return asked;
 }
 
-/** Links whose preview was asked for. Not a question (`ask`): many are
- * asked at once, each once by its address, and each answer is kept by
- * it (`linkPreviews`); Rust asks the server once too. */
-const previewsAsked = new Set<string>();
+/** Links whose preview was asked for, with the conversation they were
+ * asked in (`opened`'s count). Not a question (`ask`): many are asked at
+ * once, each by its address, and each answer is kept by it
+ * (`linkPreviews`); Rust asks the server once too. */
+const previewsAsked = new Map<string, number>();
 
-/** A link's preview, asked for once. */
+/** A link's preview, asked for once in each conversation shown until it
+ * came: Rust drops the question of a conversation no longer open. */
 export function askPreview(url: string): void {
-  if (previewsAsked.has(url)) return;
-  previewsAsked.add(url);
+  const now = untracked(opened);
+  if (untracked(linkPreviews)[url] || previewsAsked.get(url) === now) return;
+  previewsAsked.set(url, now);
   act("preview_link", { url });
 }
 

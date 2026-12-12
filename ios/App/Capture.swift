@@ -41,6 +41,9 @@ final class VoiceRecorder: ObservableObject {
     }
 
     func start() {
+        // One still running (its bar went away without a word) stops and
+        // its file goes: the new one is not taken for it.
+        cancel()
         Task {
             guard await AVAudioApplication.requestRecordPermission() else {
                 problem = "mothrix may not use the microphone (Settings → mothrix)."

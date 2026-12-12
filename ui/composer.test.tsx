@@ -293,3 +293,62 @@ test("the box of a conversation is found by it until it goes, and takes nothing 
   pick(box, pages[0], "🦋");
   expect(field.text).toBe("");
 });
+
+test("a draft that comes back tells nobody that one writes, until it is changed", () => {
+  const { box, field, sent } = made("!a", null, false);
+  const typing = () => sent.filter((action) => action.type === "typing").map((action) => action.text);
+  box.draftTold({ room: "!a", thread: null, text: "kept from before" });
+  box.attach(field);
+  expect(field.text).toBe("kept from before");
+  expect(typing()).toEqual([]);
+  field.type("!");
+  expect(typing()).toEqual(["kept from before!"]);
+  // The same after an edit: the draft back is not being written.
+  box.setMode({ edit: message("$1", "old words") });
+  box.cancelMode();
+  expect(field.text).toBe("kept from before!");
+  expect(typing()).toEqual(["kept from before!", "old words", ""]);
+  box.setMode({ edit: message("$1", "old words") });
+  field.type("?");
+  box.send();
+  expect(field.text).toBe("kept from before!");
+  expect(typing().slice(3)).toEqual(["old words", "old words?", ""]);
+  box.dispose();
+});
+
+test("who was picked with @ stays with the draft: set aside during an edit, and back with the draft in a new box", () => {
+  const amy = { user_id: "@amy:example.org", name: "Amy" };
+  const first = made("!m");
+  first.field.type("hi @A");
+  first.box.takeMentions({ asked: first.last("mention").asked, text: "hi @A", cursor: 5, start: 3, members: [amy] });
+  first.box.mention(amy);
+  expect(first.field.text).toBe("hi @Amy ");
+  // An edit begun meanwhile goes without the draft's mentions.
+  first.box.setMode({ edit: message("$1", "old words") });
+  first.box.send();
+  expect(first.last("edit").mentions).toEqual([]);
+  expect(first.field.text).toBe("hi @Amy ");
+  // The box goes (another room opened) with the draft as it is.
+  first.box.dispose();
+  // Made again, the draft comes back with them.
+  const again = made("!m", null, false);
+  again.box.draftTold({ room: "!m", thread: null, text: "hi @Amy " });
+  again.box.attach(again.field);
+  again.field.type("there");
+  again.box.send();
+  expect(again.last("send")).toMatchObject({ text: "hi @Amy there", mentions: [amy] });
+  again.box.dispose();
+});
+
+test("what a box sends and the typing it tells go with its own conversation, not the one shown", () => {
+  const { box, field, last } = made("!a", "$t");
+  field.type("in the thread");
+  expect(last("typing").where).toEqual({ room: "!a", thread: "$t" });
+  box.send();
+  expect(last("send").where).toEqual({ room: "!a", thread: "$t" });
+  box.setMode({ reply: message("$3", "a question") });
+  field.type("an answer");
+  box.send();
+  expect(last("reply").where).toEqual({ room: "!a", thread: "$t" });
+  box.dispose();
+});

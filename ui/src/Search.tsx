@@ -12,13 +12,15 @@ import { Page } from "./Page";
 import { when } from "./format";
 import { header } from "./theme";
 
-/** The rooms found by name for what is typed, as Rust found them (the
+/** The rooms found by name for `query`, as Rust found them (the
  * terminal's filter: in the room list's order, invitations too, folds
  * and the unread view set aside) answering the last question (asked at
- * each change of the text): none until it answered. */
-export function foundRoomList(): Room[] {
+ * each change of the text): none until it answered. Only for this
+ * query: the search page and "Find a room" both ask, and on the desktop
+ * the one under the other is shown again. */
+export function foundRoomList(query: string): Room[] {
   const told = foundRooms();
-  if (!told) return [];
+  if (!told || told.query !== query) return [];
   const all = rooms();
   return told.rooms.flatMap((key) => all.filter((room) => room.id === key));
 }
@@ -31,7 +33,7 @@ export function FindRoom(props: { onDone: () => void }) {
     const now = query();
     untracked(() => ask("find_room", { query: now }));
   });
-  const found = computed(() => foundRoomList());
+  const found = computed(() => foundRoomList(query()));
   const open = (room: Room | undefined) => {
     if (!room) return;
     props.onDone();
@@ -81,7 +83,7 @@ export function SearchPage(props: { everywhere: boolean }) {
     const now = query().trim();
     untracked(() => (now ? ask("find_room", { query: now }) : apply({ type: "forget", kind: "find_room", by: "" })));
   });
-  const chats = computed(() => (query().trim() ? foundRoomList().slice(0, CHATS_FOUND) : []));
+  const chats = computed(() => (query().trim() ? foundRoomList(query().trim()).slice(0, CHATS_FOUND) : []));
   const several = () => accounts().length > 1;
   // A new page: what an earlier one found is not shown.
   apply({ type: "forget", kind: "search", by: "" });

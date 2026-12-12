@@ -540,7 +540,7 @@ test("a file not asked for (or asked for in another conversation) is not opened"
   expect(step(once.state, sample("media")).effects).toEqual([]);
 });
 
-test("another room opened leaves the last one's pictures and asked file behind; a thread keeps the pictures", () => {
+test("another room opened leaves the last one's pictures, messages and asked file behind; a thread keeps the pictures", () => {
   const before = { ...afterSnapshot(), pictures: { $3: "data:" }, ...asking("open_media", 6), typing: "Amy is writing…" };
   const thread = step(before, { type: "opened", room: "!a", thread: "$1", pinned: false, draft: "half" });
   expect(thread.state.pictures).toEqual({ $3: "data:" });
@@ -550,6 +550,16 @@ test("another room opened leaves the last one's pictures and asked file behind; 
   expect(thread.state.draft).toEqual({ room: "!a", thread: "$1", text: "half" });
   const other = step(before, { type: "opened", room: "work/!b", thread: null, pinned: false, draft: "" });
   expect(other.state.pictures).toEqual({});
+  // Nor its messages, until the new one's timeline comes; a room closed
+  // has none.
+  expect(before.items.length).toBeGreaterThan(0);
+  expect(thread.state.items).toEqual([]);
+  expect(other.state.items).toEqual([]);
+  const closed = step(before, { type: "opened", room: null, thread: null, pinned: false, draft: "" });
+  expect(closed.state.items).toEqual([]);
+  // The same conversation told again keeps them.
+  const same = step(before, { type: "opened", room: before.openRoom, thread: null, pinned: false, draft: "" });
+  expect(same.state.items).toBe(before.items);
   // A timeline of the conversation shown before is not taken.
   const late = step(other.state, sample("timeline"));
   expect(late.changed).toEqual([]);
