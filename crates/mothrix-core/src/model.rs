@@ -75,12 +75,14 @@ impl Notify {
         }
     }
 
-    /// The next choice when cycling through them.
+    /// The next choice when cycling through them; after all messages
+    /// comes the account's own rules again.
     pub fn next(self) -> Self {
         match self {
-            Self::Default | Self::All => Self::Mentions,
+            Self::Default => Self::Mentions,
             Self::Mentions => Self::Mute,
             Self::Mute => Self::All,
+            Self::All => Self::Default,
         }
     }
 }
@@ -324,4 +326,21 @@ pub struct SearchHit {
     pub sender: String,
     pub ts_ms: u64,
     pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Notify;
+
+    #[test]
+    fn a_rooms_notifications_go_round_every_choice_and_back_to_the_accounts_rules() {
+        let mut seen = vec![Notify::Default];
+        let mut notify = Notify::Default.next();
+        while notify != Notify::Default {
+            assert!(!seen.contains(&notify), "{notify:?} twice");
+            seen.push(notify);
+            notify = notify.next();
+        }
+        assert_eq!(seen.len(), 4);
+    }
 }

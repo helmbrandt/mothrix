@@ -51,8 +51,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   section in the menu. The view is on again at the next start if that is
   how it was left. The sections it keeps fold there (`z`, a click or tap on
   the header) apart from the list of all chats; what is unread does not
-- Notifications per room: all messages, mentions only, or muted (`M`);
-  muted rooms are dimmed
+- Notifications per room: all messages, mentions only, muted, or as the
+  account's own rules say (`M` goes round them); muted rooms are dimmed
 
 ## The conversation
 

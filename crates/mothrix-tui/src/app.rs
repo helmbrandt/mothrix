@@ -1869,7 +1869,8 @@ impl App {
             Act::Mix => self.toggle_mixed_list(),
             Act::NextAccount => self.next_account_filter(),
             Act::UnreadView => self.toggle_unread_only(),
-            // Notifications of the room: all, mentions only, muted.
+            // Notifications of the room: mentions only, muted, all, the
+            // account's rules.
             Act::Notifications => {
                 let cursor = self.room_under_cursor();
                 if cursor
