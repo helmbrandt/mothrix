@@ -385,13 +385,27 @@ impl ClientState {
     pub fn active_account(&self, hint: Option<usize>) -> usize {
         let open = self
             .open_room
-            .as_ref()
-            .and_then(|key| self.rooms.iter().find(|room| room.id == *key))
-            .map(|room| room.account);
+            .as_deref()
+            .and_then(|key| self.account_of(key));
         open.or(self.account_filter)
             .or(hint)
             .filter(|account| *account < self.accounts.len())
             .unwrap_or(0)
+    }
+
+    /// The account the room `key` belongs to, by the key itself: a room
+    /// is not always listed (while the lists are incomplete, the open
+    /// one too).
+    fn account_of(&self, key: &str) -> Option<usize> {
+        crate::accounts::split(&self.prefixes(), key).map(|(account, _)| account)
+    }
+
+    /// The prefix of each account's room keys, in the accounts' order.
+    fn prefixes(&self) -> Vec<String> {
+        self.accounts
+            .iter()
+            .map(|account| crate::accounts::prefix_for(&account.profile))
+            .collect()
     }
 
     /// Give account `account` the name `typed` in the room list and the
@@ -432,10 +446,8 @@ impl ClientState {
 
     /// What the server of the account of the room `key` offers.
     pub fn room_features(&self, key: &str) -> Features {
-        self.rooms
-            .iter()
-            .find(|room| room.id == key)
-            .map_or(Features::ALL, |room| self.features(room.account))
+        self.account_of(key)
+            .map_or(Features::ALL, |account| self.features(account))
     }
 
     /// What the server of the account that commands without a room go to
@@ -472,9 +484,20 @@ impl ClientState {
         }
         let open = self
             .open_room
-            .as_ref()
-            .and_then(|key| self.rooms.iter().find(|room| room.id == *key));
-        let closed = open.is_some_and(|room| room.account == account) && self.close();
+            .as_deref()
+            .and_then(|key| self.account_of(key));
+        let closed = open == Some(account) && self.close();
+        // A room it was to go to, or asked about, is nobody's now.
+        let prefixes = self.prefixes();
+        let its =
+            |key: &str| crate::accounts::split(&prefixes, key).is_some_and(|(of, _)| of == account);
+        if self.goto.as_deref().is_some_and(its) {
+            self.goto = None;
+        }
+        if (self.invite_asked.as_ref()).is_some_and(|(key, _)| its(key)) {
+            self.invite_asked = None;
+        }
+        self.wanted.retain(|key, _| !its(key));
         // What was known of it for notifying goes too: an account signed
         // in under its profile's name later in this run is a new one,
         // whose unread rooms are no news ([`ClientState::set_rooms`]).
@@ -907,9 +930,12 @@ impl ClientState {
                     .and_then(|account| self.accounts_seen.get(&account.profile).copied())
                     .flatten()
                     .is_none_or(|seen| seen.elapsed() >= NOTIFICATION_WARMUP);
+            // A room only marked unread counts one with no message in
+            // it: the first message that comes is news all the same.
+            let counted = if room.marked_unread { 0 } else { room.unread };
             let before = self
                 .last_unread
-                .insert(room.id.clone(), room.unread)
+                .insert(room.id.clone(), counted)
                 .unwrap_or(0);
             let watching = self.focused && self.open_room.as_ref() == Some(&room.id);
             if settled
@@ -1041,6 +1067,22 @@ mod tests {
         assert_eq!(ids(&state, ""), ["work/!c", "!a", "!b"]);
         // By name, whatever its case.
         assert_eq!(ids(&state, " b "), ["!b"]);
+    }
+
+    #[test]
+    fn the_open_rooms_account_is_known_by_its_key_while_it_is_not_listed() {
+        let mut state = two_accounts();
+        state.accounts[1].iserv = true;
+        state.open_room = Some("work/!c".into());
+        // The lists are incomplete: the open room is not among them.
+        state.rooms.retain(|room| room.id != "work/!c");
+        assert_eq!(state.active_account(Some(0)), 1);
+        assert_eq!(state.room_features("work/!c"), Features::ISERV);
+        assert_eq!(state.room_features("!a"), Features::ALL);
+        // A key of no account here is nobody's.
+        assert_eq!(state.room_features("gone/!x"), Features::ALL);
+        state.open_room = Some("gone/!x".into());
+        assert_eq!(state.active_account(Some(1)), 1);
     }
 
     #[test]
@@ -1497,6 +1539,26 @@ mod tests {
     }
 
     #[test]
+    fn the_first_message_in_a_room_marked_unread_notifies() {
+        let mut state = ClientState::default();
+        state.prefs.notification_text = false;
+        state.started = Instant::now() - NOTIFICATION_WARMUP;
+        // Marked unread: it counts one, and that is no news.
+        let marked = RoomEntry {
+            marked_unread: true,
+            ..room("!a", 1)
+        };
+        assert!(state.set_rooms(vec![marked]).is_empty());
+        // A message comes: still one, now a real one.
+        let titles: Vec<String> = state
+            .set_rooms(vec![room("!a", 1)])
+            .into_iter()
+            .map(|news| news.title)
+            .collect();
+        assert_eq!(titles, ["!A"]);
+    }
+
+    #[test]
     fn an_account_added_later_brings_its_unread_rooms_without_news() {
         let mut state = two_accounts();
         // As at a start with one account only.
@@ -1576,6 +1638,19 @@ mod tests {
             })
             .collect();
         assert!(state.set_rooms(unread).is_empty());
+    }
+
+    #[test]
+    fn a_signed_out_accounts_rooms_are_no_longer_waited_for() {
+        let mut state = two_accounts();
+        state.goto = Some("work/!new".into());
+        state.wanted.insert("work/!new".into(), Instant::now());
+        state.wanted.insert("!other".into(), Instant::now());
+        state.invite_asked = Some(("work/!party".into(), Instant::now()));
+        state.forget_account(1);
+        assert_eq!(state.goto, None);
+        assert_eq!(state.invite_asked, None);
+        assert_eq!(state.wanted.keys().collect::<Vec<_>>(), ["!other"]);
     }
 
     fn item(event_id: &str) -> Item {

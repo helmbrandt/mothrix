@@ -44,10 +44,12 @@ impl Composed {
         matches!(self, Self::Message { .. })
     }
 
-    /// A command with a secret in it (`/recover` and the recovery key),
-    /// which must not be left in a file nor sent anywhere as text.
+    /// A command with a secret in it (`/recover` and the recovery key,
+    /// in whatever case it is typed), which must not be left in a file
+    /// nor sent anywhere as text.
     pub fn holds_secret(&self) -> bool {
-        matches!(self, Self::Command { name, .. } if name.starts_with("recover"))
+        matches!(self, Self::Command { name, .. }
+            if name.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("recover")))
     }
 
     /// Whether it may be kept as a draft: something is written, and no
@@ -206,6 +208,8 @@ mod tests {
             " /recover EsTc",
             "/recover",
             "/recoverEsTc",
+            "/Recover EsTc 1234",
+            "/RECOVER EsTc",
         ] {
             assert!(Composed::of(secret).holds_secret(), "{secret}");
             assert!(!Composed::of(secret).keepable(), "{secret}");

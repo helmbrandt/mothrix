@@ -336,6 +336,40 @@ mod tests {
     }
 
     #[test]
+    fn a_subsection_the_unread_view_keeps_shows_under_a_parent_folded_in_the_list() {
+        let mut state = ClientState::new(vec![account("default")]);
+        state.rooms = ["!a", "!b"].map(room).into();
+        state.rooms[1].unread = 1;
+        state.sections = OwnSections::new(vec![
+            Section {
+                name: "Work".into(),
+                rooms: vec!["!a".into()],
+            },
+            Section {
+                name: "Work/Urgent".into(),
+                rooms: vec!["!b".into()],
+            },
+        ]);
+        state.prefs.mixed_list = true;
+        assert!(state.fold("Work"));
+        state.keep_section_unread("Work/Urgent", true);
+        state.set_unread_only(true);
+        let lines = state.sidebar("").lines();
+        let shown: Vec<(&str, bool, bool)> = lines
+            .iter()
+            .map(|line| (line.label.as_str(), line.folded, line.foldable))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Work", false, false),
+                ("Urgent", false, true),
+                ("B", false, false),
+            ]
+        );
+    }
+
+    #[test]
     fn an_account_in_iserv_mode_lists_no_spaces() {
         let mut state = ClientState::new(vec![account("default"), account("school")]);
         state.prefs.spaces = true;

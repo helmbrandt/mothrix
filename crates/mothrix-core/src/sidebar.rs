@@ -532,9 +532,13 @@ impl Sidebar<'_> {
         needle: &str,
         folding: bool,
     ) -> Vec<Row> {
+        // The unread view folds only the sections it keeps, by its own
+        // fold state: a parent it does not keep, folded in the list of
+        // all chats, neither hides nor folds a subsection it keeps.
         let folded = |title: &str| {
             folding
                 && needle.is_empty()
+                && (!self.unread_view() || self.kept(title))
                 && self.folded.contains(&self.section_fold_key(account, title))
         };
 
