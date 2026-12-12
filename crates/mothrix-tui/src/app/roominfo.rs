@@ -129,6 +129,7 @@ fn refused(act: Act, refusal: Refusal, name: &str) -> String {
             _ => format!("You may not {doing} {name}."),
         },
         Refusal::Above => format!("You may not {doing} {name}: their role is as high as yours."),
+        Refusal::NotOnServer => crate::features::NOT_ON_ISERV.to_owned(),
     }
 }
 
@@ -206,6 +207,7 @@ impl App {
         });
         let owner = owner.unwrap_or_else(|| self.active_account());
         let own = self.state.accounts[owner].user_id.clone();
+        let features = self.state.features(owner);
         let to = |command| Command::To {
             account: owner,
             command: Box::new(command),
@@ -233,7 +235,7 @@ impl App {
         };
         if let Some(act) = act {
             let refusal = match &selected {
-                Some(member) => member::refused(&details, member, &own, act)
+                Some(member) => member::refused(&details, member, &own, act, features)
                     .map(|refusal| refused(act, refusal, &member.name)),
                 None if act == Act::Role => return,
                 None if act == Act::LetBack => Some(refused(act, Refusal::NotBanned, "")),

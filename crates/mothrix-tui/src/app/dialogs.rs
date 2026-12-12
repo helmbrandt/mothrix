@@ -187,19 +187,24 @@ impl App {
         } else {
             "Low priority"
         };
-        vec![
+        let mut rows = vec![
             (RoomMenuItem::Open, "Open".to_owned()),
             (RoomMenuItem::Pin, pin.to_owned()),
             (RoomMenuItem::Section, "Move to section…".to_owned()),
             (RoomMenuItem::Priority, priority.to_owned()),
-            // Choosing it goes on to the next setting.
-            (
+        ];
+        // Choosing it goes on to the next setting. Not in IServ mode.
+        if self.state.room_features(&room.id).room_notify {
+            rows.push((
                 RoomMenuItem::Notify,
                 format!("Notify: {}", room.notify.label()),
-            ),
+            ));
+        }
+        rows.extend([
             (RoomMenuItem::Info, "Room info…".to_owned()),
             (RoomMenuItem::Leave, "Leave…".to_owned()),
-        ]
+        ]);
+        rows
     }
 
     pub(super) fn pick_room_menu(&mut self, item: RoomMenuItem, commands: &mut Vec<Command>) {

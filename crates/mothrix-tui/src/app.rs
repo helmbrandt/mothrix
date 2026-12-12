@@ -487,6 +487,7 @@ impl App {
                 own_name: None,
                 sync: SyncStatus::Connecting,
                 verified: None,
+                iserv: false,
             }]),
             updates: crate::update::watch::Known::new(crate::update::Build::Development, false),
             last_click: None,
@@ -1831,7 +1832,12 @@ impl App {
             // Notifications of the room: all, mentions only, muted.
             Act::Notifications => {
                 let cursor = self.room_under_cursor();
-                if let Some(room) = self
+                if cursor
+                    .as_deref()
+                    .is_some_and(|room| !self.state.room_features(room).room_notify)
+                {
+                    self.notice = Some(crate::features::NOT_ON_ISERV.to_owned());
+                } else if let Some(room) = self
                     .state
                     .rooms
                     .iter_mut()
@@ -2024,6 +2030,17 @@ impl App {
     /// A command line (`text`, as it was in the box, which is empty
     /// now): `/name argument`.
     fn run_command(&mut self, text: &str, name: &str, argument: &str, commands: &mut Vec<Command>) {
+        // What the account's server does not have (IServ mode).
+        let features = self.state.features(self.active_account());
+        let offered = match name {
+            "dm" | "room" => features.new_chats,
+            "verify" | "recover" | "backup" | "reset-identity" => features.encryption,
+            _ => true,
+        };
+        if !offered {
+            self.notice = Some(crate::features::NOT_ON_ISERV.to_owned());
+            return;
+        }
         match name {
             "quit" | "q" => self.should_quit = true,
             "backup" => commands.push(Command::Backup {
@@ -3327,6 +3344,54 @@ mod tests {
         app.state.prefs.typing_notices = false;
         type_text(&mut app, "quiet");
         assert!(app.take_commands().is_empty());
+    }
+
+    #[test]
+    fn an_account_in_iserv_mode_starts_no_chat_and_keeps_no_keys() {
+        let mut app = chat();
+        app.state.set_iserv(0, true);
+        let refused = |app: &mut App, line: &str| {
+            type_text(app, line);
+            let commands = app.on_event(key(KeyCode::Enter));
+            assert!(commands.is_empty(), "{line}: {commands:?}");
+            assert_eq!(
+                app.notice.as_deref(),
+                Some(crate::features::NOT_ON_ISERV),
+                "{line}"
+            );
+            app.notice = None;
+        };
+        for line in [
+            "/dm @amy:x",
+            "/room Club",
+            "/verify",
+            "/backup",
+            "/recover EsTc",
+        ] {
+            refused(&mut app, line);
+        }
+        // Joining is there.
+        type_text(&mut app, "/join #club:x");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(&commands[..], [Command::Join { .. }]),
+            "{commands:?}"
+        );
+        // A message without a thread starts none; leaving is there.
+        let item = app.state.items[0].clone();
+        let offered = app.message_actions(&item);
+        assert!(
+            !offered
+                .iter()
+                .any(|offer| offer.action == BarAction::Thread)
+        );
+        app.overlays.open(RoomMenu {
+            room_id: "!a".into(),
+            ..RoomMenu::default()
+        });
+        let rows = app.room_menu_rows();
+        assert!(!rows.iter().any(|(item, _)| *item == RoomMenuItem::Notify));
+        assert!(rows.iter().any(|(item, _)| *item == RoomMenuItem::Leave));
     }
 
     #[test]

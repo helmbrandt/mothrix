@@ -53,6 +53,8 @@ pub enum AccountsAction {
     Remove,
     /// Move the account under the cursor up (`true`) or down the list.
     Move(bool),
+    /// IServ mode on or off for the account under the cursor.
+    Iserv,
     Field(usize),
     /// Enter: sign in, save the name, or confirm signing out.
     Confirm,
@@ -243,6 +245,19 @@ impl App {
                 );
             }
             AccountsAction::Remove => dialog.mode = AccountsMode::Remove,
+            AccountsAction::Iserv => {
+                let index = dialog.cursor;
+                let on = !self.state.accounts[index].iserv;
+                self.state.set_iserv(index, on);
+                let label = &self.state.accounts[index].label;
+                self.notice = Some(if on {
+                    format!(
+                        "{label}: IServ mode, only what IServ's messenger has (no spaces, no new threads, rooms or chats, no notification settings per room, no encryption)."
+                    )
+                } else {
+                    format!("{label}: all of Matrix again.")
+                });
+            }
             AccountsAction::Field(field) => {
                 if let AccountsMode::Add(form) = &mut dialog.mode
                     && field < ADD_FIELDS.len()
@@ -298,6 +313,7 @@ impl App {
                     dialog.cursor = (dialog.cursor + 1) % count;
                 }
                 KeyCode::Char('a') => self.accounts_action(AccountsAction::Add),
+                KeyCode::Char('i') => self.accounts_action(AccountsAction::Iserv),
                 KeyCode::Char('r') | KeyCode::Enter => self.accounts_action(AccountsAction::Rename),
                 KeyCode::Char('d') | KeyCode::Delete => {
                     self.accounts_action(AccountsAction::Remove);
@@ -368,6 +384,20 @@ mod tests {
             },
         ]));
         app
+    }
+
+    #[test]
+    fn i_puts_an_account_into_iserv_mode_and_back() {
+        let mut app = two_accounts();
+        app.open_accounts();
+        app.on_event(key(KeyCode::Down));
+        app.on_event(key(KeyCode::Char('i')));
+        assert!(app.state.accounts[1].iserv && !app.state.accounts[0].iserv);
+        assert!(app.state.config_dirty);
+        assert!(!app.state.room_features("work/!b").encryption);
+        assert!(app.state.room_features("!a").encryption);
+        app.on_event(key(KeyCode::Char('i')));
+        assert!(!app.state.accounts[1].iserv);
     }
 
     #[test]

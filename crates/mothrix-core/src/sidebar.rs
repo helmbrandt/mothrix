@@ -417,7 +417,7 @@ impl Sidebar<'_> {
                 .find(|section| section.rooms.contains(&room.id))
                 .map(|section| section.name.clone())
         };
-        let space = || (self.prefs.spaces && !room.space.is_empty()).then(|| room.space.clone());
+        let space = || self.in_space(room).then(|| room.space.clone());
         if room.is_invite {
             "INVITES".to_owned()
         } else if room.favourite {
@@ -433,6 +433,17 @@ impl Sidebar<'_> {
         } else {
             "ROOMS".to_owned()
         }
+    }
+
+    /// Whether `room` is listed under the space it is in: where spaces are
+    /// shown, and its account's server has them (not in IServ mode).
+    fn in_space(&self, room: &RoomEntry) -> bool {
+        self.prefs.spaces
+            && !room.space.is_empty()
+            && self
+                .accounts
+                .get(room.account)
+                .is_none_or(|account| account.features().spaces)
     }
 
     /// The name the fold state of a section is kept under. With several
@@ -482,7 +493,7 @@ impl Sidebar<'_> {
         if self.prefs.spaces {
             let mut spaces: Vec<String> = Vec::new();
             for room in self.rooms {
-                if room.space.is_empty() {
+                if !self.in_space(room) {
                     continue;
                 }
                 // A subspace needs the line of its space above it.

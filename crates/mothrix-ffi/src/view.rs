@@ -24,6 +24,7 @@ use mothrix_core::{
     config::{Config, Shown},
     drafts::Drafts,
     emoji,
+    features::{self, Features},
     format::{self, Format},
     matrix::{Command, PINNED_VIEW},
     member,
@@ -67,7 +68,7 @@ pub enum Event {
         body: Cleaned<String>,
     },
     Accounts {
-        accounts: Cleaned<Vec<Account>>,
+        accounts: Cleaned<Vec<AccountShown>>,
     },
     /// Every room, for what the app looks up by key (menus, the header).
     Rooms {
@@ -305,10 +306,17 @@ pub struct Message {
 
 impl Message {
     /// `in_thread`: they are a thread's (or the pinned ones), not the
-    /// room's conversation. Join and leave lines are left out where the
-    /// preferences ask for none (`room_events`); read receipts and link
-    /// previews are there as they ask.
-    fn of(items: &[Item], in_thread: bool, prefs: &Prefs, theme: &Palette) -> Vec<Self> {
+    /// room's conversation; `features`: what its account's server offers.
+    /// Join and leave lines are left out where the preferences ask for
+    /// none (`room_events`); read receipts and link previews are there as
+    /// they ask.
+    fn of(
+        items: &[Item],
+        in_thread: bool,
+        features: Features,
+        prefs: &Prefs,
+        theme: &Palette,
+    ) -> Vec<Self> {
         let room_events = prefs.room_events;
         // The "new" line with nothing shown below it (only join lines
         // that are left out) would stand at the end alone.
@@ -322,7 +330,7 @@ impl Message {
             .zip(message::continues(items, room_events))
             .filter(|(item, _)| room_events || item.kind != ItemKind::State)
             .map(|(item, continues)| {
-                let can = message::offered(item, in_thread);
+                let can = message::offered(item, in_thread, features);
                 let copy = shown(message::copy_text(item));
                 let link = message::link(item);
                 let preview_link = message::preview_link(item).filter(|_| prefs.link_previews);
@@ -386,6 +394,25 @@ pub struct Settings {
     /// them (as the terminal has them).
     pub shortcuts: Vec<Shortcut>,
 }
+
+/// An account as the screens are told it: with what its server offers
+/// ([`Features`]: less in IServ mode), so that they offer no more.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccountShown {
+    #[serde(flatten)]
+    pub account: Account,
+    pub features: Features,
+}
+
+impl std::ops::Deref for AccountShown {
+    type Target = Account;
+
+    fn deref(&self) -> &Account {
+        &self.account
+    }
+}
+
+words!(AccountShown { account; features });
 
 /// A shortcut of the desktop GUI: its name in `[keys]`, what it does, and
 /// its keys ("alt+s", "ctrl+k", "f2"; none where the config took them),
@@ -453,7 +480,7 @@ words!(SignIn { lines, error; busy });
 /// Everything the app needs when it (re)loads.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
-    pub accounts: Cleaned<Vec<Account>>,
+    pub accounts: Cleaned<Vec<AccountShown>>,
     pub rooms: Cleaned<Vec<RoomEntry>>,
     pub lines: Cleaned<Vec<Line>>,
     pub open_room: Option<String>,
@@ -838,6 +865,11 @@ pub enum Action {
         account: usize,
         name: String,
     },
+    /// IServ mode on or off for the account ([`features`]).
+    SetIserv {
+        account: usize,
+        on: bool,
+    },
     /// Take an account that did not start (one of the snapshot's
     /// `problems`) off this phone.
     RemoveAccount {
@@ -1020,6 +1052,7 @@ impl Action {
             | Self::RegisterPush { .. }
             | Self::SignOut { .. }
             | Self::RenameAccount { .. }
+            | Self::SetIserv { .. }
             | Self::RemoveAccount { .. }
             | Self::SetPref { .. }
             | Self::Search { .. }
@@ -1298,11 +1331,12 @@ impl View {
             .find(|room| room.id == details.room_id)
             .and_then(|room| self.state.accounts.get(room.account))
             .map_or("", |account| account.user_id.as_str());
+        let features = self.state.room_features(&details.room_id);
         let members: Vec<MemberOffers> = details
             .members
             .iter()
             .map(|person| {
-                let can = member::offered(details, person, me);
+                let can = member::offered(details, person, me, features);
                 MemberOffers {
                     user_id: person.user_id.clone(),
                     role: settings.role_name(person.level),
@@ -1317,7 +1351,7 @@ impl View {
             })
             .collect();
         Admin {
-            settings: settings.rows(),
+            settings: settings.rows(features),
             banned: details
                 .members
                 .iter()
@@ -1331,7 +1365,7 @@ impl View {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            accounts: shown(self.state.accounts.clone()),
+            accounts: shown(self.accounts_shown()),
             rooms: shown(self.state.rooms.clone()),
             lines: self.lines(),
             open_room: self.state.open_room.clone(),
@@ -1495,7 +1529,7 @@ impl View {
         if self.state.accounts != self.told.accounts {
             self.told.accounts = self.state.accounts.clone();
             events.push(Event::Accounts {
-                accounts: shown(self.state.accounts.clone()),
+                accounts: shown(self.accounts_shown()),
             });
         }
         let lines = self.lines();
@@ -1589,6 +1623,11 @@ impl View {
     /// to be put right (or sent with `//`).
     fn command(&mut self, text: &str, name: &str, argument: &str) -> Vec<Command> {
         let key = argument.trim();
+        if name == "recover" && !key.is_empty() && !self.state.active_features(None).encryption {
+            // Nothing of the key is given back: it would stay on the screen.
+            self.notice(features::NOT_ON_ISERV);
+            return Vec::new();
+        }
         if name == "recover" && !key.is_empty() {
             self.notice("Checking the recovery key…");
             return vec![Command::Recover(key.to_owned())];
@@ -1735,6 +1774,11 @@ impl View {
             account,
             command: Box::new(command),
         };
+        // What the account's server does not have (IServ mode).
+        if self.offers(&action) == Some(false) {
+            self.notice(features::NOT_ON_ISERV);
+            return Vec::new();
+        }
         // The pinned messages are for reading: nothing is written there
         // (it would not land where it seems to).
         if self.state.pinned_view() && action.writes_into_conversation() {
@@ -2035,7 +2079,7 @@ impl View {
                     .items
                     .iter()
                     .find(|item| item.event_id == event_id);
-                if item.is_some_and(|item| !message::offered(item, false).forward) {
+                if item.is_some_and(|item| !message::offered(item, false, Features::ALL).forward) {
                     self.notice("Only messages and files can be forwarded.");
                     return Vec::new();
                 }
@@ -2207,10 +2251,10 @@ impl View {
                 }];
             }
             Action::SetRoomSetting { room, key, value } => {
-                let change = self
-                    .room_settings
-                    .get(&room)
-                    .and_then(|settings| settings.change(&room, &key, &value));
+                let change = self.room_settings.get(&room).and_then(|settings| {
+                    let features = self.state.room_features(&room);
+                    settings.change(&room, &key, &value, features)
+                });
                 match change {
                     Some(command) => return vec![command],
                     None => self.notice("That cannot be set here.".to_owned()),
@@ -2368,6 +2412,12 @@ impl View {
             Action::RenameAccount { account, name } => {
                 self.state.rename_account(account, &name);
             }
+            Action::SetIserv { account, on } => {
+                // The open conversation's messages offer threads or not.
+                if self.state.set_iserv(account, on) {
+                    self.tell_items();
+                }
+            }
             // Only one that is listed as not started.
             Action::RemoveAccount { profile } => {
                 if self
@@ -2480,6 +2530,47 @@ impl View {
         self.pictures.clear();
     }
 
+    /// Whether the account `action` is for offers it ([`Features`]: not
+    /// in IServ mode); none for an action that needs nothing of it.
+    fn offers(&self, action: &Action) -> Option<bool> {
+        let of = |account: &usize| self.state.features(*account);
+        Some(match action {
+            Action::Notify { room, .. } => self.state.room_features(room).room_notify,
+            Action::StartDm { account, .. } | Action::CreateRoom { account, .. } => {
+                of(account).new_chats
+            }
+            Action::VerifyDevice { account }
+            | Action::Recover { account, .. }
+            | Action::Backup { account, .. }
+            | Action::ResetIdentity { account, .. } => of(account).encryption,
+            // Someone of the open room's info.
+            Action::VerifyUser { .. } => self.state.active_features(None).encryption,
+            // A thread started at a message without one.
+            Action::OpenThread { event_id } => {
+                let started = self
+                    .state
+                    .items
+                    .iter()
+                    .find(|item| item.event_id == *event_id)
+                    .is_none_or(|item| item.thread.is_some());
+                started || self.state.active_features(None).new_threads
+            }
+            _ => return None,
+        })
+    }
+
+    /// The accounts as the screens are told them.
+    fn accounts_shown(&self) -> Vec<AccountShown> {
+        self.state
+            .accounts
+            .iter()
+            .map(|account| AccountShown {
+                features: account.features(),
+                account: account.clone(),
+            })
+            .collect()
+    }
+
     fn open_thread(&mut self, root: String) -> Vec<Command> {
         if !self.state.enter_thread(&root) {
             return Vec::new();
@@ -2505,9 +2596,15 @@ impl View {
 
     /// The conversation as the screens show it.
     fn messages(&self) -> Vec<Message> {
+        let features = self
+            .state
+            .open_room
+            .as_deref()
+            .map_or(Features::ALL, |room| self.state.room_features(room));
         Message::of(
             &self.state.items,
             self.state.open_thread.is_some(),
+            features,
             &self.state.prefs,
             self.themes.shown(),
         )
@@ -2843,6 +2940,7 @@ mod tests {
             own_name: None,
             sync: SyncStatus::Connecting,
             verified: None,
+            iserv: false,
         }
     }
 
@@ -2936,6 +3034,7 @@ mod tests {
                 items: Message::of(
                     &[item("hi")],
                     false,
+                    Features::ALL,
                     &view.state.prefs,
                     &theme::default_palette()
                 )
@@ -2946,6 +3045,7 @@ mod tests {
             Message::of(
                 &[item("hi")],
                 false,
+                Features::ALL,
                 &view.state.prefs,
                 &theme::default_palette()
             )
@@ -4418,6 +4518,86 @@ mod tests {
         assert!(view.act(Action::VerifyDevice { account: 7 }).is_empty());
     }
 
+    #[test]
+    fn an_account_in_iserv_mode_is_offered_what_iserv_has() {
+        let config: Config = toml::from_str(r#"iserv = ["work"]"#).unwrap();
+        let mut view = view_with(&config);
+        view.take_events();
+        // Told with what its server offers.
+        let json = serde_json::to_value(view.snapshot()).unwrap();
+        assert_eq!(json["accounts"][1]["iserv"], true);
+        assert_eq!(json["accounts"][1]["features"]["new_chats"], false);
+        assert_eq!(json["accounts"][0]["features"]["encryption"], true);
+
+        let refused = |view: &mut View, action: serde_json::Value| {
+            let commands = act(view, action.clone());
+            assert!(commands.is_empty(), "{action}: {commands:?}");
+            assert!(
+                view.take_events().iter().any(|event| matches!(
+                    event,
+                    Event::Notice { text } if text.as_str() == features::NOT_ON_ISERV
+                )),
+                "{action}"
+            );
+        };
+        refused(
+            &mut view,
+            serde_json::json!({"type": "start_dm", "account": 1, "user_id": "@amy:x"}),
+        );
+        refused(
+            &mut view,
+            serde_json::json!({"type": "create_room", "account": 1, "name": "Club"}),
+        );
+        refused(
+            &mut view,
+            serde_json::json!({"type": "notify", "room": "work/!b", "mode": "Mute"}),
+        );
+        refused(
+            &mut view,
+            serde_json::json!({"type": "verify_device", "account": 1}),
+        );
+        refused(
+            &mut view,
+            serde_json::json!({"type": "backup", "account": 1, "renew": false}),
+        );
+        // Joining, and the other account, are as they were.
+        assert_eq!(
+            act(
+                &mut view,
+                serde_json::json!({"type": "join", "account": 1, "target": "#club:x"})
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            act(
+                &mut view,
+                serde_json::json!({"type": "create_room", "account": 0, "name": "Club"})
+            )
+            .len(),
+            1
+        );
+
+        // Switched off again: told, kept, and offered.
+        act(
+            &mut view,
+            serde_json::json!({"type": "set_iserv", "account": 1, "on": false}),
+        );
+        assert!(view.state.config_dirty);
+        assert!(view.take_events().iter().any(|event| matches!(
+            event,
+            Event::Accounts { accounts } if accounts[1].features == Features::ALL
+        )));
+        assert_eq!(
+            act(
+                &mut view,
+                serde_json::json!({"type": "verify_device", "account": 1})
+            )
+            .len(),
+            1
+        );
+    }
+
     /// Samples of what the app's screens read, from the real types:
     /// `MOTHRIX_WRITE_FIXTURES=1 cargo test -p mothrix-ffi` writes them to
     /// `ios/MothrixTests/Fixtures`, where the Swift tests and the nsh
@@ -4517,7 +4697,14 @@ mod tests {
         };
         events.extend([
             Event::Accounts {
-                accounts: shown(vec![account("default"), failing]),
+                accounts: shown(
+                    [account("default"), failing]
+                        .map(|account| AccountShown {
+                            features: account.features(),
+                            account,
+                        })
+                        .into(),
+                ),
             },
             Event::Sidebar {
                 lines: view.lines(),
@@ -5634,6 +5821,7 @@ mod tests {
                 by(ItemKind::State, "Ben joined"),
             ],
             false,
+            Features::ALL,
             &Prefs {
                 room_events: false,
                 ..Prefs::default()

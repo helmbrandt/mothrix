@@ -268,6 +268,15 @@ Everything the terminal client can do, by topic. Keys and commands are in
   old installations): listed and stopped from the account's menu in the
   iPhone app's and the desktop GUI's settings (**Push notifications…**),
   or with `mothrix pushers`
+- **IServ mode** for an account on a school's IServ, whose messenger has
+  less than Matrix: `i` in the terminal's accounts dialog, **IServ
+  mode** in the account's menu in the iPhone app's and the desktop GUI's
+  settings (kept on this device). Its rooms are then never listed under
+  spaces, no thread is started (one that is there opens), no new room or
+  direct chat is made (joining and invitations stay), a room has no
+  notification setting of its own, and nothing of encryption is offered:
+  no verifying, key backup, recovery key, identity reset or encrypted
+  room. Leaving rooms and deleting messages stay
 
 ## Notifications
 

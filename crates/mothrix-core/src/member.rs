@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::features::Features;
 use crate::model::{RoomDetails, RoomMember};
 
 /// What may be done to a member.
@@ -82,15 +83,27 @@ pub enum Refusal {
     NotBanned,
     /// Their level is as high as ours or higher (a creator's is).
     Above,
+    /// The account's server does not have it (IServ mode: no new direct
+    /// chats, no verifying; [`crate::features`]).
+    NotOnServer,
 }
 
 /// Why `act` may not be done to `member` in the room of `details` by
-/// `own` (our user id there); none where it may.
-pub fn refused(details: &RoomDetails, member: &RoomMember, own: &str, act: Act) -> Option<Refusal> {
+/// `own` (our user id there), whose account's server offers `features`;
+/// none where it may.
+pub fn refused(
+    details: &RoomDetails,
+    member: &RoomMember,
+    own: &str,
+    act: Act,
+    features: Features,
+) -> Option<Refusal> {
     let yourself = member.user_id == own;
     let above = member.level >= details.settings.own_level;
     match act {
-        Act::Message | Act::Verify => yourself.then_some(Refusal::Yourself),
+        Act::Message | Act::Verify if yourself => Some(Refusal::Yourself),
+        Act::Message => (!features.new_chats).then_some(Refusal::NotOnServer),
+        Act::Verify => (!features.encryption).then_some(Refusal::NotOnServer),
         Act::Role => (member.banned
             || details.settings.role_choices(member.level, yourself).len() < 2)
             .then_some(Refusal::NotAllowed),
@@ -126,9 +139,15 @@ pub fn refused(details: &RoomDetails, member: &RoomMember, own: &str, act: Act) 
     }
 }
 
-/// What may be done to `member` in the room of `details` by `own`.
-pub fn offered(details: &RoomDetails, member: &RoomMember, own: &str) -> Offered {
-    let may = |act| refused(details, member, own, act).is_none();
+/// What may be done to `member` in the room of `details` by `own`, whose
+/// account's server offers `features`.
+pub fn offered(
+    details: &RoomDetails,
+    member: &RoomMember,
+    own: &str,
+    features: Features,
+) -> Offered {
+    let may = |act| refused(details, member, own, act, features).is_none();
     Offered {
         message: may(Act::Message),
         verify: may(Act::Verify),
@@ -222,7 +241,7 @@ mod tests {
 
     #[test]
     fn an_admin_may_do_all_to_someone_below_but_let_back_who_is_not_banned() {
-        let can = offered(&room(ADMIN), &member("@amy:x", 0), ME);
+        let can = offered(&room(ADMIN), &member("@amy:x", 0), ME, Features::ALL);
         assert_eq!(
             can,
             Offered {
@@ -235,7 +254,13 @@ mod tests {
             }
         );
         assert_eq!(
-            refused(&room(ADMIN), &member("@amy:x", 0), ME, Act::LetBack),
+            refused(
+                &room(ADMIN),
+                &member("@amy:x", 0),
+                ME,
+                Act::LetBack,
+                Features::ALL
+            ),
             Some(Refusal::NotBanned)
         );
     }
@@ -244,16 +269,16 @@ mod tests {
     fn yourself_is_neither_messaged_verified_removed_nor_banned() {
         let details = room(ADMIN);
         let me = member(ME, ADMIN);
-        let can = offered(&details, &me, ME);
+        let can = offered(&details, &me, ME, Features::ALL);
         assert!(!can.message && !can.verify && !can.remove && !can.ban && !can.let_back);
         // One's own role may only be lowered: that is offered.
         assert!(can.role);
         assert_eq!(
-            refused(&details, &me, ME, Act::Remove),
+            refused(&details, &me, ME, Act::Remove, Features::ALL),
             Some(Refusal::Yourself)
         );
         assert_eq!(
-            refused(&details, &me, ME, Act::Message),
+            refused(&details, &me, ME, Act::Message, Features::ALL),
             Some(Refusal::Yourself)
         );
     }
@@ -264,17 +289,32 @@ mod tests {
         for level in [MODERATOR, ADMIN, CREATOR] {
             let them = member("@amy:x", level);
             assert_eq!(
-                refused(&details, &them, ME, Act::Remove),
+                refused(&details, &them, ME, Act::Remove, Features::ALL),
                 Some(Refusal::Above)
             );
-            assert_eq!(refused(&details, &them, ME, Act::Ban), Some(Refusal::Above));
-            let can = offered(&details, &them, ME);
+            assert_eq!(
+                refused(&details, &them, ME, Act::Ban, Features::ALL),
+                Some(Refusal::Above)
+            );
+            let can = offered(&details, &them, ME, Features::ALL);
             assert!(can.message && can.verify && !can.role);
         }
         // A creator is above everyone else, and another creator too.
         let ours = room(CREATOR);
-        assert!(offered(&ours, &member("@amy:x", ADMIN), ME).ban);
-        assert!(!offered(&ours, &member("@ann:x", CREATOR), ME).ban);
+        assert!(offered(&ours, &member("@amy:x", ADMIN), ME, Features::ALL).ban);
+        assert!(!offered(&ours, &member("@ann:x", CREATOR), ME, Features::ALL).ban);
+    }
+
+    #[test]
+    fn in_iserv_mode_nobody_is_offered_a_new_chat_or_verifying() {
+        let amy = member("@amy:x", 0);
+        let can = offered(&room(ADMIN), &amy, ME, Features::ISERV);
+        assert!(!can.message && !can.verify);
+        assert!(can.role && can.remove && can.ban);
+        assert_eq!(
+            refused(&room(ADMIN), &amy, ME, Act::Verify, Features::ISERV),
+            Some(Refusal::NotOnServer)
+        );
     }
 
     #[test]
@@ -282,15 +322,15 @@ mod tests {
         let mut details = room(MODERATOR);
         details.can_ban = false;
         let amy = member("@amy:x", 0);
-        let can = offered(&details, &amy, ME);
+        let can = offered(&details, &amy, ME, Features::ALL);
         assert!(can.remove && !can.ban);
         assert_eq!(
-            refused(&details, &amy, ME, Act::Ban),
+            refused(&details, &amy, ME, Act::Ban, Features::ALL),
             Some(Refusal::NotAllowed)
         );
         // Below the kick level too: nothing of it.
         let member_level = room(0);
-        let can = offered(&member_level, &amy, ME);
+        let can = offered(&member_level, &amy, ME, Features::ALL);
         assert!(can.message && can.verify && !can.remove && !can.ban && !can.role);
     }
 
@@ -301,29 +341,29 @@ mod tests {
             ..member("@eve:x", level)
         };
         let details = room(MODERATOR);
-        let can = offered(&details, &banned(0), ME);
+        let can = offered(&details, &banned(0), ME, Features::ALL);
         assert!(can.let_back && !can.remove && !can.ban && !can.role);
         assert_eq!(
-            refused(&details, &banned(0), ME, Act::Remove),
+            refused(&details, &banned(0), ME, Act::Remove, Features::ALL),
             Some(Refusal::Banned)
         );
         // The ban level alone does not lift a ban.
         let mut ban_only = room(MODERATOR);
         ban_only.can_kick = false;
         assert_eq!(
-            refused(&ban_only, &banned(0), ME, Act::LetBack),
+            refused(&ban_only, &banned(0), ME, Act::LetBack, Features::ALL),
             Some(Refusal::NotAllowed)
         );
         // Nor the kick level alone.
         let mut kick_only = room(MODERATOR);
         kick_only.can_ban = false;
-        assert!(!offered(&kick_only, &banned(0), ME).let_back);
+        assert!(!offered(&kick_only, &banned(0), ME, Features::ALL).let_back);
         // A banned admin is let back only by someone above them.
         assert_eq!(
-            refused(&details, &banned(ADMIN), ME, Act::LetBack),
+            refused(&details, &banned(ADMIN), ME, Act::LetBack, Features::ALL),
             Some(Refusal::Above)
         );
-        assert!(offered(&room(CREATOR), &banned(ADMIN), ME).let_back);
+        assert!(offered(&room(CREATOR), &banned(ADMIN), ME, Features::ALL).let_back);
     }
 
     #[test]
@@ -332,13 +372,13 @@ mod tests {
             invited: true,
             ..member("@ben:x", 0)
         };
-        let can = offered(&room(ADMIN), &invited, ME);
+        let can = offered(&room(ADMIN), &invited, ME, Features::ALL);
         assert!(can.remove && can.ban && can.role && can.message && can.verify);
     }
 
     #[test]
     fn removing_and_banning_are_asked_about_the_rest_is_done_at_once() {
-        let can = offered(&room(ADMIN), &member("@amy:x", 0), ME);
+        let can = offered(&room(ADMIN), &member("@amy:x", 0), ME, Features::ALL);
         let asked = questions(can, "Amy");
         assert_eq!(
             asked.keys().copied().collect::<Vec<_>>(),
@@ -348,10 +388,10 @@ mod tests {
         assert_eq!(asked[&Act::Ban].yes, "Ban");
         assert_eq!(question(Act::LetBack, "Eve"), None);
         // Only about what is offered.
-        let can = offered(&room(0), &member("@amy:x", 0), ME);
+        let can = offered(&room(0), &member("@amy:x", 0), ME, Features::ALL);
         assert!(questions(can, "Amy").is_empty());
         let json = serde_json::to_value(questions(
-            offered(&room(ADMIN), &member("@amy:x", 0), ME),
+            offered(&room(ADMIN), &member("@amy:x", 0), ME, Features::ALL),
             "Amy",
         ))
         .unwrap();

@@ -15,6 +15,7 @@ import {
   act,
   ask as askRust,
   avatars,
+  featuresOf,
   pickAvatar,
   room as roomOf,
   roomAdmin,
@@ -206,7 +207,8 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
               ) : null}
               {details ? (
                 <Text class="text-[13px] text-muted-foreground">
-                  {details.encrypted ? "🔒 encrypted" : "not encrypted"} · {details.members.length} members
+                  {featuresOf(props.room).encryption ? (details.encrypted ? "🔒 encrypted · " : "not encrypted · ") : ""}
+                  {details.members.length} members
                 </Text>
               ) : null}
             </View>
@@ -215,7 +217,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
         <Group title="Room">
           <Row label="Pinned messages" onPress={props.onPinned} />
           <Row label="Search in this room" onPress={props.onSearch} />
-          {() => (
+          {() => !featuresOf(props.room).room_notify ? null : (
             <Row
               label="Notifications"
               value={notifyModes.find(([mode]) => mode === entry()?.notify)?.[1] ?? "As the account's rules say"}

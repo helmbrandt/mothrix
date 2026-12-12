@@ -301,7 +301,7 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
                 ]),
             );
             // A click on the quote goes to the message it quotes.
-            if crate::message::offered(item, false).quoted {
+            if crate::message::offered(item, false, crate::features::Features::ALL).quoted {
                 row.action = Some(HitAction::GoTo(item.reply_to.clone()));
             }
             lines.push(row);

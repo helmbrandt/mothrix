@@ -77,3 +77,35 @@ test("an account is renamed: the question starts with its name, and what is answ
   const renamed = sent(app).find((action) => action.type === "rename_account");
   expect([renamed.account, renamed.name]).toEqual([1, "work"]);
 });
+
+test("an account is put into IServ mode, and in it offers no keys", async () => {
+  const app = await inSettings();
+  let offered: string[] = [];
+  const answers = ["IServ mode: off", "IServ mode"];
+  app.onDialog((dialog) => {
+    if (dialog.buttons.includes("IServ mode: off")) offered = dialog.buttons;
+    return dialog.buttons.find((button) => button === answers[0] && answers.shift()) ?? null;
+  });
+  await app.press("text:work");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "set_iserv"));
+  expect(sent(app).find((action) => action.type === "set_iserv")).toMatchObject({ account: 1, on: true });
+  expect(offered).toContain("Set up key backup");
+
+  // Rust tells the account in IServ mode: its menu has no keys then.
+  const told = JSON.parse(JSON.stringify(snapshot)).snapshot.accounts;
+  told[1].iserv = true;
+  told[1].features = { spaces: false, new_threads: false, room_notify: false, new_chats: false, encryption: false };
+  await app.host.send("event", JSON.stringify({ type: "accounts", accounts: told }));
+  await app.waitFor("text:@me:work · connecting… · IServ");
+  let inIserv: string[] = [];
+  app.onDialog((dialog) => {
+    inIserv = dialog.buttons;
+    return "Cancel";
+  });
+  await app.press("text:work");
+  await app.waitUntil(() => inIserv.length > 0);
+  expect(inIserv).toContain("IServ mode: on");
+  for (const gone of ["Set up key backup", "Enter recovery key…", "Reset identity…", "Verify this device"]) {
+    expect(inIserv).not.toContain(gone);
+  }
+});

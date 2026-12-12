@@ -1624,6 +1624,7 @@ mod tests {
                 own_name: None,
                 sync: crate::matrix::SyncStatus::Connecting,
                 verified: None,
+                iserv: false,
             })
             .collect()
     }

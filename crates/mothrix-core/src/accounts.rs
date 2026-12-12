@@ -31,6 +31,16 @@ pub struct Account {
     pub sync: SyncStatus,
     /// Whether this device is verified; `None` until known.
     pub verified: Option<bool>,
+    /// IServ mode: only what IServ's messenger has is offered
+    /// ([`crate::features`]). Kept in the config, by profile.
+    pub iserv: bool,
+}
+
+impl Account {
+    /// What its server offers, as far as mothrix knows.
+    pub fn features(&self) -> crate::features::Features {
+        crate::features::Features::of(self.iserv)
+    }
 }
 
 /// The front end [`Accounts`] serve: its [`ClientState`] (the accounts in
@@ -602,6 +612,7 @@ impl Accounts {
             own_name: None,
             sync: SyncStatus::Connecting,
             verified: None,
+            iserv: false,
         }
     }
 

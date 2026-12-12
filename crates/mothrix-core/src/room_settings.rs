@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::features::Features;
+
 /// The level of a room's creator from room version 12 on: above anyone's.
 pub const CREATOR: i64 = i64::MAX;
 pub const MODERATOR: i64 = 50;
@@ -365,9 +367,9 @@ impl History {
 }
 
 impl RoomSettings {
-    /// Every row: who may join, who reads the history, encryption, then
-    /// each permission.
-    pub fn rows(&self) -> Vec<Row> {
+    /// Every row: who may join, who reads the history, encryption (where
+    /// the account's server has it: `features`), then each permission.
+    pub fn rows(&self, features: Features) -> Vec<Row> {
         let name = |value: &dyn erased::Named| value.name();
         let known_joining = Joining::CHOICES.contains(&self.joining);
         let mut rows = vec![
@@ -455,14 +457,24 @@ impl RoomSettings {
                 note: None,
             });
         }
+        // Neither encryption itself nor the level that turns it on.
+        if !features.encryption {
+            rows.retain(|row| row.key != "encryption");
+        }
         rows
     }
 
     /// The command that gives row `key` the value `value` in room
     /// `room_id`, where that is one it may take; none for the value it has.
-    pub fn change(&self, room_id: &str, key: &str, value: &str) -> Option<crate::matrix::Command> {
+    pub fn change(
+        &self,
+        room_id: &str,
+        key: &str,
+        value: &str,
+        features: Features,
+    ) -> Option<crate::matrix::Command> {
         use crate::matrix::Command;
-        let row = self.rows().into_iter().find(|row| row.key == key)?;
+        let row = self.rows(features).into_iter().find(|row| row.key == key)?;
         if !row.choices.iter().any(|choice| choice.value == value) {
             return None;
         }
@@ -595,7 +607,7 @@ mod tests {
     fn the_rows_say_in_words_what_may_be_changed_and_a_choice_becomes_a_command() {
         use crate::matrix::Command;
         let admin = settings(ADMIN);
-        let rows = admin.rows();
+        let rows = admin.rows(Features::ALL);
         assert_eq!(rows.len(), 3 + Permission::ALL.len());
         let joining = &rows[0];
         assert_eq!(joining.value, "only who is invited");
@@ -611,11 +623,11 @@ mod tests {
         assert_eq!(kick.value, "moderators and up");
         assert_eq!(kick.choices.len(), 3);
         assert!(matches!(
-            admin.change("!r", "joining", "public"),
+            admin.change("!r", "joining", "public", Features::ALL),
             Some(Command::SetJoining { room_id, joining: Joining::Public }) if room_id == "!r"
         ));
         assert!(matches!(
-            admin.change("!r", "kick", "100"),
+            admin.change("!r", "kick", "100", Features::ALL),
             Some(Command::SetPermission {
                 permission: Permission::Kick,
                 level: 100,
@@ -623,17 +635,26 @@ mod tests {
             })
         ));
         assert!(matches!(
-            admin.change("!r", "encryption", "on"),
+            admin.change("!r", "encryption", "on", Features::ALL),
             Some(Command::EnableEncryption { .. })
         ));
         // What it is already, or what is not offered: nothing.
-        assert!(admin.change("!r", "kick", "50").is_none());
-        assert!(admin.change("!r", "kick", "75").is_none());
-        assert!(admin.change("!r", "flying", "on").is_none());
+        assert!(admin.change("!r", "kick", "50", Features::ALL).is_none());
+        assert!(admin.change("!r", "kick", "75", Features::ALL).is_none());
+        assert!(admin.change("!r", "flying", "on", Features::ALL).is_none());
         // A moderator is shown the values, and offered none.
         let moderator = settings(MODERATOR);
-        assert!(moderator.rows().iter().all(|row| row.choices.is_empty()));
-        assert!(moderator.change("!r", "joining", "public").is_none());
+        assert!(
+            moderator
+                .rows(Features::ALL)
+                .iter()
+                .all(|row| row.choices.is_empty())
+        );
+        assert!(
+            moderator
+                .change("!r", "joining", "public", Features::ALL)
+                .is_none()
+        );
         // Roles: what giving one means is said.
         let roles = admin.roles(0, false);
         assert_eq!(
@@ -648,7 +669,7 @@ mod tests {
     fn the_rows_say_what_a_choice_means_and_which_to_ask_about() {
         let row = |settings: &RoomSettings, key: &str| {
             settings
-                .rows()
+                .rows(Features::ALL)
                 .into_iter()
                 .find(|row| row.key == key)
                 .unwrap()
@@ -717,7 +738,31 @@ mod tests {
         assert!(joining.choices.is_empty());
         assert!(joining.note.unwrap().contains("another app"));
         let moderator = settings(MODERATOR);
-        assert!(moderator.rows().iter().all(|row| row.note.is_none()));
+        assert!(
+            moderator
+                .rows(Features::ALL)
+                .iter()
+                .all(|row| row.note.is_none())
+        );
+    }
+
+    #[test]
+    fn in_iserv_mode_there_is_no_encryption_row() {
+        let admin = settings(ADMIN);
+        assert!(
+            admin
+                .rows(Features::ALL)
+                .iter()
+                .any(|row| row.key == "encryption")
+        );
+        let rows = admin.rows(Features::ISERV);
+        assert!(!rows.iter().any(|row| row.key == "encryption"));
+        assert!(rows.iter().any(|row| row.key == "joining"));
+        assert!(
+            admin
+                .change("!r", "encryption", "on", Features::ISERV)
+                .is_none()
+        );
     }
 
     #[test]

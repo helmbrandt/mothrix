@@ -2,6 +2,14 @@
   "snapshot": {
     "accounts": [
       {
+        "features": {
+          "encryption": true,
+          "new_chats": true,
+          "new_threads": true,
+          "room_notify": true,
+          "spaces": true
+        },
+        "iserv": false,
         "label": "default",
         "own_name": null,
         "profile": "default",
@@ -10,6 +18,14 @@
         "verified": null
       },
       {
+        "features": {
+          "encryption": true,
+          "new_chats": true,
+          "new_threads": true,
+          "room_notify": true,
+          "spaces": true
+        },
+        "iserv": false,
         "label": "work",
         "own_name": null,
         "profile": "work",

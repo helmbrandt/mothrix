@@ -284,31 +284,52 @@ export async function chooseAccount() {
 }
 
 /** Starting something new: a chat with someone, a room, or joining one;
- * with several accounts, asked for which first. */
+ * with several accounts, asked for which first. A new chat or room only
+ * with an account whose server offers them (not in IServ mode). */
 async function startNew() {
+  const all = accounts();
+  const making = all.some((account) => account.features.new_chats);
   const what = await AlertDialog.show({
     presentation: "actionSheet",
     actions: [
-      { id: "dm", label: "Chat with someone" },
-      { id: "room", label: "New room" },
+      ...(making
+        ? [
+            { id: "dm", label: "Chat with someone" },
+            { id: "room", label: "New room" },
+          ]
+        : []),
       { id: "join", label: "Join a room" },
-      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
   if (!what.action || what.action === "cancel") return;
+  const fits = (index: number) => what.action === "join" || all[index]?.features.new_chats;
   let account = settings()?.account_filter ?? 0;
-  const all = accounts();
-  if (all.length > 1 && settings()?.account_filter == null) {
+  const choices = all.map((_, index) => index).filter(fits);
+  if (settings()?.account_filter != null && !fits(account)) {
+    await AlertDialog.show({
+      title: "Not with this account",
+      description: "IServ's messenger has no new rooms or chats.",
+      actions: [{ id: "ok", label: "OK" }],
+    });
+    return;
+  }
+  if (choices.length > 1 && settings()?.account_filter == null) {
     const which = await AlertDialog.show({
       title: "With which account?",
       presentation: "actionSheet",
       actions: [
-        ...all.map((a, index) => ({ id: String(index), label: a.own_name ? `${a.own_name} (${a.label})` : a.label })),
+        ...choices.map((index) => {
+          const a = all[index];
+          return { id: String(index), label: a.own_name ? `${a.own_name} (${a.label})` : a.label };
+        }),
         { id: "cancel", label: "Cancel", role: "cancel" as const },
       ],
     });
     if (!which.action || which.action === "cancel") return;
     account = Number(which.action);
+  } else if (settings()?.account_filter == null) {
+    account = choices[0] ?? 0;
   }
   const prompts: Record<string, [string, string]> = {
     dm: ["Chat with", "@someone:server"],

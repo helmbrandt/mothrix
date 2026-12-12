@@ -1718,7 +1718,7 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
             dim,
         ),
     ];
-    if account.verified == Some(false) {
+    if account.verified == Some(false) && account.features().encryption {
         left.push(Span::styled(
             "  unverified device · /verify",
             Style::new().fg(theme.unread),
@@ -2120,7 +2120,9 @@ fn draw_accounts(frame: &mut Frame, app: &mut App, area: Rect, state: AccountsDi
             SyncStatus::Offline => ("●", "offline", theme.unread),
             SyncStatus::Error(_) => ("✗", "error", theme.error),
         };
+        // An account in IServ mode has no encryption to trust.
         let trust = match account.verified {
+            _ if account.iserv => "IServ",
             Some(true) => "verified",
             Some(false) => "unverified",
             None => "",
@@ -2226,8 +2228,9 @@ fn draw_accounts(frame: &mut Frame, app: &mut App, area: Rect, state: AccountsDi
                 &[
                     ("a  add", HitAction::Accounts(AccountsAction::Add)),
                     ("r  rename", HitAction::Accounts(AccountsAction::Rename)),
-                    ("K  up", HitAction::Accounts(AccountsAction::Move(true))),
-                    ("J  down", HitAction::Accounts(AccountsAction::Move(false))),
+                    ("i  IServ", HitAction::Accounts(AccountsAction::Iserv)),
+                    ("K  ↑", HitAction::Accounts(AccountsAction::Move(true))),
+                    ("J  ↓", HitAction::Accounts(AccountsAction::Move(false))),
                     ("d  sign out", HitAction::Accounts(AccountsAction::Remove)),
                     ("Esc  close", HitAction::Accounts(AccountsAction::Back)),
                 ],
@@ -3030,7 +3033,10 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
     let own = app.own_user_in(&info.room_id);
     let can = info
         .selected()
-        .map(|member| crate::member::offered(details, member, &own))
+        .map(|member| {
+            let features = app.state.room_features(&info.room_id);
+            crate::member::offered(details, member, &own, features)
+        })
         .unwrap_or_default();
     let mut person: Vec<(&str, HitAction)> = Vec::new();
     if can.message {
@@ -5809,12 +5815,29 @@ mod tests {
     }
 
     #[test]
+    fn the_accounts_dialog_fits_all_its_buttons_in_80_columns() {
+        let mut app = sample();
+        app.open_accounts();
+        let screen = render_to_text(&mut app, 80, 24);
+        assert!(screen.contains("i  IServ"), "{screen}");
+        assert!(screen.contains("Esc  close"), "{screen}");
+        app.state.accounts[0].iserv = true;
+        let screen = render_to_text(&mut app, 80, 24);
+        assert!(screen.contains("IServ "), "{screen}");
+    }
+
+    #[test]
     fn verification_dialog_shows_emoji_and_blocks_clicks_underneath() {
         let mut app = sample();
         open_lunch(&mut app);
         app.state.accounts[0].verified = Some(false);
         let screen = render_to_text(&mut app, 110, 34);
         assert!(screen.contains("unverified device"), "{screen}");
+        // IServ has no encryption: nothing to verify.
+        app.state.accounts[0].iserv = true;
+        let screen = render_to_text(&mut app, 110, 34);
+        assert!(!screen.contains("unverified device"), "{screen}");
+        app.state.accounts[0].iserv = false;
 
         app.tell(Update::Verify(Some(VerifyState::Emojis(vec![
             ("🐶".into(), "Dog".into()),

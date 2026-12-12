@@ -430,7 +430,12 @@ mod tests {
             TextSelect::new("some words").into(),
             SpellLanguages::new(&["en_US".to_owned()], &[]).into(),
             KeysDialog::default().into(),
-            RoomSettingsDialog::new("!a".into(), Default::default()).into(),
+            RoomSettingsDialog::new(
+                "!a".into(),
+                Default::default(),
+                crate::features::Features::ALL,
+            )
+            .into(),
             EditHistory {
                 event_id: "$1".into(),
                 versions: None,

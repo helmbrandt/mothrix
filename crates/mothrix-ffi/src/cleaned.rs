@@ -172,7 +172,7 @@ words!(Poll {
     max_selections, is_ended, results_visible, voter_count, format,
 });
 // The label is the user's or the profile; the own name the server's.
-words!(Account { label, own_name; profile, user_id, sync, verified });
+words!(Account { label, own_name; profile, user_id, sync, verified, iserv });
 // The target is a room key or a fold key, which the screens hand back.
 words!(Line { row, label; indent, unread, mentions, folded, foldable, own, target });
 words!(Question { title, detail, yes; });

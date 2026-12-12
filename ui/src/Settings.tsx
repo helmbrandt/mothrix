@@ -53,12 +53,20 @@ async function accountActions(account: Account, index: number) {
     actions: [
       { id: "rename", label: "Rename…" },
       { id: "picture", label: "Change your picture…" },
-      ...(account.verified === false ? [{ id: "verify", label: "Verify this device" }] : []),
-      { id: "backup", label: "Set up key backup" },
-      { id: "renew", label: "New recovery key" },
-      { id: "recover", label: "Enter recovery key…" },
+      // Keys only where the server has encryption (not in IServ mode).
+      ...(account.features.encryption
+        ? [
+            ...(account.verified === false ? [{ id: "verify", label: "Verify this device" }] : []),
+            { id: "backup", label: "Set up key backup" },
+            { id: "renew", label: "New recovery key" },
+            { id: "recover", label: "Enter recovery key…" },
+          ]
+        : []),
       { id: "pushers", label: "Push notifications…" },
-      { id: "reset", label: "Reset identity…", role: "destructive" as const },
+      { id: "iserv", label: account.iserv ? "IServ mode: on" : "IServ mode: off" },
+      ...(account.features.encryption
+        ? [{ id: "reset", label: "Reset identity…", role: "destructive" as const }]
+        : []),
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
@@ -73,6 +81,7 @@ async function accountActions(account: Account, index: number) {
     if (name !== null) act("rename_account", { account: index, name });
   }
   if (answer.action === "pushers") void pushTargets(index);
+  if (answer.action === "iserv") void iservMode(account, index);
   if (answer.action === "reset") void resetIdentity(index);
   if (answer.action === "picture") pickAvatar({ account: index });
   if (answer.action === "verify") act("verify_device", { account: index });
@@ -87,6 +96,22 @@ async function accountActions(account: Account, index: number) {
       required: true,
     });
     if (key) act("recover", { account: index, key });
+  }
+}
+
+/** IServ mode for an account: only what IServ's messenger has. */
+async function iservMode(account: Account, index: number) {
+  const answer = await AlertDialog.show({
+    title: account.iserv ? "Leave IServ mode?" : "IServ mode?",
+    description:
+      "For an account on a school's IServ: only what IServ's messenger has. No spaces, no new threads, no new rooms or chats, no notification setting per room, no encryption (verifying, key backup, the recovery key).",
+    actions: [
+      { id: account.iserv ? "off" : "on", label: account.iserv ? "All of Matrix" : "IServ mode" },
+      { id: "cancel", label: "Cancel", role: "cancel" },
+    ],
+  });
+  if (answer.action === "on" || answer.action === "off") {
+    act("set_iserv", { account: index, on: answer.action === "on" });
   }
 }
 
@@ -204,7 +229,7 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
         <Text class="text-[13px] text-muted-foreground line-clamp-1">
           {props.account.own_name ? `${props.account.label} · ` : ""}
           {props.account.user_id} · {status(props.account)}
-          {props.account.verified === false ? " · not verified" : ""}
+          {props.account.iserv ? " · IServ" : props.account.verified === false ? " · not verified" : ""}
         </Text>
       </View>
       <View role="button" onPress={signOut} class="px-2 py-1">

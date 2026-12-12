@@ -256,6 +256,7 @@ mod tests {
             own_name: None,
             sync: SyncStatus::Online,
             verified: None,
+            iserv: false,
         }
     }
 
@@ -332,6 +333,44 @@ mod tests {
         assert_eq!(state.folded.keys(), [":unread:Crew", "Crew"]);
         state.folded.forget_section("Crew", &accounts);
         assert!(state.folded.is_empty());
+    }
+
+    #[test]
+    fn an_account_in_iserv_mode_lists_no_spaces() {
+        let mut state = ClientState::new(vec![account("default"), account("school")]);
+        state.prefs.spaces = true;
+        let mut ours = room("!a");
+        ours.space = "Club".into();
+        let mut school = room("school/!s");
+        school.account = 1;
+        school.space = "Grade 7".into();
+        state.rooms = vec![ours, school];
+        let titles = |state: &ClientState| -> Vec<String> {
+            state
+                .sidebar("")
+                .lines()
+                .into_iter()
+                .filter(|line| matches!(line.target, Target::Fold(_)))
+                .map(|line| line.label.split(" · ").next().unwrap().to_owned())
+                .collect()
+        };
+        assert!(titles(&state).iter().any(|title| title.contains("Grade 7")));
+        assert!(state.set_iserv(1, true));
+        assert!(state.config_dirty);
+        let shown = titles(&state);
+        assert!(
+            shown.iter().any(|title| title.contains("Club")),
+            "{shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|title| title.contains("Grade 7")),
+            "{shown:?}"
+        );
+        assert_eq!(
+            state.room_features("school/!s"),
+            crate::features::Features::ISERV
+        );
+        assert_eq!(state.room_features("!a"), crate::features::Features::ALL);
     }
 
     #[test]

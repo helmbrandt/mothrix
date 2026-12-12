@@ -41,6 +41,10 @@ pub struct Config {
     /// Names you gave accounts, by profile: `default = "Private"`.
     #[serde(default)]
     pub account_names: BTreeMap<String, String>,
+    /// Accounts in IServ mode, by profile, like `["school"]`: only what
+    /// IServ's messenger has is offered for them ([`crate::features`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub iserv: Vec<String>,
     /// Your own sidebar sections (mixed list), in display order.
     #[serde(default)]
     pub sections: Vec<Section>,
@@ -239,7 +243,8 @@ impl Config {
         });
     }
 
-    /// Give the accounts the names chosen for them.
+    /// Give the accounts the names chosen for them, and IServ mode where
+    /// it is set.
     pub fn name_accounts(&self, accounts: &mut [Account]) {
         for account in accounts {
             if let Some(name) = self.account_names.get(&account.profile)
@@ -247,6 +252,7 @@ impl Config {
             {
                 account.label = name.trim().to_owned();
             }
+            account.iserv = self.iserv.contains(&account.profile);
         }
     }
 
@@ -258,8 +264,8 @@ impl Config {
             .filter(|_| accounts.len() > 1)
     }
 
-    /// Take out what the file keeps for the account of `profile`: its
-    /// rooms in the sections, and what was folded for it, by the client
+    /// Take out what the file keeps for the account of `profile`: IServ
+    /// mode, its rooms in the sections, and what was folded for it, by the client
     /// state's rule ([`crate::client_state::ClientState::forget_profile`]).
     /// For when the profile is signed out or another account signs in
     /// under its name, outside a running front end. Returns whether there
@@ -268,8 +274,10 @@ impl Config {
         let mut state = crate::client_state::ClientState::default();
         state.sections = crate::sections::OwnSections::new(self.sections.clone());
         state.folded = Folds::new(self.folded.iter().cloned());
+        let iserv = self.iserv.len();
+        self.iserv.retain(|name| name != profile);
         if !state.forget_profile(profile) {
-            return false;
+            return self.iserv.len() != iserv;
         }
         self.sections = state.sections.to_vec();
         self.folded = state.folded.keys();
@@ -290,6 +298,26 @@ impl Config {
                 account_names.insert(account.profile.clone(), account.label.clone());
             }
         }
+        // Those running as they are now; those that are not keep theirs.
+        let mut iserv: Vec<String> = self
+            .iserv
+            .iter()
+            .filter(|profile| {
+                !shown
+                    .accounts
+                    .iter()
+                    .any(|account| account.profile == **profile)
+            })
+            .cloned()
+            .collect();
+        iserv.extend(
+            shown
+                .accounts
+                .iter()
+                .filter(|account| account.iserv)
+                .map(|account| account.profile.clone()),
+        );
+        iserv.sort();
         let folded = shown.folded.keys();
         Self {
             prefs: shown.prefs.clone(),
@@ -313,6 +341,7 @@ impl Config {
                 self.account_order.clone()
             },
             account_names,
+            iserv,
             // Kept while running with one account only.
             account: match shown.account_filter {
                 Some(account) => shown.accounts[account].profile.clone(),
@@ -469,6 +498,7 @@ mod tests {
             own_name: None,
             sync: SyncStatus::Connecting,
             verified: None,
+            iserv: false,
         }
     }
 
@@ -621,6 +651,39 @@ mod tests {
         // The default profile's rooms are the ones without a prefix.
         assert!(config.forget_profile("default"));
         assert!(config.sections.is_empty());
+    }
+
+    #[test]
+    fn iserv_mode_is_kept_by_profile() {
+        let config: Config = toml::from_str(r#"iserv = ["school", "gone"]"#).unwrap();
+        let mut accounts = vec![account("default"), account("school")];
+        config.name_accounts(&mut accounts);
+        assert_eq!((accounts[0].iserv, accounts[1].iserv), (false, true));
+        assert_eq!(accounts[1].features(), crate::features::Features::ISERV);
+
+        // Switched on for one and off for the other; one that does not
+        // run here keeps it.
+        accounts[0].iserv = true;
+        accounts[1].iserv = false;
+        let (prefs, folded) = (Prefs::default(), Folds::default());
+        let mut saved = config.with_shown(Shown {
+            prefs: &prefs,
+            accounts: &accounts,
+            account_filter: None,
+            unread_only: false,
+            sections: &[],
+            folded: &folded,
+        });
+        assert_eq!(saved.iserv, ["default", "gone"]);
+
+        // Signed out, the profile's mode goes with it.
+        assert!(saved.forget_profile("gone"));
+        assert_eq!(saved.iserv, ["default"]);
+        assert!(
+            !toml::to_string(&Config::default())
+                .unwrap()
+                .contains("iserv")
+        );
     }
 
     #[test]

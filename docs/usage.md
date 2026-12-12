@@ -153,9 +153,11 @@ and what was typed comes back into the box.
 
 Inside mothrix: `Alt+S`, then **Accounts** (or `/accounts`). The dialog lists
 who is signed in, with connection and verification state; `a` adds an
-account, `r` gives one a name of its own for the tabs, `K` and `J` move
-one up or down, `d` signs one out (and deletes its data on this
-computer). Adding asks for the server, then user and password; leave
+account, `r` gives one a name of its own for the tabs, `i` puts one into
+IServ mode or back (an account on a school's IServ: only what IServ's
+messenger has is offered, see [features.md](features.md#accounts)), `K`
+and `J` move one up or down, `d` signs one out (and deletes its data on
+this computer). Adding asks for the server, then user and password; leave
 those two empty to sign in through the browser where the server offers
 it.
 

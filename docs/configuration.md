@@ -86,7 +86,9 @@ no settings until the file is put right.
   cannot be used stops mothrix from connecting rather than going around
   it
 - `account` (the profile the room list shows; empty for all),
-  `[account_names]` (your names for accounts), `folded` (folded sections),
+  `[account_names]` (your names for accounts), `iserv` (the profiles in
+  IServ mode, like `["school"]`: only what IServ's messenger has is
+  offered for them), `folded` (folded sections),
   `[[sections]]` (your sections; the accounts keep them too, and what they
   keep wins at the start)
 

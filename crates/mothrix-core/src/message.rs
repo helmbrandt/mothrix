@@ -6,6 +6,7 @@
 //! for and which mentions go out with a text; and the words said around
 //! messages (who read one, its thread, who is writing).
 
+use crate::features::Features;
 use crate::model::{Item, ItemKind, Member, Poll};
 
 /// MSC3381 allows at most 20 answers.
@@ -46,8 +47,10 @@ pub struct Offered {
 }
 
 /// What can be done to `item`; `in_thread`: a thread (or the pinned
-/// messages) is shown, not the room's conversation.
-pub fn offered(item: &Item, in_thread: bool) -> Offered {
+/// messages) is shown, not the room's conversation; `features`: what its
+/// account's server offers (in IServ mode no thread is started, one that
+/// is there opens).
+pub fn offered(item: &Item, in_thread: bool, features: Features) -> Offered {
     let redacted = matches!(item.kind, ItemKind::Redacted);
     let message = !matches!(
         item.kind,
@@ -72,7 +75,7 @@ pub fn offered(item: &Item, in_thread: bool) -> Offered {
             item.kind,
             ItemKind::Text | ItemKind::Notice | ItemKind::Emote | ItemKind::Media
         ),
-        thread: alive && !in_thread,
+        thread: alive && !in_thread && (features.new_threads || item.thread.is_some()),
         vote: matches!(&item.kind, ItemKind::Poll(poll) if !poll.is_ended),
         end_poll: matches!(&item.kind, ItemKind::Poll(poll) if item.is_own && !poll.is_ended),
         history: item.edited && alive && !item.event_id.is_empty(),
@@ -667,65 +670,80 @@ mod tests {
 
     #[test]
     fn each_kind_of_message_offers_what_works_on_it() {
-        let text = offered(&item(ItemKind::Text, "hi"), false);
+        let text = offered(&item(ItemKind::Text, "hi"), false, Features::ALL);
         assert!(text.reply && text.react && text.copy && text.pin && text.forward && text.thread);
         assert!(!text.edit && !text.delete && !text.open_link && !text.copy_code);
 
         let mut own = item(ItemKind::Text, "see https://x.example\n```\ncode\n```");
         own.can_edit = true;
         own.can_delete = true;
-        let own = offered(&own, false);
+        let own = offered(&own, false, Features::ALL);
         assert!(own.edit && own.delete && own.open_link && own.copy_code);
 
         // A file is opened and forwarded; what was written with it is
         // not edited as a message's text.
         let mut media = item(ItemKind::Media, "a.png");
         media.can_edit = true;
-        let media = offered(&media, false);
+        let media = offered(&media, false, Features::ALL);
         assert!(media.open_media && media.forward && !media.open_link && !media.edit);
 
         assert_eq!(
-            offered(&item(ItemKind::Redacted, ""), false),
+            offered(&item(ItemKind::Redacted, ""), false, Features::ALL),
             Offered::default()
         );
         assert_eq!(
-            offered(&item(ItemKind::State, "Amy joined"), false),
+            offered(&item(ItemKind::State, "Amy joined"), false, Features::ALL),
             Offered::default()
         );
-        let lost = offered(&item(ItemKind::Undecryptable, ""), false);
+        let lost = offered(&item(ItemKind::Undecryptable, ""), false, Features::ALL);
         assert!(lost.reply && !lost.copy && !lost.forward);
 
         // Polls cannot be forwarded; one's own can be ended while it runs.
         let mut question = item(ItemKind::Poll(poll(1, &[])), "Lunch?");
-        assert!(!offered(&question, false).forward && !offered(&question, false).end_poll);
+        assert!(
+            !offered(&question, false, Features::ALL).forward
+                && !offered(&question, false, Features::ALL).end_poll
+        );
         question.is_own = true;
-        assert!(offered(&question, false).end_poll);
+        assert!(offered(&question, false, Features::ALL).end_poll);
         question.kind = ItemKind::Poll(Poll {
             is_ended: true,
             ..poll(1, &[])
         });
-        assert!(!offered(&question, false).end_poll);
+        assert!(!offered(&question, false, Features::ALL).end_poll);
 
         // Inside a thread there is no thread to open.
-        assert!(!offered(&item(ItemKind::Text, "hi"), true).thread);
+        assert!(!offered(&item(ItemKind::Text, "hi"), true, Features::ALL).thread);
+        // In IServ mode none is started; one that is there opens.
+        let mut started = item(ItemKind::Text, "hi");
+        assert!(!offered(&started, false, Features::ISERV).thread);
+        started.thread = Some((2, None));
+        assert!(offered(&started, false, Features::ISERV).thread);
     }
 
     #[test]
     fn part_of_a_text_is_selected_and_a_file_is_copied_whole() {
-        assert!(offered(&item(ItemKind::Text, "hi"), false).select);
-        assert!(offered(&item(ItemKind::Notice, "hi"), false).select);
+        assert!(offered(&item(ItemKind::Text, "hi"), false, Features::ALL).select);
+        assert!(offered(&item(ItemKind::Notice, "hi"), false, Features::ALL).select);
         // A poll's question with its answers is text too.
-        assert!(offered(&item(ItemKind::Poll(poll(1, &[])), "Lunch?"), false).select);
-        let file = offered(&item(ItemKind::Media, "a.png"), false);
+        assert!(
+            offered(
+                &item(ItemKind::Poll(poll(1, &[])), "Lunch?"),
+                false,
+                Features::ALL
+            )
+            .select
+        );
+        let file = offered(&item(ItemKind::Media, "a.png"), false, Features::ALL);
         assert!(file.copy && !file.select);
-        assert!(!offered(&item(ItemKind::Undecryptable, ""), false).select);
+        assert!(!offered(&item(ItemKind::Undecryptable, ""), false, Features::ALL).select);
     }
 
     #[test]
     fn open_link_opens_the_first_link_and_a_preview_is_of_a_web_address() {
         let mail = item(ItemKind::Text, "write to [Amy](mailto:amy@example.org)");
         assert_eq!(link(&mail).as_deref(), Some("mailto:amy@example.org"));
-        assert!(offered(&mail, false).open_link);
+        assert!(offered(&mail, false, Features::ALL).open_link);
         // A mail address first: no preview, not even of a web address after it.
         assert_eq!(preview_link(&mail), None);
         let both = item(

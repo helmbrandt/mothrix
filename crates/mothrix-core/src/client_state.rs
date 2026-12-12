@@ -14,6 +14,7 @@ use crate::{
     accounts::Account,
     config::Shown,
     drafts::Drafts,
+    features::Features,
     matrix::{Command, Update},
     model::{Item, Member, RoomEntry},
     prefs::Prefs,
@@ -408,6 +409,39 @@ impl ClientState {
         };
         self.config_dirty = true;
         true
+    }
+
+    /// Put account `account` into IServ mode or take it out (kept in the
+    /// config file). Returns whether there is such an account.
+    pub fn set_iserv(&mut self, account: usize, on: bool) -> bool {
+        let Some(account) = self.accounts.get_mut(account) else {
+            return false;
+        };
+        account.iserv = on;
+        self.config_dirty = true;
+        true
+    }
+
+    /// What the server of account `account` offers ([`Features`]): all
+    /// of Matrix for one that is not there.
+    pub fn features(&self, account: usize) -> Features {
+        self.accounts
+            .get(account)
+            .map_or(Features::ALL, Account::features)
+    }
+
+    /// What the server of the account of the room `key` offers.
+    pub fn room_features(&self, key: &str) -> Features {
+        self.rooms
+            .iter()
+            .find(|room| room.id == key)
+            .map_or(Features::ALL, |room| self.features(room.account))
+    }
+
+    /// What the server of the account that commands without a room go to
+    /// offers ([`Self::active_account`]).
+    pub fn active_features(&self, hint: Option<usize>) -> Features {
+        self.features(self.active_account(hint))
     }
 
     /// Accounts `a` and `b` change places; their rooms go with them.
@@ -974,6 +1008,7 @@ mod tests {
             own_name: None,
             sync: crate::matrix::SyncStatus::Connecting,
             verified: None,
+            iserv: false,
         }
     }
 

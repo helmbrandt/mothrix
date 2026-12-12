@@ -24,6 +24,19 @@ export interface Account {
   own_name: string | null;
   sync: string | { Error: string };
   verified: boolean | null;
+  /** IServ mode: only what IServ's messenger has (features.rs). */
+  iserv: boolean;
+  /** What its server offers, as Rust decides it (less in IServ mode). */
+  features: Features;
+}
+
+/** What an account's server offers (features.rs). */
+export interface Features {
+  spaces: boolean;
+  new_threads: boolean;
+  room_notify: boolean;
+  new_chats: boolean;
+  encryption: boolean;
 }
 
 export interface Room {

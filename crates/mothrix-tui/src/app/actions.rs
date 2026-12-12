@@ -5,6 +5,7 @@
 //! button, its key and what happens cannot disagree.
 
 use super::*;
+use crate::features::Features;
 use crate::keys::Act;
 
 /// One thing that can be done to the selected message.
@@ -22,7 +23,12 @@ impl App {
     /// What can be done to `item` right now, in the order the strip shows.
     pub fn message_actions(&self, item: &Item) -> Vec<MessageAction> {
         use BarAction as A;
-        let can = crate::message::offered(item, self.state.open_thread.is_some());
+        let features = self
+            .state
+            .open_room
+            .as_deref()
+            .map_or(Features::ALL, |room| self.state.room_features(room));
+        let can = crate::message::offered(item, self.state.open_thread.is_some(), features);
         let mut actions = Vec::new();
         let mut offer = |wanted: bool, action: BarAction, act: Act, label: &'static str| {
             if wanted {

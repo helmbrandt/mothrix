@@ -11,6 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use super::App;
 use crate::{
+    features::Features,
     matrix::Command,
     model::RoomDetails,
     room_settings::{RoomSettings, Row, step},
@@ -20,6 +21,8 @@ use crate::{
 pub struct RoomSettingsDialog {
     pub room_id: String,
     settings: RoomSettings,
+    /// What its account's server offers (no encryption row in IServ mode).
+    features: Features,
     /// The core's rows of `settings`.
     rows: Vec<Row>,
     pub cursor: usize,
@@ -29,11 +32,12 @@ pub struct RoomSettingsDialog {
 }
 
 impl RoomSettingsDialog {
-    pub fn new(room_id: String, settings: RoomSettings) -> Self {
+    pub fn new(room_id: String, settings: RoomSettings, features: Features) -> Self {
         Self {
             room_id,
-            rows: settings.rows(),
+            rows: settings.rows(features),
             settings,
+            features,
             cursor: 0,
             chosen: None,
         }
@@ -46,7 +50,7 @@ impl RoomSettingsDialog {
             .chosen
             .and_then(|index| self.row().choices.get(index))
             .map(|choice| choice.value.clone());
-        self.rows = settings.rows();
+        self.rows = settings.rows(self.features);
         self.settings = settings;
         self.chosen = chosen.and_then(|value| {
             self.row()
@@ -92,7 +96,8 @@ impl RoomSettingsDialog {
     fn command(&self) -> Option<Command> {
         let row = self.row();
         let choice = row.choices.get(self.chosen?)?;
-        self.settings.change(&self.room_id, &row.key, &choice.value)
+        self.settings
+            .change(&self.room_id, &row.key, &choice.value, self.features)
     }
 
     /// What the line under the rows says about the row under the cursor:
@@ -120,7 +125,8 @@ impl App {
     /// The room's settings, over the room info they were asked from: a
     /// dialog over the dialog, the panel's second page in the panel.
     pub(super) fn open_room_settings(&mut self, room_id: String, settings: RoomSettings) {
-        let dialog = RoomSettingsDialog::new(room_id, settings);
+        let features = self.state.room_features(&room_id);
+        let dialog = RoomSettingsDialog::new(room_id, settings, features);
         match &mut self.panel {
             Some(panel) if !self.overlays.is_open::<super::RoomInfo>() => {
                 panel.settings = Some(dialog);
