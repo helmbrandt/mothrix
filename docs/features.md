@@ -318,8 +318,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   full; read receipts as names, how many, or hidden): room order, the
   room list, pictures in chats, long messages, spell
   checking (on the desktop with the terminal's dictionaries and ignored
-  words; the iPhone spells by itself), LanguageTool's server, languages
-  and account, the proxy, and on the desktop looking for updates. Own
+  words; the iPhone spells by itself), on the desktop LanguageTool's
+  server, languages and account (the iPhone never asks one), the proxy,
+  and on the desktop looking for updates. Own
   sections are listed as in the terminal's sections dialog: a
   subsection in the unread view with its parent is marked so, and a
   section moves only among its siblings. On the

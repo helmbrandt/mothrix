@@ -8591,54 +8591,6 @@
           "value": "on"
         },
         {
-          "group": "Writing",
-          "key": "languagetool_url",
-          "kind": "text",
-          "label": "LanguageTool server",
-          "list": false,
-          "note": "What you write is sent to this server to be checked. Empty: off.",
-          "placeholder": "https://lt.example.org",
-          "secret": false,
-          "text": "",
-          "value": "not set"
-        },
-        {
-          "group": "Writing",
-          "key": "languagetool_languages",
-          "kind": "text",
-          "label": "LanguageTool languages",
-          "list": true,
-          "note": "Like: de, en. Other languages are then never assumed. Empty: any.",
-          "placeholder": "de-DE, en-US",
-          "secret": false,
-          "text": "",
-          "value": "any (detected)"
-        },
-        {
-          "group": "Writing",
-          "key": "languagetool_username",
-          "kind": "text",
-          "label": "LanguageTool user",
-          "list": false,
-          "note": "Only for the paid service (api.languagetoolplus.com): your e-mail.",
-          "placeholder": "you@example.org",
-          "secret": false,
-          "text": "",
-          "value": "none (not needed)"
-        },
-        {
-          "group": "Writing",
-          "key": "languagetool_api_key",
-          "kind": "text",
-          "label": "LanguageTool API key",
-          "list": false,
-          "note": "Only for the paid service: the API key from your account.",
-          "placeholder": "API key",
-          "secret": true,
-          "text": "",
-          "value": "none (not needed)"
-        },
-        {
           "group": "Connection",
           "key": "proxy",
           "kind": "text",

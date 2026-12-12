@@ -217,28 +217,29 @@ pub const DEFS: &[Def] = &[
         "LanguageTool server",
         Some("What you write is sent to this server to be checked. Empty: off."),
         WRITING,
-        EVERYWHERE,
+        // The iPhone corrects by itself, as its keyboard is set.
+        COMPUTERS,
     ),
     def(
         "languagetool_languages",
         "LanguageTool languages",
         Some("Like: de, en. Other languages are then never assumed. Empty: any."),
         WRITING,
-        EVERYWHERE,
+        COMPUTERS,
     ),
     def(
         "languagetool_username",
         "LanguageTool user",
         Some("Only for the paid service (api.languagetoolplus.com): your e-mail."),
         WRITING,
-        EVERYWHERE,
+        COMPUTERS,
     ),
     def(
         "languagetool_api_key",
         "LanguageTool API key",
         Some("Only for the paid service: the API key from your account."),
         WRITING,
-        EVERYWHERE,
+        COMPUTERS,
     ),
     def(
         "proxy",

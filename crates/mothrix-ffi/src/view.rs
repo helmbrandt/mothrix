@@ -1435,7 +1435,11 @@ impl View {
             return;
         };
         let looked = self.checking.look(&self.state.prefs, &self.state.members);
-        if let Some(request) = self.checking.take_request(&self.state.prefs) {
+        // The iPhone corrects by itself, as its keyboard is set: it has no
+        // LanguageTool rows, and a server set before is never asked.
+        if self.front_end != FrontEnd::Iphone
+            && let Some(request) = self.checking.take_request(&self.state.prefs)
+        {
             self.effects.push(Effect::CheckGrammar(request));
         }
         if looked.is_none() && !asked {
@@ -3647,6 +3651,7 @@ mod tests {
     fn languagetool_is_asked_about_new_text_and_its_findings_are_marked() {
         use mothrix_core::model::GrammarMatch;
         let mut view = view();
+        view.on_desktop();
         view.state.prefs.spellcheck = true;
         view.act(Action::SetPref {
             name: "languagetool_url".into(),
@@ -3720,6 +3725,30 @@ mod tests {
             event,
             Event::Notice { text } if text.contains("cannot reach it")
         )));
+    }
+
+    #[test]
+    fn the_iphone_never_asks_languagetool() {
+        let mut view = view();
+        // A server set before (or in a config from elsewhere).
+        view.state.prefs.languagetool_url = "http://lt.local".into();
+        view.act(Action::Check {
+            asked: 2,
+            text: "He go home. ".into(),
+        });
+        // Answered, with nothing marked, and no server asked.
+        assert!(view.take_events().iter().any(
+            |event| matches!(event, Event::Checked { asked: 2, marks, .. } if marks.is_empty())
+        ));
+        assert!(
+            !view
+                .take_effects()
+                .iter()
+                .any(|effect| matches!(effect, Effect::CheckGrammar(_)))
+        );
+        // Nor does its settings page offer one.
+        let rows = pref_rows::rows(&view.state.prefs, &view.state.sections, FrontEnd::Iphone);
+        assert!(!rows.iter().any(|row| row.key.starts_with("languagetool")));
     }
 
     #[test]

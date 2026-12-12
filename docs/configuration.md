@@ -72,7 +72,9 @@ no settings until the file is put right.
   (names of your own sections, like `["Work", "Family/Kids"]`; a section
   brings its subsections). Kept on this device only, unlike the sections
 - `spell_languages`, `languagetool_url`, `languagetool_languages`,
-  `languagetool_username`, `languagetool_api_key`
+  `languagetool_username`, `languagetool_api_key` (the terminal and the
+  desktop GUI; the iPhone app corrects as its keyboard is set and never
+  asks a LanguageTool server)
 - `proxy = "http://proxy:3128"` for networks without a direct way out:
   every connection goes through it (`https://` and `socks5://`,
   `socks5h://`, `socks4://` proxies work too; `socks://`, as some
