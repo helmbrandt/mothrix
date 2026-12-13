@@ -168,7 +168,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accounts::Frontend as _;
+    use crate::accounts::FrontEnd as _;
     use crate::matrix::Update;
 
     fn room(id: &str, name: &str, unread: u64) -> RoomEntry {

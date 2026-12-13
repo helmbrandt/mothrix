@@ -49,7 +49,7 @@ The backend sends plain data ([`Update`]) and receives [`Command`]s over
 channels. A front end never sees an `Update`: `Accounts::deliver` keeps
 what is the accounts' own, `ClientState::take` what is the client
 state's, and the rest reaches the front end as a `ForFrontEnd`
-(`Frontend::on_update`). All state and input handling of the TUI is free of matrix-sdk,
+(`FrontEnd::on_update`). All state and input handling of the TUI is free of matrix-sdk,
 so that it can be tested without a server. Its root re-exports the core's
 modules (`use mothrix_core::{matrix, model, …}` in `main.rs`), so inside
 the TUI they are `crate::matrix` and so on, like its own.
@@ -58,7 +58,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 
 | File | What is in it |
 |------|---------------|
-| `accounts.rs` | several accounts at once: merges their updates, routes commands; restoring, signing in (`SignIn::from_form`, `start_sign_in`) and signing out; `deliver` routes each `Update`: the accounts' own (sections, a message to forward, sync status, own name, verified, paused) stays here, the rest goes through `Frontend::tell` (`ClientState::take`) to `Frontend::on_update`; `Frontend` is what it needs of a UI (its `ClientState`, `on_update` with a `ForFrontEnd`, two small hooks) |
+| `accounts.rs` | several accounts at once: merges their updates, routes commands; restoring, signing in (`SignIn::from_form`, `start_sign_in`) and signing out; `deliver` routes each `Update`: the accounts' own (sections, a message to forward, sync status, own name, verified, paused) stays here, the rest goes through `FrontEnd::tell` (`ClientState::take`) to `FrontEnd::on_update`; `FrontEnd` is what it needs of a front end (not `pref_rows::FrontEnd`, which names one) (its `ClientState`, `on_update` with a `ForFrontEnd`, two small hooks) |
 | `client_state.rs` | `ClientState`: what both front ends know about the accounts and rooms (each holds one as `state`), and what is decided on it alike: when to notify, which account a command goes to, swapping and signing out accounts, opening rooms and threads (`Opening`), closing, leaving a room (`leave`, `Left`: its drafts go), a search hit opened and looked for only where its room opened (`open_hit`), what of an account goes when it is signed out (`forget_profile`: sections, fold state, drafts), the drafts (`drafts`, `drafts_dirty`), what an update changes of the rooms and the conversation shown, and what is left of it for a front end (`take`, `ForFrontEnd`: every variant a front end matches; the accounts' own updates have none), goto, what the config file keeps (`shown`, `config_dirty`), who an @-word in the open room is for (`mention_matches`), where a message can be forwarded (`forward_targets`) |
 | `matrix.rs` | the backend of one account: sync, timelines, every `Command` |
 | `matrix/account.rs` | an account's files and getting a client for them: a profile's folder (`Paths`), the session file, the lock that keeps a second process out (`hold`) or the stores shared (`share_stores`), `restore`, `sign_in` (and `login`, the terminal's prompts), `sign_out` and `logout`, deleting the files (`forget`); the client it gives is what `matrix::spawn` runs |
@@ -125,7 +125,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/dialogs.rs` | search, the corrections popup of the message box (over core's `checking`), sections, the room menu |
 | `app/effects.rs` | `Effect`: what `App` asks of the world outside |
 | `app/viewport.rs` | which lines of the conversation are in view |
-| `app/accounts.rs` | the accounts dialog, and `App` as the accounts' `Frontend` |
+| `app/accounts.rs` | the accounts dialog, and `App` as the accounts' `FrontEnd` |
 | `app/roominfo.rs` | the room info dialog: people, invite, remove, ban and let back, roles |
 | `app/info_panel.rs` | the open room's info beside the conversation (`Alt+I`): its state (`InfoPanel`, the room info and the settings as a second page, whose keys and clicks find their state there or in the dialog), following the open room; the columns of the screen (`columns`) and moving the borders (keys, a drag) |
 | `app/room_settings.rs` | the room settings dialog (`s` in the room info): a cursor and a chosen one of the core's choices over `RoomSettings::rows`, set with Enter through `change` |
@@ -148,7 +148,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | File | What is in it |
 |------|---------------|
 | `src/lib.rs` | the UniFFI interface: `Mothrix` (start, `act` with JSON, a `Listener` for JSON events), `notification` for the extension, `respond` (a notification's actions) and `share` (the share extension), each with its own short-lived client; the accounts' task and the `Effect`s carried out |
-| `src/view.rs` | `View`: what the app shows; the accounts' `Frontend`; `Action` in, `Event` out (JSON, `{"type": …}`) |
+| `src/view.rs` | `View`: what the app shows; the accounts' `FrontEnd`; `Action` in, `Event` out (JSON, `{"type": …}`) |
 | `src/cleaned.rs` | `Cleaned`: other people's words made fit for the screens (`shown`), as every `Event` field of them is typed; `Words`, which fields of a type are words |
 | `src/rich.rs` | a message's Markdown as runs and code blocks (the terminal's parser) |
 | `uniffi-bindgen.rs` | writes the Swift bindings: `cargo run -p mothrix-ffi --bin uniffi-bindgen -- generate --library target/debug/libmothrix_ffi.so --language swift --out-dir DIR` |

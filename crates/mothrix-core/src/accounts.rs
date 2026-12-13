@@ -47,7 +47,7 @@ impl Account {
 /// the same order, the rooms by their keys), and what it does with an
 /// update beyond keeping it. The terminal's `App` is one, the app's `View`
 /// another.
-pub trait Frontend {
+pub trait FrontEnd {
     fn state(&self) -> &ClientState;
     fn state_mut(&mut self) -> &mut ClientState;
     /// Take what is left of an update for the front end, once `Accounts`
@@ -529,7 +529,7 @@ impl Accounts {
     /// another account's rooms, and the sections would go up to the new
     /// one as its share. Before anything of the new account is heard or
     /// sent.
-    fn welcome(&mut self, app: &mut impl Frontend) {
+    fn welcome(&mut self, app: &mut impl FrontEnd) {
         if !self.slots.iter().any(|slot| slot.fresh) {
             return;
         }
@@ -542,7 +542,7 @@ impl Accounts {
 
     /// What the UI keeps of the account at `account` beside its files
     /// goes ([`ClientState::forget_profile`]).
-    fn forget_profile(app: &mut impl Frontend, account: usize) {
+    fn forget_profile(app: &mut impl FrontEnd, account: usize) {
         let state = app.state_mut();
         if let Some(profile) = state
             .accounts
@@ -560,7 +560,7 @@ impl Accounts {
     /// ([`ClientState::forget_profile`]): the profile's name is free
     /// again, and another account signed in under it would else take
     /// them for its own.
-    pub fn sign_out(&mut self, app: &mut impl Frontend, account: usize) -> Option<String> {
+    pub fn sign_out(&mut self, app: &mut impl FrontEnd, account: usize) -> Option<String> {
         if account < self.slots.len() {
             Self::forget_profile(app, account);
         }
@@ -622,7 +622,7 @@ impl Accounts {
     }
 
     /// Let two accounts change places in the list.
-    pub fn swap(&mut self, app: &mut impl Frontend, a: usize, b: usize) {
+    pub fn swap(&mut self, app: &mut impl FrontEnd, a: usize, b: usize) {
         if a == b || a >= self.slots.len() || b >= self.slots.len() {
             return;
         }
@@ -642,7 +642,7 @@ impl Accounts {
     /// its profile and client, for signing out.
     pub fn remove(
         &mut self,
-        app: &mut impl Frontend,
+        app: &mut impl FrontEnd,
         account: usize,
     ) -> Option<(String, Option<Client>)> {
         if account >= self.slots.len() {
@@ -698,7 +698,7 @@ impl Accounts {
     }
 
     /// Hand an update of one account to the UI.
-    pub fn deliver(&mut self, app: &mut impl Frontend, id: u64, mut update: Update) {
+    pub fn deliver(&mut self, app: &mut impl FrontEnd, id: u64, mut update: Update) {
         // Late news from an account that was signed out meanwhile.
         let Some(account) = self.slots.iter().position(|slot| slot.id == id) else {
             return;
@@ -887,7 +887,7 @@ impl Accounts {
     /// Tell each account whose share of the UI's sections changed (by the
     /// user, here): it keeps them for its other devices. Cheap when nothing
     /// changed; the UIs call it after every round of their loop.
-    pub fn sync_sections(&mut self, app: &mut impl Frontend) {
+    pub fn sync_sections(&mut self, app: &mut impl FrontEnd) {
         self.welcome(app);
         let prefixes = self.prefixes();
         let sections = &app.state_mut().sections;
@@ -934,8 +934,8 @@ impl Accounts {
 
     /// Send a command of the UI to the account it is meant for: a room's
     /// to the room's account, one [`Command::To`] an account to that one,
-    /// the rest to [`Frontend::active_account`].
-    pub fn send(&mut self, app: &impl Frontend, command: Command) {
+    /// the rest to [`FrontEnd::active_account`].
+    pub fn send(&mut self, app: &impl FrontEnd, command: Command) {
         let (named, mut command) = match command {
             Command::To { account, command } => (Some(account), *command),
             command => (None, command),

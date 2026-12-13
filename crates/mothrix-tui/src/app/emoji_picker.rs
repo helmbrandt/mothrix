@@ -280,7 +280,7 @@ pub fn reveal(picker: &mut EmojiPicker, grid: &PickerGrid) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accounts::Frontend as _;
+    use crate::accounts::FrontEnd as _;
     use crate::matrix::Update;
     use crate::model::Item;
 

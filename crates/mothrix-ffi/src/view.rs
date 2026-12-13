@@ -2,7 +2,7 @@
 
 //! What the app shows, kept on the Rust side: the accounts, the room
 //! list, the open room or thread, the dialogs' state. [`View`] is what
-//! [`Accounts`] serve (their [`Frontend`]).
+//! [`Accounts`] serve (their [`accounts::FrontEnd`]).
 //!
 //! The app asks for things with an [`Action`] and gets [`Command`]s
 //! back for the accounts; what changed leaves as [`Event`]s for the app;
@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use base64::Engine;
 use mothrix_core::{
-    accounts::{self, Account, Frontend},
+    accounts::{self, Account},
     checking,
     client_state::{ClientState, ForFrontEnd, Opening},
     codeblock,
@@ -2851,7 +2851,7 @@ impl View {
     }
 }
 
-impl Frontend for View {
+impl accounts::FrontEnd for View {
     fn state(&self) -> &ClientState {
         &self.state
     }
@@ -3108,6 +3108,7 @@ fn picture_in(bytes: Vec<u8>) -> Option<(Vec<u8>, String)> {
 mod tests {
     use std::time::Instant;
 
+    use mothrix_core::accounts::FrontEnd as _;
     use mothrix_core::client_state::NOTIFICATION_WARMUP;
     use mothrix_core::theme;
     use mothrix_core::{

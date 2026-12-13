@@ -118,7 +118,7 @@ impl Opening {
 
 /// What reaches a front end of an account's update, once
 /// [`crate::accounts::Accounts`] and the client state took theirs
-/// ([`ClientState::take`], [`crate::accounts::Frontend::on_update`]).
+/// ([`ClientState::take`], [`crate::accounts::FrontEnd::on_update`]).
 /// What only `Accounts` need (the sections an account stores, a message
 /// to forward, sync status, own name, whether the device is verified,
 /// the sync paused) has no variant: it never gets here.

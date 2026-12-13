@@ -571,7 +571,7 @@ impl App {
     /// The account commands without a room go to: the one of the open
     /// room, else the one being shown, else the one the cursor is in.
     pub fn active_account(&self) -> usize {
-        crate::accounts::Frontend::active_account(self)
+        crate::accounts::FrontEnd::active_account(self)
     }
 
     pub fn account(&self) -> &Account {
@@ -1432,7 +1432,7 @@ impl App {
     }
 
     /// What is left of an account's update for the terminal
-    /// ([`crate::accounts::Frontend::on_update`]).
+    /// ([`crate::accounts::FrontEnd::on_update`]).
     pub fn on_update(&mut self, update: ForFrontEnd) {
         self.take_update(update);
         self.follow_panel();
@@ -2724,7 +2724,7 @@ mod followed_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accounts::Frontend as _;
+    use crate::accounts::FrontEnd as _;
     use crate::matrix::Update;
     use crate::model::Poll;
     use crate::model::PollAnswer;

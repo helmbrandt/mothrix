@@ -72,7 +72,7 @@ pub enum AccountRequest {
 }
 
 /// The terminal UI is what the accounts are shown in.
-impl crate::accounts::Frontend for App {
+impl crate::accounts::FrontEnd for App {
     fn state(&self) -> &crate::client_state::ClientState {
         &self.state
     }
@@ -367,7 +367,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::accounts::Frontend as _;
+    use crate::accounts::FrontEnd as _;
     use crossterm::event::Event;
 
     use super::*;

@@ -62,7 +62,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::accounts::Frontend as _;
+    use crate::accounts::FrontEnd as _;
     use crossterm::event::{Event, KeyModifiers};
 
     use super::*;
