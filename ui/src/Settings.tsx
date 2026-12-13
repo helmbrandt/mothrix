@@ -196,11 +196,15 @@ function NewRecoveryKey() {
   };
 }
 
+/** What this is called where it forgets an account: the iPhone, or the
+ * computer the desktop GUI runs on. */
+const thisDevice = () => (onDesktop() ? "This computer" : "This phone");
+
 function AccountRow(props: { account: Account; index: number; last: boolean }) {
   const signOut = async () => {
     const answer = await AlertDialog.show({
       title: `Sign out of ${props.account.label}?`,
-      description: "This phone forgets the account and its keys. Keep a recovery key to read old messages again.",
+      description: `${thisDevice()} forgets the account and its keys. Keep a recovery key to read old messages again.`,
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "out", label: "Sign out", role: "destructive" },
@@ -240,12 +244,12 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
   );
 }
 
-/** An account on this phone that did not start: why, and removing it. */
+/** An account on this device that did not start: why, and removing it. */
 function ProblemRow(props: { problem: Problem; last: boolean }) {
   const remove = async () => {
     const answer = await AlertDialog.show({
       title: `Remove ${props.problem.profile}?`,
-      description: "This phone forgets the account and its keys, and signs the device out where the server can be told.",
+      description: `${thisDevice()} forgets the account and its keys, and signs the device out where the server can be told.`,
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "remove", label: "Remove", role: "destructive" },
