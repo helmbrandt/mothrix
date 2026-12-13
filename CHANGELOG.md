@@ -3,6 +3,32 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.19.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **What's new**, in the settings' About of the app and the desktop GUI: each release's changes, newest first, the version you run marked.
+- The desktop GUI's About says which mothrix runs and links its source code, as the iPhone's does.
+
+### Changed
+
+- A member whose power level is none of the usual ones shows as "level 75" (and so on) beside their name, in the terminal and on the screens alike; a plain member shows nothing.
+- In the terminal, Ctrl+A and Ctrl+E go to the start and end of every field, and an Alt key bound to nothing types nothing in the message box either. The help lists the message box's editing keys, the keys of "Copy part" and the room info's `q`.
+- A command typed after spaces gets its suggestions too.
+- The app's screens and the desktop GUI word a room's newest message, a deleted message and one that cannot be decrypted as the terminal does.
+- The link previews setting says what happens: your server fetches the pages and so learns the links; previews are never asked for in encrypted rooms.
+- `--help` says that `-p` is `--profile`, that `--room "a>b"` opens one room and then the next, and that `--say` refuses a command line other than `/me`.
+
+### Fixed
+
+- The iPhone app no longer reads a room's people from its store a moment after a change while it is in the background (which iOS can end the app for).
+- An IServ room not yet in a room list still loading offered encryption and its notification setting in the app and the desktop GUI.
+- Changing the spelling languages in the terminal now goes the way every setting does (they are tidied, and what follows from a change happens).
+- On the desktop, signing out and removing an account said "This phone forgets …".
+- The docs say what is there: who is writing always shows (only your own typing notices can be switched off), there is no swipe on a room in the app, browser sign-in is not in the desktop GUI either, and more keys and settings are named.
+
 ## 0.18.1
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
