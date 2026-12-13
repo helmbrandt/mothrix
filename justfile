@@ -13,12 +13,14 @@ test:
     cargo test --workspace
     nsh test ui
 
-# Formatting, lints and the nsh screens' types, as checked before a commit
+# Formatting, lints and the nsh screens' types, as checked before a commit; the
+# desktop's screens bundled (what they import must lie inside desktop/)
 lint:
     cargo fmt --check
     cargo clippy --workspace --all-targets -- -D warnings
     nsh check ui
     nsh check desktop
+    cd desktop && nsh build App.tsx >/dev/null
 
 # Check the crates in Cargo.lock against known advisories (asks osv.dev)
 audit:

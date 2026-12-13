@@ -5,11 +5,11 @@
 // it sits in a bar at the bottom, where the thumb is.
 
 import { Canvas, computed, Image, List, Path2D, safeAreaInsets, Text, View } from "nsh";
-import moth from "../assets/moth.png";
 import { AlertDialog, Avatar } from "nsh/base";
 import { ask } from "./Ask";
 import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line, type Room } from "./bridge";
 import { ItemMenu } from "./Menu";
+import { moth } from "./moth";
 import { Page } from "./Page";
 import { when } from "./format";
 import { avatarStyle, header } from "./theme";
@@ -476,7 +476,7 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
       // would go under it; the desktop's window has the moth as its icon).
       headerTitle={
         <View class="flex-row items-center gap-2">
-          <Image src={moth} style={{ width: 28, height: 28 }} />
+          {moth() ? <Image src={moth()} style={{ width: 28, height: 28 }} /> : null}
           <Text class="text-[17px] font-semibold text-foreground">mothrix</Text>
         </View>
       }
@@ -484,7 +484,7 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
       <View class="flex-1 bg-background">
       {/* The moth, faded, behind the list, above the bar at the bottom. */}
       <View class="absolute left-0 right-0 items-center" style={{ bottom: 120, pointerEvents: "none" }}>
-        <Image src={moth} style={{ width: 240, height: 240, opacity: 0.07 }} />
+        {moth() ? <Image src={moth()} style={{ width: 240, height: 240, opacity: 0.07 }} /> : null}
       </View>
       <List
         each={shown()}

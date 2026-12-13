@@ -8,6 +8,8 @@
 import { effect, mount, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
+import moth from "./assets/moth.png";
+import { useMoth } from "../ui/src/moth";
 import { accounts, act, openRoom, settings, start, started, useTransport } from "../ui/src/bridge";
 import { engineTransport, onRaise, tellEngine } from "./engine";
 import { toNewestMessage } from "../ui/src/Conversation";
@@ -22,6 +24,7 @@ import { desktopBack } from "../ui/src/Page";
 import { VerifySheet } from "../ui/src/Verify";
 
 useTransport(engineTransport);
+useMoth(moth);
 
 type Detail = { name: "none" } | Page;
 

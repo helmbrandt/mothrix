@@ -6,7 +6,9 @@
 
 import { mount, Text, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
+import moth from "./assets/moth.png";
 import { accounts, start, started } from "./src/bridge";
+import { useMoth } from "./src/moth";
 import { RoomList } from "./src/RoomList";
 import { Welcome } from "./src/Settings";
 import { followOpened, Notice, type Page, page, showRecoveryKey, tellWentBack } from "./src/Shell";
@@ -19,6 +21,7 @@ type Route = { name: "rooms" } | Page;
 function App() {
   const root: Route = { name: "rooms" };
   const nav = createNavStack<Route>([root]);
+  useMoth(moth);
   followTheme();
   start();
   // What Rust opened comes on top; a new recovery key shows in the settings.
