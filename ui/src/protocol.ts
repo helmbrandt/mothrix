@@ -249,9 +249,8 @@ export interface Settings {
   /** The preferences as rows of this front end, in Rust's words
    * (pref_rows.rs). A change is `set_pref` with the row's key. */
   rows: PrefRow[];
-  /** The own sections' names (a room's menu moves it into one). */
-  sections: string[];
-  /** The own sections as rows to change them by (sections.rs). */
+  /** The own sections as rows to change them by (sections.rs), and by
+   * their names to move a room into from its menu. */
   section_rows: SectionRow[];
   account_filter: number | null;
   unread_only: boolean;

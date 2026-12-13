@@ -44,7 +44,7 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   link_preview: ["url", "title", "description"],
   typing: ["room", "line"],
   notice: ["text"],
-  settings: ["prefs", "rows", "sections", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"],
+  settings: ["prefs", "rows", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"],
   verify: ["state"],
   recovery_key: ["key"],
   pushers: ["asked", "account", "pushers"],
@@ -92,7 +92,7 @@ const ROOM: (keyof Room)[] = [
 ];
 const ACCOUNT: (keyof Account)[] = ["label", "profile", "user_id", "own_name", "sync", "verified"];
 const LINE: (keyof Line)[] = ["row", "label", "indent", "unread", "mentions", "folded", "foldable", "own", "target"];
-const SETTINGS: (keyof Settings)[] = ["prefs", "rows", "sections", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"];
+const SETTINGS: (keyof Settings)[] = ["prefs", "rows", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"];
 const PREF_ROW: string[] = ["key", "label", "note", "group", "value", "kind"];
 
 const samples = events as unknown as Event[];

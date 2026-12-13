@@ -449,12 +449,10 @@ pub struct Settings {
     /// end (core's `pref_rows`): what each is, means and may become. A
     /// change is `set_pref` with the row's key and a value it offers.
     pub rows: Vec<PrefRow>,
-    /// The names of the user's own sections (a room's menu moves it into
-    /// one).
-    pub sections: Vec<String>,
-    /// The own sections as rows to change them by: how deep, whether the
-    /// unread view lists each (picked, with its parent, or not), which
-    /// way it moves among its siblings.
+    /// The own sections as rows to change them by (and, by their names,
+    /// to move a room into from its menu): how deep, whether the unread
+    /// view lists each (picked, with its parent, or not), which way it
+    /// moves among its siblings.
     pub section_rows: Vec<SectionRow>,
     pub account_filter: Option<usize>,
     pub unread_only: bool,
@@ -1558,12 +1556,6 @@ impl View {
             prefs: self.state.prefs.clone(),
             rows: pref_rows::rows(&self.state.prefs, &self.state.sections, self.front_end),
             section_rows: self.state.sections.rows(&self.state.prefs),
-            sections: self
-                .state
-                .sections
-                .iter()
-                .map(|section| section.name.clone())
-                .collect(),
             account_filter: self.state.account_filter,
             unread_only: self.state.unread_only,
             shortcuts: self.shortcuts.clone(),
@@ -5697,7 +5689,8 @@ mod tests {
         // The mixed list came on, for the section to show.
         assert!(events.iter().any(|event| matches!(
             event,
-            Event::Settings(settings) if settings.prefs.mixed_list && settings.sections == ["Family"]
+            Event::Settings(settings) if settings.prefs.mixed_list
+                && settings.section_rows.iter().map(|row| row.name.as_str()).eq(["Family"])
         )));
         assert!(events.iter().any(|event| matches!(
             event,
@@ -6111,7 +6104,13 @@ mod tests {
         )
         .unwrap();
         let mut view = view_with(&config);
-        let names = |view: &View| view.settings().sections;
+        let names = |view: &View| -> Vec<String> {
+            view.settings()
+                .section_rows
+                .into_iter()
+                .map(|row| row.name)
+                .collect()
+        };
         view.act(Action::Fold {
             key: "School/Maths".into(),
         });

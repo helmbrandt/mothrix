@@ -238,7 +238,7 @@ function RoomRow(props: { line: Line }) {
 
 /** Into one of the own sections, a new one, or out of them. */
 async function moveToSection(room: string, name: string) {
-  const sections = settings()?.sections ?? [];
+  const sections = (settings()?.section_rows ?? []).map((row) => row.name);
   const answer = await AlertDialog.show({
     title: `Move ${name} to`,
     presentation: "actionSheet",
