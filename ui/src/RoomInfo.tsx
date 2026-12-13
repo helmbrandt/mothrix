@@ -15,7 +15,6 @@ import {
   act,
   ask as askRust,
   avatars,
-  featuresOf,
   pickAvatar,
   room as roomOf,
   roomAdmin,
@@ -208,7 +207,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
               ) : null}
               {details ? (
                 <Text class="text-[13px] text-muted-foreground">
-                  {featuresOf(props.room).encryption ? (details.encrypted ? "🔒 encrypted · " : "not encrypted · ") : ""}
+                  {roomAdmin()?.features.encryption ? (details.encrypted ? "🔒 encrypted · " : "not encrypted · ") : ""}
                   {details.members.length} members
                 </Text>
               ) : null}
@@ -218,7 +217,8 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
         <Group title="Room">
           <Row label="Pinned messages" onPress={props.onPinned} />
           <Row label="Search in this room" onPress={props.onSearch} />
-          {() => !featuresOf(props.room).room_notify ? null : (
+          {/* Only where its server has it, as Rust says with the details. */}
+          {() => !roomAdmin()?.features.room_notify ? null : (
             <Row
               label="Notifications"
               value={notifyModes.find(([mode]) => mode === entry()?.notify)?.[1] ?? "As the account's rules say"}

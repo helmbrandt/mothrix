@@ -1349,7 +1349,7 @@ pub struct View {
 }
 
 /// What may be done in a room beyond talking, as its info shows it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Admin {
     /// Who may join, the history, encryption, each permission.
     pub settings: Vec<SettingsRow>,
@@ -1358,10 +1358,14 @@ pub struct Admin {
     pub members: Vec<MemberOffers>,
     /// Who is banned and may be let back in by us.
     pub banned: Vec<RoomMember>,
+    /// What the server of the room's account offers
+    /// ([`ClientState::room_features`], by its key): whether its info
+    /// speaks of encryption and offers its notification setting.
+    pub features: Features,
 }
 
 // The rows are ours; the questions name people.
-words!(Admin { members, banned; settings });
+words!(Admin { members, banned; settings, features });
 
 /// What may be done to one person of a room's info: their role and what
 /// we may make them (none where we may not change it), the rest of what
@@ -1475,6 +1479,7 @@ impl View {
                 .map(|(person, _)| person.clone())
                 .collect(),
             members,
+            features,
         }
     }
 
@@ -4839,6 +4844,22 @@ mod tests {
         assert_eq!(json["accounts"][1]["iserv"], true);
         assert_eq!(json["accounts"][1]["features"]["new_chats"], false);
         assert_eq!(json["accounts"][0]["features"]["encryption"], true);
+        // A room's info goes by its key, also for a room not listed (yet):
+        // no encryption, no notification setting.
+        for (room, features) in [("work/!new", Features::ISERV), ("!new", Features::ALL)] {
+            view.tell(Update::RoomDetails(mothrix_core::model::RoomDetails {
+                room_id: room.into(),
+                ..Default::default()
+            }));
+            let told = view
+                .take_events()
+                .into_iter()
+                .find_map(|event| match event {
+                    Event::RoomDetails { admin, .. } => Some(admin.features),
+                    _ => None,
+                });
+            assert_eq!(told, Some(features), "{room}");
+        }
 
         let refused = |view: &mut View, action: serde_json::Value| {
             let commands = act(view, action.clone());
@@ -5165,6 +5186,7 @@ mod tests {
                         banned: true,
                         ..Default::default()
                     }],
+                    features: Features::ALL,
                 }),
             },
             Event::SignIn(shown(SignIn {

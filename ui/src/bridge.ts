@@ -21,7 +21,6 @@ import {
   type Input,
   type PushTarget,
   type Asking,
-  type Features,
   type Room,
   type State,
 } from "./protocol";
@@ -105,15 +104,6 @@ export const {
 export function room(key: string | null): Room | undefined {
   return key ? rooms().find((room) => room.id === key) : undefined;
 }
-
-/** What the server of the account of the room `key` offers, as Rust
- * says it (all of it for a room not known). */
-export function featuresOf(key: string | null): Features {
-  const entry = room(key);
-  return (entry && accounts()[entry.account]?.features) ?? ALL_FEATURES;
-}
-
-const ALL_FEATURES: Features = { spaces: true, new_threads: true, room_notify: true, new_chats: true, encryption: true };
 
 // -- What the platform does -------------------------------------------------
 

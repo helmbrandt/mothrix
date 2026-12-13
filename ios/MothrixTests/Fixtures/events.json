@@ -1199,6 +1199,13 @@
           "user_id": "@eve:example.org"
         }
       ],
+      "features": {
+        "encryption": true,
+        "new_chats": true,
+        "new_threads": true,
+        "room_notify": true,
+        "spaces": true
+      },
       "members": [
         {
           "ask": {},

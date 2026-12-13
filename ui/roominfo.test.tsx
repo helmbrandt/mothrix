@@ -42,8 +42,9 @@ const rows = [
   { key: "history", label: "Who can read the history", value: "members, all of it", choices: [], note: "Set elsewhere." },
 ];
 
-/** The room's info, its details told with the rows above. */
-async function inInfo() {
+/** The room's info, its details told with the rows above (and, where
+ * given, what Rust says the room's server offers). */
+async function inInfo(features?: Record<string, boolean>) {
   const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
   await app.host.send("event", JSON.stringify(snapshot));
   await app.waitFor("text:Info");
@@ -53,6 +54,7 @@ async function inInfo() {
   // The answer to the page's question, as Rust tells it.
   details.asked = sent(app).find((action) => action.type === "room_details").asked;
   details.admin.settings = rows;
+  if (features) details.admin.features = features;
   await app.host.send("event", JSON.stringify(details));
   await app.waitFor("text:Encryption");
   return app;
@@ -105,6 +107,15 @@ test("the current value, and a row that cannot be changed, send nothing", async 
   await app.waitUntil(() => app.dialogs().length === 2);
   expect(app.dialogs()[1].message).toBe("Set elsewhere.");
   expect(set(app)).toEqual([]);
+});
+
+test("encryption and the notification setting are there only where Rust says the room's server has them", async () => {
+  const app = await inInfo();
+  expect(app.shows("text:Notifications")).toBe(true);
+  expect(app.texts().some((shown) => shown.includes("encrypted"))).toBe(true);
+  const iserv = await inInfo({ spaces: false, new_threads: false, room_notify: false, new_chats: false, encryption: false });
+  expect(iserv.shows("text:Notifications")).toBe(false);
+  expect(iserv.texts().some((shown) => shown.includes("encrypted"))).toBe(false);
 });
 
 /** The room's info with the sample's people: Amy (we, who may only lower

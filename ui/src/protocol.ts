@@ -382,6 +382,10 @@ export interface Admin {
   members: MemberOffers[];
   /** Who is banned and may be let back in by us. */
   banned: RoomMember[];
+  /** What the server of the room's account offers (Rust's
+   * `room_features`, by the room's key): whether its info speaks of
+   * encryption and offers its notification setting. */
+  features: Features;
 }
 
 export interface RoomDetails {
