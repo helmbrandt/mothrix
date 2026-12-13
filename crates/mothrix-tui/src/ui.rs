@@ -261,12 +261,7 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::ResetPrompt(ResetPrompt(input, _)) => draw_reset(frame, app, area, &input),
             Overlay::RoomMenu(menu) => draw_room_menu(frame, app, area, menu),
             Overlay::SectionManager(manager) => draw_section_manager(frame, app, area, manager),
-            Overlay::SectionPicker(_) => {
-                app.follow_section_picker();
-                if let Some(picker) = app.overlays.get::<SectionPicker>().cloned() {
-                    draw_sections(frame, app, area, picker);
-                }
-            }
+            Overlay::SectionPicker(picker) => draw_sections(frame, app, area, picker),
             Overlay::Search(search) => draw_search(frame, app, area, search),
             Overlay::Verify(state) => draw_verify(frame, app, area, state),
             Overlay::EmojiPicker(picker) => draw_emoji_picker(frame, app, area, picker),
@@ -3515,7 +3510,8 @@ fn draw_sections(frame: &mut Frame, app: &mut App, area: Rect, picker: SectionPi
     let dim = Style::new().fg(theme.dim);
     let new_row = app.state.sections.len();
 
-    let first = first_shown(inner, picker.cursor);
+    let cursor = app.section_picker_cursor();
+    let first = first_shown(inner, cursor);
     for (index, (label, current)) in rows.iter().enumerate().skip(first) {
         let row = Rect {
             y: inner.y + 1 + (index - first) as u16,
@@ -3527,7 +3523,7 @@ fn draw_sections(frame: &mut Frame, app: &mut App, area: Rect, picker: SectionPi
             break;
         }
         let mut style = Style::new().fg(theme.fg);
-        if index == picker.cursor {
+        if index == cursor {
             style = style.bg(theme.selection_bg).fg(theme.selection_fg);
         }
         let line = match picker.naming.as_ref().filter(|_| index == new_row) {

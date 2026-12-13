@@ -72,6 +72,8 @@ pub enum SectionEdit {
 #[derive(Clone, Debug, Default)]
 pub struct SectionPicker {
     pub room_id: String,
+    /// The row the cursor was put on; where it is now is
+    /// [`App::section_picker_cursor`].
     pub cursor: usize,
     /// What the cursor was put on: sections another device adds or
     /// removes meanwhile move it to another row, and it follows.
@@ -146,6 +148,7 @@ impl App {
             room_id,
             ..SectionPicker::default()
         });
+        self.put_section_picker_cursor(0);
     }
 
     /// Put a room into the section `name` (made if new), or into none.
@@ -303,8 +306,8 @@ impl App {
                 self.overlays.close::<SectionPicker>();
             }
             SectionRow::New => {
-                picker.cursor = new_row;
                 picker.naming = Some(Input::default());
+                self.put_section_picker_cursor(new_row);
             }
             SectionRow::Manage => self.open_section_manager(0),
             SectionRow::Out => {
@@ -494,18 +497,26 @@ impl App {
         }
     }
 
-    /// Put the picker's cursor back on what it was put on, wherever the
-    /// sections moved that since (or where it was, when that is gone).
-    pub fn follow_section_picker(&mut self) {
+    /// The row the section picker's cursor is on: the one it was put on
+    /// (`on`), wherever sections another device added or removed moved
+    /// it; else where it was, within the rows.
+    pub fn section_picker_cursor(&self) -> usize {
         let rows = self.section_picker_rows().len();
         let Some(picker) = self.overlays.get::<SectionPicker>() else {
-            return;
+            return 0;
         };
-        let (cursor, on) = (picker.cursor, picker.on.clone());
-        let found = on.and_then(|on| {
-            (0..rows).find(|&index| self.section_picker_row(index).as_ref() == Some(&on))
-        });
-        let cursor = found.unwrap_or(cursor.min(rows.saturating_sub(1)));
+        picker
+            .on
+            .as_ref()
+            .and_then(|on| {
+                (0..rows).find(|&index| self.section_picker_row(index).as_ref() == Some(on))
+            })
+            .unwrap_or(picker.cursor.min(rows.saturating_sub(1)))
+    }
+
+    /// Put the section picker's cursor on row `cursor`, and so on what
+    /// is there.
+    fn put_section_picker_cursor(&mut self, cursor: usize) {
         let on = self.section_picker_row(cursor);
         if let Some(picker) = self.overlays.get_mut::<SectionPicker>() {
             picker.cursor = cursor;
@@ -514,7 +525,7 @@ impl App {
     }
 
     pub(super) fn on_section_key(&mut self, key: KeyEvent) {
-        self.follow_section_picker();
+        let cursor = self.section_picker_cursor();
         let rows = self.section_picker_rows().len();
         let Some(picker) = self.overlays.get_mut::<SectionPicker>() else {
             return;
@@ -545,18 +556,13 @@ impl App {
         match crate::keys::as_arrow(key).code {
             KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<SectionPicker>(),
             KeyCode::Up => {
-                picker.cursor = picker.cursor.checked_sub(1).unwrap_or(rows - 1);
-                picker.on = None;
-                self.follow_section_picker();
+                self.put_section_picker_cursor(cursor.checked_sub(1).unwrap_or(rows - 1));
             }
             KeyCode::Down | KeyCode::Tab => {
-                picker.cursor = (picker.cursor + 1) % rows;
-                picker.on = None;
-                self.follow_section_picker();
+                self.put_section_picker_cursor((cursor + 1) % rows);
             }
             KeyCode::Enter | KeyCode::Char(' ') => {
-                let index = picker.cursor;
-                if let Some(row) = self.section_picker_row(index) {
+                if let Some(row) = self.section_picker_row(cursor) {
                     self.pick_section(row);
                 }
             }
@@ -1482,10 +1488,7 @@ mod tests {
         app.cursor = Cursor::Room("!b".into());
         app.on_event(key(KeyCode::Char('g')));
         app.on_event(key(KeyCode::Down));
-        let at = |app: &App| {
-            let picker = app.overlays.get::<SectionPicker>().unwrap();
-            app.section_picker_row(picker.cursor)
-        };
+        let at = |app: &App| app.section_picker_row(app.section_picker_cursor());
         assert_eq!(at(&app), Some(SectionRow::Section("Work".into())));
         // Another device takes "Family" away: "Work" is the first row now.
         let accounts = app.state.accounts.clone();
