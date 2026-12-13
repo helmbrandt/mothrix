@@ -315,8 +315,6 @@ export interface SearchHit {
 export interface RoomMember {
   user_id: string;
   name: string;
-  /** "admin", "moderator" or "". */
-  role: string;
   invited: boolean;
 }
 
@@ -368,6 +366,10 @@ export interface Question {
  * of what is offered, and what to ask before it (only what Rust names). */
 export interface MemberOffers {
   user_id: string;
+  /** Their role as the list of members shows it beside them, as the
+   * terminal does: "" for a plain member. */
+  listed: string;
+  /** Their role among the choices: "member" too. */
   role: string;
   roles: RoleChoice[];
   can: Record<MemberAct, boolean>;

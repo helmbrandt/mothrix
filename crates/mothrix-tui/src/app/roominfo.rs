@@ -511,7 +511,6 @@ mod tests {
         RoomMember {
             user_id: id.into(),
             name: name.into(),
-            role: role.into(),
             invited: false,
             banned: false,
             level: match role {

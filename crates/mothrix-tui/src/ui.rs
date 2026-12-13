@@ -3094,17 +3094,7 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
         if selected {
             style = style.bg(theme.selection_bg).fg(theme.selection_fg);
         }
-        // The role by its level where it is not a plain member's.
-        let role = match member.role.as_str() {
-            "" if member.level
-                > details
-                    .settings
-                    .level(crate::room_settings::Permission::UsersDefault) =>
-            {
-                details.settings.role_name(member.level)
-            }
-            role => role.to_owned(),
-        };
+        let role = details.settings.listed_role(member.level);
         let tag = match (member.banned, member.invited, role.is_empty()) {
             (true, _, _) => "banned".to_owned(),
             (_, true, true) => "invited".to_owned(),

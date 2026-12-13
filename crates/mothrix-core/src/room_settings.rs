@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::features::Features;
+use crate::{features::Features, model::Role};
 
 /// The level of a room's creator from room version 12 on: above anyone's.
 pub const CREATOR: i64 = i64::MAX;
@@ -289,6 +289,17 @@ impl RoomSettings {
             MODERATOR => "moderator".to_owned(),
             level if level == self.level(Permission::UsersDefault) => "member".to_owned(),
             level => format!("level {level}"),
+        }
+    }
+
+    /// A member's role as a list of members shows it beside their name,
+    /// in every front end: nothing for a plain member (no higher than
+    /// new members), else [`Self::role_name`] ("admin", "level 20").
+    pub fn listed_role(&self, level: i64) -> String {
+        if Role::of(level) == Role::Member && level <= self.level(Permission::UsersDefault) {
+            String::new()
+        } else {
+            self.role_name(level)
         }
     }
 
@@ -843,6 +854,17 @@ mod tests {
         let room = settings(ADMIN);
         assert_eq!(room.role_name(0), "member");
         assert_eq!(room.role_name(20), "level 20");
+        // Beside a member in the list: nothing for a plain one.
+        assert_eq!(room.listed_role(0), "");
+        assert_eq!(room.listed_role(-5), "");
+        assert_eq!(room.listed_role(20), "level 20");
+        assert_eq!(room.listed_role(50), "moderator");
+        assert_eq!(room.listed_role(75), "level 75");
+        assert_eq!(room.listed_role(CREATOR), "creator");
+        assert_eq!(Role::of(CREATOR), Role::Admin);
+        assert_eq!(Role::of(75), Role::Moderator);
+        assert_eq!(Role::of(20), Role::Member);
+        assert!(Role::Admin < Role::Moderator && Role::Moderator < Role::Member);
         assert_eq!(room.who(Permission::Send, 0), "everyone");
         assert_eq!(room.who(Permission::Kick, 50), "moderators and up");
         assert_eq!(room.who(Permission::Name, 100), "admins");

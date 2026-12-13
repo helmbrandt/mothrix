@@ -154,8 +154,7 @@ words!(RoomEntry {
 });
 words!(Latest { sender, text; own, ts_ms });
 words!(Member { name; user_id });
-// `role` is ours, made of the levels.
-words!(RoomMember { name; user_id, role, invited, banned, level });
+words!(RoomMember { name; user_id, invited, banned, level });
 // The alias is an address, but one people choose and read.
 words!(RoomDetails {
     name, topic, alias, members;

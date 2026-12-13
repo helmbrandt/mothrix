@@ -1196,7 +1196,6 @@
           "invited": false,
           "level": 0,
           "name": "Eve",
-          "role": "",
           "user_id": "@eve:example.org"
         }
       ],
@@ -1211,6 +1210,7 @@
             "role": true,
             "verify": false
           },
+          "listed": "admin",
           "role": "admin",
           "roles": [
             {
@@ -1242,6 +1242,7 @@
             "role": false,
             "verify": true
           },
+          "listed": "",
           "role": "member",
           "roles": [],
           "user_id": "@ben:example.org"
@@ -1256,6 +1257,7 @@
             "role": false,
             "verify": true
           },
+          "listed": "",
           "role": "member",
           "roles": [],
           "user_id": "@eve:example.org"
@@ -1302,7 +1304,6 @@
           "invited": false,
           "level": 100,
           "name": "Amy",
-          "role": "admin",
           "user_id": "@amy:example.org"
         },
         {
@@ -1310,7 +1311,6 @@
           "invited": false,
           "level": 0,
           "name": "Ben",
-          "role": "",
           "user_id": "@ben:example.org"
         }
       ],

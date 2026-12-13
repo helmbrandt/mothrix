@@ -1369,9 +1369,14 @@ words!(Admin { members, banned; settings });
 /// we may make them (none where we may not change it), the rest of what
 /// is offered ([`member::offered`]) and what is asked before it
 /// ([`member::questions`], by what it is asked before: `remove`, `ban`).
+/// `listed`: their role as the list of members shows it beside them,
+/// as the terminal does ([`RoomSettings::listed_role`]: nothing for a
+/// plain member); `role` names it also then ("member"), as the choices
+/// do.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MemberOffers {
     pub user_id: String,
+    pub listed: String,
     pub role: String,
     pub roles: Vec<RoleChoice>,
     pub can: member::Offered,
@@ -1379,7 +1384,7 @@ pub struct MemberOffers {
 }
 
 // The roles are ours, made of the levels.
-words!(MemberOffers { ask; user_id, role, roles, can });
+words!(MemberOffers { ask; user_id, listed, role, roles, can });
 
 impl View {
     /// For these accounts (in the config's order), with the config file's
@@ -1450,6 +1455,7 @@ impl View {
                 let can = member::offered(details, person, me, features);
                 MemberOffers {
                     user_id: person.user_id.clone(),
+                    listed: settings.listed_role(person.level),
                     role: settings.role_name(person.level),
                     roles: if can.role {
                         settings.roles(person.level, person.user_id == me)
@@ -4146,7 +4152,6 @@ mod tests {
             level,
             invited,
             banned,
-            ..RoomMember::default()
         };
         let levels = Permission::ALL
             .into_iter()
@@ -5076,7 +5081,6 @@ mod tests {
                         mothrix_core::model::RoomMember {
                             user_id: "@amy:example.org".into(),
                             name: "Amy".into(),
-                            role: "admin".into(),
                             level: 100,
                             ..Default::default()
                         },
@@ -5120,6 +5124,7 @@ mod tests {
                         // Ourselves: only a lower role.
                         MemberOffers {
                             user_id: "@amy:example.org".into(),
+                            listed: "admin".into(),
                             role: "admin".into(),
                             roles: vec![RoleChoice {
                                 level: 50,
@@ -5145,6 +5150,7 @@ mod tests {
                             };
                             MemberOffers {
                                 user_id: "@ben:example.org".into(),
+                                listed: String::new(),
                                 role: "member".into(),
                                 roles: Vec::new(),
                                 can,
@@ -5153,6 +5159,7 @@ mod tests {
                         },
                         MemberOffers {
                             user_id: "@eve:example.org".into(),
+                            listed: String::new(),
                             role: "member".into(),
                             roles: Vec::new(),
                             can: member::Offered {

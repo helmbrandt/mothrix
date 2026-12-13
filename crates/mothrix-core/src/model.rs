@@ -93,14 +93,44 @@ impl Notify {
 pub struct RoomMember {
     pub user_id: String,
     pub name: String,
-    /// "admin", "moderator" or empty.
-    pub role: String,
     /// Invited, not there yet.
     pub invited: bool,
     /// Banned: listed so that the ban can be lifted.
     pub banned: bool,
-    /// Their power level (`room_settings::CREATOR` for a creator).
+    /// Their power level (`room_settings::CREATOR` for a creator); their
+    /// role comes from it ([`RoomMember::role`]), its words from the
+    /// room's settings (`RoomSettings::listed_role`).
     pub level: i64,
+}
+
+impl RoomMember {
+    pub fn role(&self) -> Role {
+        Role::of(self.level)
+    }
+}
+
+/// A member's role, by their power level as Matrix clients split them;
+/// a list of members puts admins first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Role {
+    /// An admin or a creator.
+    Admin,
+    Moderator,
+    /// No role of their own (maybe a level above new members').
+    Member,
+}
+
+impl Role {
+    pub fn of(level: i64) -> Self {
+        use crate::room_settings::{ADMIN, MODERATOR};
+        if level >= ADMIN {
+            Self::Admin
+        } else if level >= MODERATOR {
+            Self::Moderator
+        } else {
+            Self::Member
+        }
+    }
 }
 
 /// What the room info dialog shows, and what we may do in the room.

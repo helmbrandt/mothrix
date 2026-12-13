@@ -124,7 +124,7 @@ function Member(props: { member: RoomMember; room: string; offers?: MemberOffers
           {props.member.invited ? " · invited" : ""}
         </Text>
       </View>
-      {props.member.role ? <Text class="text-[13px] text-muted-foreground">{props.member.role}</Text> : null}
+      {props.offers?.listed ? <Text class="text-[13px] text-muted-foreground">{props.offers.listed}</Text> : null}
     </View>
   );
 }

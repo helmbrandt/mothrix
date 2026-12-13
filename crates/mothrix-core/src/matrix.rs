@@ -23,7 +23,6 @@ use matrix_sdk::{
     encryption::{CrossSigningResetAuthType, recovery::RecoveryState},
     media::{MediaFormat, MediaRequestParameters},
     notification_settings::{NotificationSettings, RoomNotificationMode},
-    room::RoomMemberRole,
     room::edit::EditedContent,
     ruma::{
         EventId, MilliSecondsSinceUnixEpoch, MxcUri, OwnedEventId, OwnedMxcUri, OwnedRoomId,
@@ -1565,22 +1564,11 @@ async fn room_details(room: &Room) -> RoomDetails {
             levels: permission_levels(&levels),
         }
     };
-    let rank = |role: &str| match role {
-        "admin" => 0,
-        "moderator" => 1,
-        _ => 2,
-    };
     let mut members: Vec<RoomMember> = listed
         .iter()
         .map(|member| RoomMember {
             user_id: member.user_id().to_string(),
             name: member.name().to_owned(),
-            role: match member.suggested_role_for_power_level() {
-                RoomMemberRole::Creator | RoomMemberRole::Administrator => "admin",
-                RoomMemberRole::Moderator => "moderator",
-                RoomMemberRole::User => "",
-            }
-            .to_owned(),
             invited: *member.membership() == MembershipState::Invite,
             banned: *member.membership() == MembershipState::Ban,
             level: level_of(&levels, member.user_id()),
@@ -1590,7 +1578,7 @@ async fn room_details(room: &Room) -> RoomDetails {
         (
             member.banned,
             member.invited,
-            rank(&member.role),
+            member.role(),
             member.name.to_lowercase(),
         )
     });
