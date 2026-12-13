@@ -19,30 +19,33 @@ use mothrix_core::update::{
     self, Build, Program,
     watch::{self, Cannot, Known, News, Told},
 };
+use mothrix_ffi::cleaned::{Cleaned, shown};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
 use crate::lines;
 
-/// What the screens are told of a release.
+/// What the screens are told of a release. What GitHub, the network or
+/// the system said is in its words (the version, an error, what is
+/// said): `Cleaned`, as the View's events are.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Release {
     /// The newest release, newer than this one.
-    pub version: String,
-    /// Its page on GitHub.
+    pub version: Cleaned<String>,
+    /// Its page on GitHub (an address, opened, not shown).
     pub page: String,
     /// Whether this build may install it (a release build, with a file
     /// for this system).
     pub installable: bool,
     /// What installing is doing now, in words; none while it is not.
-    pub step: Option<String>,
+    pub step: Cleaned<Option<String>>,
     /// Why the last try failed.
-    pub error: Option<String>,
+    pub error: Cleaned<Option<String>>,
     /// Installed: it runs from the next start.
     pub installed: bool,
     /// What to tell now (in the status line), if anything: the screens
     /// say it as it is.
-    pub say: Option<String>,
+    pub say: Cleaned<Option<String>>,
 }
 
 impl Release {
@@ -136,21 +139,23 @@ pub fn start(tell: impl Fn(String) + Send + Sync + 'static) -> mpsc::UnboundedSe
 fn line(told: Told) -> Option<String> {
     let say = told.news.and_then(|news| said(news, &told.known));
     let Some(available) = &told.known.available else {
-        return say.map(|text| lines::Output::Notice { text }.json());
+        return say.map(|text| lines::Output::notice(text).json());
     };
     let known = &told.known;
     Some(
         Release {
-            version: available.version.clone(),
+            version: shown(available.version.clone()),
             page: available.page.clone(),
             installable: known.installable(),
-            step: known
-                .installing
-                .as_ref()
-                .map(|(version, step)| step.say(version)),
-            error: known.failed.clone(),
+            step: shown(
+                known
+                    .installing
+                    .as_ref()
+                    .map(|(version, step)| step.say(version)),
+            ),
+            error: shown(known.failed.clone()),
             installed: known.installed.is_some(),
-            say,
+            say: shown(say),
         }
         .json(),
     )
@@ -247,12 +252,30 @@ mod tests {
             failed: Some("disk full".into()),
             ..known
         };
-        let value = value(line(Told {
+        let not_updated = value(line(Told {
             known: failed,
             news: Some(News::Failed("disk full".into())),
         }));
-        assert_eq!(value["error"], "disk full");
-        assert_eq!(value["say"], "Not updated: disk full");
+        assert_eq!(not_updated["error"], "disk full");
+        assert_eq!(not_updated["say"], "Not updated: disk full");
+        // What the network said reaches the screens cleaned.
+        let said = |error: &str| {
+            let failed = Known {
+                available: Some(release(true)),
+                failed: Some(error.into()),
+                ..Known::new(Build::Release, true)
+            };
+            value(line(Told {
+                known: failed,
+                news: Some(News::NotLooked(error.into())),
+            }))
+        };
+        let hostile = said("no\u{202e} answer\u{1b}[2J");
+        assert_eq!(hostile["error"], "no answer[2J");
+        assert_eq!(
+            hostile["say"],
+            "Could not look for a new release: no answer[2J"
+        );
         // Nothing known: a notice, or nothing.
         let none = Known::new(Build::Development, true);
         let notice = line(Told {

@@ -411,7 +411,7 @@ fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
 /// The accounts for the screens: actions in on stdin, events out on stdout.
 fn engine() {
     let listener = Arc::new(Stdout(Mutex::new(std::io::stdout())));
-    let notice = |text: String| listener.on_event(lines::Output::Notice { text }.json());
+    let notice = |text: String| listener.on_event(lines::Output::notice(text).json());
     let mothrix = match Mothrix::desktop(listener.clone()) {
         Ok(mothrix) => mothrix,
         Err(error) => {

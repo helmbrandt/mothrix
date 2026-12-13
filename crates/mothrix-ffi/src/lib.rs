@@ -27,7 +27,7 @@ use mothrix_core::{
 use tokio::sync::mpsc;
 use view::{Action, Effect, View};
 
-mod cleaned;
+pub mod cleaned;
 mod rich;
 mod view;
 

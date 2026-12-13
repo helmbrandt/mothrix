@@ -9,6 +9,10 @@
 //! a web page's title, what a server said) is [`Cleaned`], and only
 //! [`shown`] makes one: a new field that forgets it does not compile.
 //!
+//! The desktop engine (`mothrix-gui`) words its own events (a notice,
+//! a release) with these too: what the network said reaches no screen
+//! uncleaned.
+//!
 //! What is cleaned of a value is its [`Words`]: each type says, field by
 //! field, which are words and which stay as they are (ids, room keys,
 //! addresses, numbers, our own labels). It names every field, so a field
@@ -40,7 +44,7 @@ pub struct Cleaned<T>(T);
 /// `value` with its words cleaned: control characters and what turns the
 /// direction of writing stay behind (`message::copyable`); lines and tabs
 /// are kept.
-pub(crate) fn shown<T: Words>(value: T) -> Cleaned<T> {
+pub fn shown<T: Words>(value: T) -> Cleaned<T> {
     Cleaned(value.cleaned())
 }
 
@@ -80,7 +84,7 @@ impl PartialEq<&str> for Cleaned<String> {
 }
 
 /// What carries words from outside.
-pub(crate) trait Words {
+pub trait Words {
     /// The value with its words cleaned, the rest as it was.
     fn cleaned(self) -> Self;
 }

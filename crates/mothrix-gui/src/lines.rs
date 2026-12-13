@@ -4,6 +4,7 @@
 // what it writes to stdout of its own (`Output`), besides the View's
 // events, which leave as `Mothrix` makes them.
 
+use mothrix_ffi::cleaned::{Cleaned, shown};
 use serde::{Deserialize, Serialize};
 
 /// A line from the screens.
@@ -149,18 +150,26 @@ pub fn parse(line: &str) -> Option<Input> {
 }
 
 /// What the engine writes to stdout itself, as the View's events are
-/// written (`{"type": …}`).
+/// written (`{"type": …}`). Words that may come from outside (an error
+/// of the network, of the system) are `Cleaned`, as the View's are.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Output {
     /// A line for the user.
-    Notice { text: String },
+    Notice { text: Cleaned<String> },
     /// Bring the window forward (its notification was clicked).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Raise,
 }
 
 impl Output {
+    /// A line for the user, its words cleaned.
+    pub fn notice(text: impl Into<String>) -> Self {
+        Self::Notice {
+            text: shown(text.into()),
+        }
+    }
+
     pub fn json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
     }
@@ -260,8 +269,14 @@ mod tests {
     fn the_engines_own_lines_are_events_too() {
         assert_eq!(Output::Raise.json(), r#"{"type":"raise"}"#);
         assert_eq!(
-            Output::Notice { text: "x".into() }.json(),
+            Output::notice("x").json(),
             r#"{"type":"notice","text":"x"}"#
+        );
+        // What the network said, with what would turn it around or drive
+        // what prints it: cleaned.
+        assert_eq!(
+            Output::notice("no\u{202e} answer\u{1b}[2J").json(),
+            r#"{"type":"notice","text":"no answer[2J"}"#
         );
     }
 }
