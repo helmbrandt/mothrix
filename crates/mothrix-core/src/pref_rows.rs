@@ -170,7 +170,7 @@ pub const DEFS: &[Def] = &[
     def(
         "link_previews",
         "Link previews",
-        Some("Your server fetches the pages, so it learns the links (also from encrypted rooms)."),
+        Some("Your server fetches the pages, so it learns the links. Never in encrypted rooms."),
         MESSAGES,
         EVERYWHERE,
     ),

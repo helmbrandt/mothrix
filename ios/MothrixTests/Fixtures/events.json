@@ -923,7 +923,7 @@
         "key": "link_previews",
         "kind": "switch",
         "label": "Link previews",
-        "note": "Your server fetches the pages, so it learns the links (also from encrypted rooms).",
+        "note": "Your server fetches the pages, so it learns the links. Never in encrypted rooms.",
         "on": false,
         "value": "off"
       },

@@ -57,7 +57,7 @@ test("every row Rust sends is listed, in its words", async () => {
     await app.waitFor(`text:${row.label}`);
   }
   // A note is said with its row.
-  await app.waitFor("text:Your server fetches the pages, so it learns the links (also from encrypted rooms).");
+  await app.waitFor("text:Your server fetches the pages, so it learns the links. Never in encrypted rooms.");
 });
 
 test("a choice goes to Rust as the row's key and the choice's value", async () => {

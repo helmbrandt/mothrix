@@ -92,7 +92,8 @@ pub struct Prefs {
     #[serde(default)]
     pub read_receipts_count: bool,
     /// Ask the homeserver what is behind links in messages (default off:
-    /// the server learns the addresses, also from encrypted rooms).
+    /// the server fetches the pages and so learns the links). Never asked
+    /// in encrypted rooms.
     #[serde(default)]
     pub link_previews: bool,
     /// Dictionaries to check spelling with, like ["de_DE", "en_US"].
