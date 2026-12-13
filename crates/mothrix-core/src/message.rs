@@ -427,29 +427,54 @@ pub fn typing_line(names: &[String]) -> Option<String> {
     }
 }
 
+/// The most of a message that is shown in one line: a list's line and
+/// a notification show less, and a message may be as long as an event.
+pub const ONE_LINE_CHARS: usize = 300;
+
 /// A message's words in one line, as a list or a notification shows
 /// them: without the quote a reply carries, without Markdown's marks and
-/// a code block's fences, its lines joined by spaces.
+/// a code block's fences, its lines joined by spaces, and no more than
+/// [`ONE_LINE_CHARS`] of them (then with "…").
 pub fn one_line(body: &str) -> String {
+    one_line_within(body, ONE_LINE_CHARS)
+}
+
+/// [`one_line`], of at most `chars` chars (and "…" where more was said).
+pub fn one_line_within(body: &str, chars: usize) -> String {
     let body = crate::convert::reply_fallback(body).map_or(body, |fallback| fallback.rest);
-    let mut lines = Vec::new();
-    for line in body.lines() {
-        let line = line.trim();
+    let mut line = String::new();
+    // One more than is shown says that there was more.
+    let mut left = chars + 1;
+    for words in body.lines() {
+        let words = words.trim();
         // A fence, with the language it may name.
-        if line.starts_with("```") {
+        if words.starts_with("```") {
             continue;
         }
-        let line = line.trim_start_matches('#').trim_start();
-        let shown: String = crate::inline::parse_links(line)
+        let words = words.trim_start_matches('#').trim_start();
+        let shown: String = crate::inline::parse_links(words)
             .0
             .into_iter()
             .map(|(c, _)| c)
             .collect();
-        if !shown.trim().is_empty() {
-            lines.push(shown.trim().to_owned());
+        let shown = shown.trim();
+        if shown.is_empty() {
+            continue;
+        }
+        let between = if line.is_empty() { "" } else { " " };
+        for c in between.chars().chain(shown.chars()).take(left) {
+            line.push(c);
+            left -= 1;
+        }
+        if left == 0 {
+            break;
         }
     }
-    lines.join(" ")
+    if left == 0 {
+        line.pop();
+        line.push('…');
+    }
+    line
 }
 
 #[cfg(test)]
@@ -611,6 +636,21 @@ mod tests {
             ..text("@amy", 2)
         };
         assert_eq!(continues(&[text("@amy", 1), reply], true), [false, true]);
+    }
+
+    #[test]
+    fn a_long_message_in_one_line_is_cut() {
+        let long = one_line(&"word ".repeat(100_000));
+        assert_eq!(long.chars().count(), ONE_LINE_CHARS + 1);
+        assert!(long.ends_with('…'));
+        // By chars, not bytes, and many lines count like one.
+        let long = one_line(&"äö\n".repeat(100_000));
+        assert_eq!(long.chars().count(), ONE_LINE_CHARS + 1);
+        assert!(long.starts_with("äö äö äö"));
+        let exact = "x".repeat(ONE_LINE_CHARS);
+        assert_eq!(one_line(&exact), exact);
+        assert_eq!(one_line_within("👍🏽 and more", 4), "👍🏽 a…");
+        assert_eq!(one_line_within("👍", 4), "👍");
     }
 
     #[test]

@@ -305,6 +305,25 @@ pub(super) async fn open_media(
     }
 }
 
+/// An attachment is downloaded whole into memory before it is saved:
+/// one that says it is larger than [`MAX_ATTACHMENT_BYTES`] is refused,
+/// with the reason. (What it says of its size is its sender's word; one
+/// that says nothing, or less than it is, is downloaded as it is.)
+///
+/// [`MAX_ATTACHMENT_BYTES`]: crate::room_watch::MAX_ATTACHMENT_BYTES
+fn not_too_large(declared: Option<u64>) -> Result<()> {
+    const MB: u64 = 1 << 20;
+    let most = crate::room_watch::MAX_ATTACHMENT_BYTES;
+    match declared {
+        Some(size) if size > most => bail!(
+            "this attachment is too large to open here ({} MB; mothrix opens up to {} MB)",
+            size / MB,
+            most / MB
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// Download an attachment and open it. Returns where it was saved, and
 /// whether it is being played here (audio, with mpv) rather than handed
 /// to the desktop.
@@ -328,6 +347,14 @@ async fn download_and_open(
         MessageType::Video(content) => (content.source.clone(), content.filename().to_owned()),
         _ => bail!("this message has no attachment"),
     };
+    let declared = match message.msgtype() {
+        MessageType::Image(content) => content.info.as_ref().and_then(|info| info.size),
+        MessageType::File(content) => content.info.as_ref().and_then(|info| info.size),
+        MessageType::Audio(content) => content.info.as_ref().and_then(|info| info.size),
+        MessageType::Video(content) => content.info.as_ref().and_then(|info| info.size),
+        _ => None,
+    };
+    not_too_large(declared.map(u64::from))?;
 
     let bytes = client
         .media()
@@ -376,6 +403,20 @@ async fn download_and_open(
 #[cfg(test)]
 mod tests {
     use super::safe_file_name;
+
+    #[test]
+    fn an_attachment_that_says_it_is_huge_is_not_opened() {
+        use super::not_too_large;
+        let most = crate::room_watch::MAX_ATTACHMENT_BYTES;
+        assert!(not_too_large(None).is_ok());
+        assert!(not_too_large(Some(20_000_000)).is_ok());
+        assert!(not_too_large(Some(most)).is_ok());
+        let error = not_too_large(Some(5 * most)).unwrap_err().to_string();
+        assert!(
+            error.contains("5120 MB") && error.contains("up to 1024 MB"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn only_harmless_kinds_of_file_are_opened_and_under_a_name_that_fits() {

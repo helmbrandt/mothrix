@@ -12,8 +12,10 @@
 //! with `/` is a command (`/name argument`), except `/me words`, a
 //! message that says what one does (an emote), and `//…`, a message
 //! that begins with a slash (the first one is taken off). A message
-//! being edited is text, whatever it starts with, but `/me` makes it an
-//! emote there too.
+//! being edited is never a command, whatever it starts with, but `/me`
+//! makes it an emote and `//` loses its first slash there too: the box
+//! is filled with the message as it would be typed ([`as_typed`]), and
+//! so it comes back as it was.
 
 /// What the message box's text is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +36,8 @@ impl Composed {
         read(text, false).0
     }
 
-    /// The text of a message being edited.
+    /// The text of a message being edited, where the box was filled
+    /// with [`as_typed`]: a message always, never a command.
     pub fn edited(text: &str) -> Self {
         read(text, true).0
     }
@@ -91,7 +94,9 @@ pub fn command_typed(text: &str) -> Option<(&str, Option<&str>)> {
 
 /// A message's text as it would be typed into the box to go out again
 /// as it was: `/me` in front of an emote, a second slash in front of a
-/// message that begins with one. For a message that is given back.
+/// message that begins with one. For a message that is given back, and
+/// for one put into the box to be edited ([`Composed::edited`] reads
+/// it back as it was).
 pub fn as_typed(text: &str, emote: bool) -> String {
     match (emote, text.starts_with('/')) {
         (true, _) => format!("/me {text}"),
@@ -121,12 +126,15 @@ fn read(text: &str, editing: bool) -> (Composed, Option<usize>) {
         let words = words.trim_start();
         return (message(words, true), from(words));
     }
-    if editing {
-        return (message(trimmed, false), from(trimmed));
-    }
+    // Also in a message being edited: the box is filled with the
+    // message as it would be typed ([`as_typed`]), which puts a slash
+    // in front of one that begins with one.
     if trimmed.starts_with("//") {
         let rest = &trimmed[1..];
         return (message(rest, false), from(rest));
+    }
+    if editing {
+        return (message(trimmed, false), from(trimmed));
     }
     match trimmed.strip_prefix('/') {
         Some(command) => {
@@ -212,19 +220,42 @@ mod tests {
     }
 
     #[test]
-    fn a_message_being_edited_is_text_whatever_it_starts_with_but_me() {
+    fn a_message_being_edited_is_never_a_command() {
         let table = [
             (
                 "/recover is a command",
                 message("/recover is a command", false),
             ),
-            ("//x", message("//x", false)),
+            ("/", message("/", false)),
+            ("//x", message("/x", false)),
+            ("//me waves", message("/me waves", false)),
             ("/me waves", message("waves", true)),
             ("  fixed ", message("fixed", false)),
             (" ", Composed::Nothing),
         ];
         for (typed, composed) in table {
             assert_eq!(Composed::edited(typed), composed, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_message_put_into_the_box_to_be_edited_comes_back_as_it_was() {
+        let table = [
+            ("waves", true),
+            ("/me waves", true),
+            ("hello", false),
+            ("/me waves", false),
+            ("/recover is a command", false),
+            ("/", false),
+            ("//x", false),
+            ("///", false),
+        ];
+        for (text, emote) in table {
+            assert_eq!(
+                Composed::edited(&as_typed(text, emote)),
+                message(text, emote),
+                "{text:?} {emote}"
+            );
         }
     }
 

@@ -163,6 +163,29 @@ pub fn sweep(dir: &Path, age: std::time::Duration) {
     }
 }
 
+/// How long an opened attachment or a pasted picture stays.
+const KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Close the folders with drafts and opened attachments to other users
+/// of this computer (older versions made them open), and delete the
+/// attachments opened and the pictures pasted more than a day ago: they
+/// lie there decrypted, and nothing else deletes them. For every
+/// program that opens attachments, at its start.
+pub fn keep_private() {
+    keep_private_in(data().as_deref(), cache().as_deref());
+}
+
+fn keep_private_in(data: Option<&Path>, cache: Option<&Path>) {
+    if let Some(data) = data {
+        let _ = private_dir(data);
+    }
+    if let Some(cache) = cache {
+        let _ = private_dir(cache);
+        sweep(&cache.join("media"), KEPT);
+        sweep(&cache.join("pasted"), KEPT);
+    }
+}
+
 /// Where a file an app hands over waits until it is sent: a copy made
 /// for sending, of what may be meant for an encrypted room.
 pub fn uploads() -> PathBuf {
@@ -218,6 +241,51 @@ mod tests {
         assert!(file.exists(), "new files stay");
         sweep(&dir, std::time::Duration::ZERO);
         assert!(!file.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn attachments_opened_more_than_a_day_ago_go_and_the_folders_are_closed() {
+        let dir = std::env::temp_dir().join(format!("mothrix-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (data, cache) = (dir.join("data"), dir.join("cache"));
+        let long_ago = std::time::SystemTime::now() - KEPT - std::time::Duration::from_secs(60);
+        let file = |folder: &str, name: &str, old: bool| {
+            let path = cache.join(folder).join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"decrypted").unwrap();
+            if old {
+                let file = std::fs::File::options().write(true).open(&path).unwrap();
+                file.set_modified(long_ago).unwrap();
+            }
+            path
+        };
+        let gone = [
+            file("media", "old.pdf", true),
+            file("pasted", "old.png", true),
+        ];
+        let kept = [
+            file("media", "new.pdf", false),
+            file("pasted", "new.png", false),
+            // Not an attachment: a copy that waits to be sent.
+            file("uploads", "old.png", true),
+        ];
+        keep_private_in(Some(&data), Some(&cache));
+        for path in &gone {
+            assert!(!path.exists(), "{path:?}");
+        }
+        for path in &kept {
+            assert!(path.exists(), "{path:?}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&data), 0o700);
+            assert_eq!(mode(&cache), 0o700);
+        }
+        // Folders that are not there are nothing to do.
+        keep_private_in(None, Some(&dir.join("nowhere")));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

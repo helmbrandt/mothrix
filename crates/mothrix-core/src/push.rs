@@ -34,7 +34,7 @@ use matrix_sdk_ui::notification_client::{
 };
 use serde_json::json;
 
-use crate::message::one_line;
+use crate::message::{one_line, one_line_within};
 
 /// Where pushes for one device go.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,7 +175,13 @@ pub async fn notification(
         return Ok(None);
     };
     let sender = (item.sender_display_name.as_deref())
-        .map(crate::convert::as_a_name)
+        .map(|name| {
+            crate::convert::shown_name(
+                name,
+                item.event.sender().as_str(),
+                item.is_sender_name_ambiguous,
+            )
+        })
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| item.event.sender().localpart().to_owned());
     let body = match &item.event {
@@ -192,6 +198,10 @@ pub async fn notification(
         invitation: matches!(item.event, NotificationEvent::Invite(_)),
     }))
 }
+
+/// The most of a reaction that a notification shows: an emoji, with
+/// what modifies it, or a short word.
+const REACTION_CHARS: usize = 32;
 
 /// A message as one line of a notification.
 fn describe(event: &AnySyncTimelineEvent) -> String {
@@ -213,7 +223,9 @@ fn describe(event: &AnySyncTimelineEvent) -> String {
             }
         }
         AnySyncMessageLikeEvent::Reaction(SyncMessageLikeEvent::Original(reaction)) => {
-            format!("reacted {}", reaction.content.relates_to.key)
+            // Any text can be sent as a reaction's key.
+            let key = one_line_within(&reaction.content.relates_to.key, REACTION_CHARS);
+            format!("reacted {key}")
         }
         AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(poll)) => {
             format!(
@@ -291,6 +303,27 @@ mod tests {
             "msgtype": "m.file", "body": "Notes\nfor **today**", "url": "mxc://x.org/a",
         }));
         assert_eq!(file, "sent a file: Notes for today");
+    }
+
+    #[test]
+    fn a_reaction_is_a_short_line_whatever_was_sent_as_one() {
+        let reacted = |key: &str| {
+            let event = serde_json::json!({
+                "type": "m.reaction", "event_id": "$2", "sender": "@amy:example.org",
+                "origin_server_ts": 1,
+                "content": {"m.relates_to": {
+                    "rel_type": "m.annotation", "event_id": "$1", "key": key,
+                }},
+            });
+            describe(&serde_json::from_value(event).unwrap())
+        };
+        assert_eq!(reacted("👍"), "reacted 👍");
+        assert_eq!(
+            reacted("yes\nYou have a new message"),
+            "reacted yes You have a new message"
+        );
+        let long = reacted(&"x".repeat(5000));
+        assert_eq!(long.chars().count(), "reacted ".len() + REACTION_CHARS + 1);
     }
 
     #[test]

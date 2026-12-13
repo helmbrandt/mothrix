@@ -10,7 +10,7 @@ use matrix_sdk::ruma::{
 };
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EmbeddedEvent, EventSendState, MembershipChange, MsgLikeKind,
-    PollState, TimelineDetails, TimelineItem, TimelineItemContent, VirtualTimelineItem,
+    PollState, Profile, TimelineDetails, TimelineItem, TimelineItemContent, VirtualTimelineItem,
 };
 
 use crate::{
@@ -18,7 +18,8 @@ use crate::{
     stable_polls::StablePoll,
 };
 
-/// Known display names by user id (room members and timeline senders).
+/// Known display names by user id (room members and timeline senders),
+/// each as it is shown ([`shown_name`]).
 pub type Names = HashMap<String, String>;
 
 /// The part of `@local:server` people recognise when no display name is known.
@@ -35,8 +36,30 @@ pub fn name_for(user_id: &str, names: &Names) -> String {
     names
         .get(user_id)
         .filter(|name| !name.is_empty())
-        .map(|name| as_a_name(name))
+        .cloned()
         .unwrap_or_else(|| localpart(user_id))
+}
+
+/// A person's display name as it is shown for `user_id`: one short line
+/// ([`as_a_name`]), and where others in the room go by the same name
+/// (`ambiguous`, as the SDK says of a member), the id behind it, which
+/// nobody else can have: "Amy (@amy:example.org)". Anyone can take
+/// another's name; without this the two look alike. Empty where there
+/// is no name.
+pub fn shown_name(name: &str, user_id: &str, ambiguous: bool) -> String {
+    let name = as_a_name(name);
+    if ambiguous && !name.is_empty() {
+        format!("{name} ({})", as_a_name(user_id))
+    } else {
+        name
+    }
+}
+
+/// The name a member's profile gives `user_id`, as it is shown; none
+/// where it has none.
+fn profile_name(profile: &Profile, user_id: &str) -> Option<String> {
+    let name = profile.display_name.as_deref()?;
+    Some(shown_name(name, user_id, profile.display_name_ambiguous)).filter(|name| !name.is_empty())
 }
 
 /// The most of a display name that is shown.
@@ -61,12 +84,9 @@ pub fn as_a_name(name: &str) -> String {
 fn embedded_summary(event: &EmbeddedEvent, names: &Names) -> (String, String) {
     let sender = event.sender.to_string();
     let name = match &event.sender_profile {
-        TimelineDetails::Ready(profile) => profile
-            .display_name
-            .as_deref()
-            .map(as_a_name)
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| name_for(&sender, names)),
+        TimelineDetails::Ready(profile) => {
+            profile_name(profile, &sender).unwrap_or_else(|| name_for(&sender, names))
+        }
         _ => name_for(&sender, names),
     };
     let snippet = match &event.content {
@@ -260,12 +280,9 @@ pub fn convert(
 
     let sender_id = event.sender().to_string();
     let sender_name = match event.sender_profile() {
-        TimelineDetails::Ready(profile) => profile
-            .display_name
-            .as_deref()
-            .map(as_a_name)
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| name_for(&sender_id, names)),
+        TimelineDetails::Ready(profile) => {
+            profile_name(profile, &sender_id).unwrap_or_else(|| name_for(&sender_id, names))
+        }
         _ => name_for(&sender_id, names),
     };
 
@@ -726,6 +743,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_name_others_in_the_room_have_too_is_shown_with_its_id() {
+        assert_eq!(shown_name("Amy", "@amy:x.test", false), "Amy");
+        assert_eq!(shown_name("Amy", "@amy:x.test", true), "Amy (@amy:x.test)");
+        // The id is not cut off by a long name, and no name is no name.
+        let long = shown_name(&"x".repeat(5000), "@amy:x.test", true);
+        assert!(long.ends_with("… (@amy:x.test)"), "{long}");
+        assert_eq!(shown_name(" \n ", "@amy:x.test", true), "");
+        // As the names learned from the members are kept: shown as they are.
+        let names: Names = [("@amy:x.test".to_owned(), long.clone())].into();
+        assert_eq!(name_for("@amy:x.test", &names), long);
+        assert_eq!(name_for("@ben:x.test", &names), "ben");
+    }
 
     #[test]
     fn a_name_of_many_lines_or_chars_is_one_short_line() {

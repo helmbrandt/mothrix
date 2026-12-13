@@ -2,7 +2,8 @@
 
 //! The watcher of releases, for both programs that update themselves (the
 //! terminal client and the desktop GUI's engine): when to look (a little
-//! after the start, then once a day by the clock on the wall, while the
+//! after the start, then once a day by the clock on the wall, an hour
+//! after a look that failed, while the
 //! `updates` preference wants it and the build may: [`Build`]), what is
 //! known (the newest release seen, told once), one install at a time,
 //! and a look again right before installing.
@@ -30,6 +31,10 @@ use super::{Available, Build, Http, Installed, Program, Step, VerifyingKey};
 pub const START: Duration = Duration::from_secs(10);
 /// Then one look a day, by the clock on the wall.
 pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// After a look that failed (no network, a server that says to wait)
+/// the next comes this soon: a day later the computer may be off again
+/// at that hour, and so for weeks.
+pub const RETRY: Duration = Duration::from_secs(60 * 60);
 /// How often the clock on the wall is read: a timer stands still while
 /// the machine sleeps, so a day of timer can be days on the wall.
 pub const POLL: Duration = Duration::from_secs(15 * 60);
@@ -187,7 +192,7 @@ impl Watch {
         asked: bool,
     ) -> Option<Next> {
         if !asked {
-            self.next = now + DAY;
+            self.next = now + if found.is_ok() { DAY } else { RETRY };
         }
         match found {
             Ok(Some(available)) => {
@@ -514,6 +519,32 @@ mod tests {
         assert!(watch.due(first + DAY, || true));
         // The clock set back by days: a look at once, as nothing says when.
         assert!(watch.due(first - 2 * DAY, || true));
+    }
+
+    #[test]
+    fn a_look_that_failed_is_made_again_in_an_hour_not_in_a_day() {
+        let mut watch = Watch::new(Build::Release, true, t0());
+        let first = t0() + START;
+        assert!(
+            watch
+                .looked(first, Err(anyhow!("no network")), false)
+                .is_none()
+        );
+        assert!(!watch.due(first + RETRY - Duration::from_secs(1), || true));
+        assert!(watch.due(first + RETRY, || true));
+        // And again while it fails; a day after one that worked.
+        let second = first + RETRY;
+        watch.looked(second, Err(anyhow!("no network")), false);
+        assert!(watch.due(second + RETRY, || true));
+        watch.looked(second + RETRY, Ok(None), false);
+        assert!(!watch.due(second + 2 * RETRY, || true));
+        assert!(watch.due(second + RETRY + DAY, || true));
+        // A look that was asked for, failed or not, leaves the next as it was.
+        watch.looked(second + RETRY + DAY, Ok(None), false);
+        let asked = second + RETRY + DAY + RETRY;
+        watch.looked(asked, Err(anyhow!("no network")), true);
+        assert!(!watch.due(asked + RETRY, || true));
+        assert!(watch.due(second + RETRY + 2 * DAY, || true));
     }
 
     #[test]

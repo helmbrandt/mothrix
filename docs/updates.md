@@ -3,7 +3,8 @@
 The release files from GitHub (the Linux binary and the Windows `.exe`)
 look for a newer release 10 seconds after starting and then once a day,
 through the proxy setting. The day is the clock on the wall's: a laptop
-that slept through it looks within a quarter of an hour of waking. The
+that slept through it looks within a quarter of an hour of waking. A
+look that failed (no network) is made again an hour later. The
 settings (`Alt+S`, **Updates**, or `updates = false` in `config.toml`)
 turn that off; turned on again, a look that was due meanwhile comes
 within a quarter of an hour. When there is one, the

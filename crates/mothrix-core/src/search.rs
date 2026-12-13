@@ -316,7 +316,17 @@ pub async fn search(
                 && let Some(room) = client.get_room(&room_id)
                 && let Ok(Some(member)) = room.get_member_no_sync(&user_id).await
             {
-                name = member.name().to_owned();
+                // As a message's sender is shown: one short line, with
+                // the id where others in the room have the same name.
+                name = match member.display_name() {
+                    Some(given) => {
+                        crate::convert::shown_name(given, &hit.sender, member.name_ambiguous())
+                    }
+                    None => String::new(),
+                };
+                if name.is_empty() {
+                    name = crate::convert::localpart(&hit.sender);
+                }
             }
             sender_names.insert(key.clone(), name);
         }

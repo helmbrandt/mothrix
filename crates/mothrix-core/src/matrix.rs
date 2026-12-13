@@ -1210,7 +1210,7 @@ async fn latest_of(room: &Room) -> Option<Latest> {
         TimelineDetails::Ready(profile) => profile
             .display_name
             .as_deref()
-            .map(convert::as_a_name)
+            .map(|name| convert::shown_name(name, sender.as_str(), profile.display_name_ambiguous))
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| sender.localpart().to_owned()),
         // A profile that is not there yet: the name part of the id.
@@ -1244,6 +1244,17 @@ async fn latest_of(room: &Room) -> Option<Latest> {
         LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => None,
     }
 }
+
+/// How long the fetching of one avatar may take: a small picture the
+/// server makes.
+const AVATAR_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long the fetching of one picture for the conversation may take
+/// (at most [`crate::room_watch::MAX_PREVIEW_BYTES`], which a slow line
+/// brings in this time). What a message says of its picture's size is
+/// its sender's word, and the SDK reads an answer whole: without this a
+/// file of any size would be read to its end.
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Avatars fetched at once: a long room list asks for many.
 static AVATAR_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
@@ -1279,10 +1290,13 @@ async fn fetch_avatar(client: &Client, url: &MxcUri) -> Option<Vec<u8>> {
     // Only the small picture the server makes: the whole file is as
     // large as whoever set it liked, and a stranger's invitation is
     // enough to have it asked for.
-    let bytes = client
-        .media()
-        .get_media_content(&thumbnail, true)
+    // The SDK reads an answer whole, however long it is: the time it
+    // may take is the bound there is.
+    let media = client.media();
+    let fetch = media.get_media_content(&thumbnail, true);
+    let bytes = tokio::time::timeout(AVATAR_TIMEOUT, fetch)
         .await
+        .ok()?
         .ok()?;
     if bytes.len() as u64 > crate::room_watch::MAX_PREVIEW_BYTES {
         return None;
@@ -1291,6 +1305,32 @@ async fn fetch_avatar(client: &Client, url: &MxcUri) -> Option<Vec<u8>> {
         .await
         .ok()
         .flatten()
+}
+
+/// The most of a room's topic that goes with the room list: it is sent
+/// with every room each time the list changes, and a topic is as long
+/// as whoever set it liked.
+const LISTED_TOPIC_CHARS: usize = 1000;
+
+/// A room's topic as the room list carries it: its lines as they are,
+/// cut after [`LISTED_TOPIC_CHARS`] (the room's info has all of it).
+fn listed_topic(topic: &str) -> String {
+    match topic.char_indices().nth(LISTED_TOPIC_CHARS) {
+        Some((end, _)) => format!("{}…", &topic[..end]),
+        None => topic.to_owned(),
+    }
+}
+
+/// What is to be sent of `now`, the room list as it is: all of it where
+/// it differs from what was sent last (`told`, none before the first),
+/// nothing where it is the same. The list is looked at every few
+/// seconds, and mostly nothing has changed.
+fn news_of<T: PartialEq + Clone>(told: &mut Option<T>, now: T) -> Option<T> {
+    if told.as_ref() == Some(&now) {
+        return None;
+    }
+    *told = Some(now.clone());
+    Some(now)
 }
 
 async fn room_entry(room: &Room) -> RoomEntry<String> {
@@ -1318,7 +1358,7 @@ async fn room_entry(room: &Room) -> RoomEntry<String> {
         } else {
             name
         },
-        topic: room.topic().unwrap_or_default(),
+        topic: listed_topic(&room.topic().unwrap_or_default()),
         is_dm: room.is_direct().await.unwrap_or(false),
         is_space: room.is_space(),
         space: String::new(),
@@ -1499,6 +1539,8 @@ async fn run(
     let mut gate = EmptyListGate::default();
     // The rooms whose newest message the SDK keeps (see `publish_rooms`).
     let mut listening = HashSet::new();
+    // The room list as it was sent last: it is sent when it differs.
+    let mut told = None;
     // Ended by the UI (Ok) or by a stream of the sync; either way the
     // sync is stopped and the open room's task ends with the session.
     let ended = loop {
@@ -1509,7 +1551,7 @@ async fn run(
                     diff.apply(&mut rooms);
                 }
                 if gate.show(rooms.is_empty(), Instant::now()) {
-                    publish_rooms(&rooms, &notifications, &mut listening, &tx).await;
+                    publish_rooms(&rooms, &notifications, &mut listening, &mut told, &tx).await;
                 }
             }
             _ = refresh.tick() => {
@@ -1518,7 +1560,7 @@ async fn run(
                     continue;
                 }
                 if gate.show(rooms.is_empty(), Instant::now()) {
-                    publish_rooms(&rooms, &notifications, &mut listening, &tx).await;
+                    publish_rooms(&rooms, &notifications, &mut listening, &mut told, &tx).await;
                 }
                 let now = match client.encryption().get_own_device().await {
                     // Signed by our own identity, i.e. trusted by our other
@@ -1840,7 +1882,7 @@ async fn room_details(room: &Room) -> RoomDetails<String> {
         .iter()
         .map(|member| RoomMember {
             user_id: member.user_id().to_string(),
-            name: member.name().to_owned(),
+            name: convert::as_a_name(member.name()),
             invited: *member.membership() == MembershipState::Invite,
             banned: *member.membership() == MembershipState::Ban,
             level: level_of(&levels, member.user_id()),
@@ -1965,10 +2007,13 @@ impl EmptyListGate {
     }
 }
 
+/// Send the room list as it is now, where it is not what was sent last
+/// (`told`).
 async fn publish_rooms<R>(
     rooms: &Vector<R>,
     notifications: &NotificationSettings,
     listening: &mut HashSet<OwnedRoomId>,
+    told: &mut Option<Vec<RoomEntry<String>>>,
     tx: &mpsc::UnboundedSender<Update<String>>,
 ) where
     R: std::ops::Deref<Target = Room> + Clone,
@@ -2020,7 +2065,10 @@ async fn publish_rooms<R>(
             entry.space = section.clone();
         }
     }
-    let _ = tx.send(Update::Rooms(out));
+    // Whoever takes the updates keeps the list it was sent.
+    if let Some(rooms) = news_of(told, out) {
+        let _ = tx.send(Update::Rooms(rooms));
+    }
 }
 
 /// What the backend of one account keeps while it runs.
@@ -3935,6 +3983,9 @@ async fn timeline_loop(
     // they are loaded.
     let mut missed = HashSet::new();
     let downloads = Arc::new(tokio::sync::Semaphore::new(3));
+    // Closed when this loop ends: what waits to try something again for
+    // the room (a picture) then gives up.
+    let (following, _followed) = mpsc::channel::<()>(1);
     let (members_loaded_tx, mut members_loaded) = mpsc::unbounded_channel::<()>();
 
     // Load the member list so senders and poll voters show their display
@@ -3953,7 +4004,7 @@ async fn timeline_loop(
                     .iter()
                     .map(|member| Member {
                         user_id: member.user_id().to_string(),
-                        name: member.name().to_owned(),
+                        name: convert::as_a_name(member.name()),
                     })
                     .collect();
                 let _ = tx.send(Update::Members {
@@ -4020,6 +4071,7 @@ async fn timeline_loop(
                         Arc::clone(&downloads),
                         tx.clone(),
                         paused.clone(),
+                        following.clone(),
                     ));
                 }
             }
@@ -4665,6 +4717,23 @@ impl PollPages {
 /// A poll's answers as read from the server, all of them.
 type PollLoaded = (String, Vec<Value>);
 
+/// What came of asking for a picture once.
+enum Fetched {
+    Preview(crate::model::Preview),
+    /// Nothing to show, and asking again would bring nothing else: it
+    /// is too large, no picture, or gone from the server.
+    Nothing,
+    /// It could not be fetched (no network, a server that says to
+    /// wait, one that took too long).
+    Failed,
+}
+
+/// Fetch a picture of the conversation and send it made small. One that
+/// could not be fetched is asked for again after a pause
+/// ([`picture_retry_after`]), until it came, it was tried often enough
+/// or the room is no longer followed (`following` is closed then): a
+/// picture that failed once while the network was away stayed empty
+/// until the room was opened again.
 async fn fetch_preview(
     client: Client,
     source: PictureSource,
@@ -4672,30 +4741,82 @@ async fn fetch_preview(
     downloads: Arc<tokio::sync::Semaphore>,
     tx: mpsc::UnboundedSender<Update<String>>,
     mut paused: tokio::sync::watch::Receiver<bool>,
+    following: mpsc::Sender<()>,
 ) {
-    let Ok(_permit) = downloads.acquire().await else {
-        return;
-    };
-    // Not into the store (its media cache) while paused.
-    if !resumed(&mut paused).await {
-        return;
+    let mut tries = 0;
+    loop {
+        // Not into the store (its media cache) while paused.
+        if !resumed(&mut paused).await {
+            return;
+        }
+        let fetched = {
+            // Held while fetching only, not while waiting to try again.
+            let Ok(_permit) = downloads.acquire().await else {
+                return;
+            };
+            fetch_preview_once(&client, &source).await
+        };
+        match fetched {
+            Fetched::Preview(preview) => {
+                let _ = tx.send(Update::Preview { event_id, preview });
+                return;
+            }
+            Fetched::Nothing => return,
+            Fetched::Failed => {}
+        }
+        tries += 1;
+        let Some(pause) = picture_retry_after(tries) else {
+            return;
+        };
+        tokio::select! {
+            () = tokio::time::sleep(pause) => {}
+            () = following.closed() => return,
+        }
     }
-    // The small version first; the picture where that does not show.
+}
+
+/// How often a picture is asked for before it stays empty: one that is
+/// gone for good, on a server that does not say so, is not asked for
+/// for ever.
+const PICTURE_TRIES: usize = 4;
+
+/// How long to wait before a picture is asked for once more, after
+/// `tries` times that failed; none when that was often enough.
+fn picture_retry_after(tries: usize) -> Option<Duration> {
+    (1..PICTURE_TRIES)
+        .contains(&tries)
+        .then(|| poll_retry_after(tries - 1))
+}
+
+/// Ask for a picture once: its small version first, the picture itself
+/// where that does not show.
+async fn fetch_preview_once(client: &Client, source: &PictureSource) -> Fetched {
+    use matrix_sdk::ruma::api::error::ErrorKind;
     let full_too_big = source
         .full_size
         .is_some_and(|size| size > crate::room_watch::MAX_PREVIEW_BYTES);
-    let sources = source
-        .small
-        .map(|(small, _)| small)
-        .into_iter()
-        .chain((!full_too_big).then_some(source.full));
+    let sources = (source.small.iter().map(|(small, _)| small))
+        .chain((!full_too_big).then_some(&source.full));
+    let mut failed = false;
     for source in sources {
         let request = MediaRequestParameters {
-            source,
+            source: source.clone(),
             format: MediaFormat::File,
         };
-        let Ok(bytes) = client.media().get_media_content(&request, true).await else {
-            continue;
+        let media = client.media();
+        let fetch = media.get_media_content(&request, true);
+        let bytes = match tokio::time::timeout(PREVIEW_TIMEOUT, fetch).await {
+            Ok(Ok(bytes)) => bytes,
+            // The server says it has no such file: it will not later.
+            Ok(Err(error))
+                if matches!(error.client_api_error_kind(), Some(ErrorKind::NotFound)) =>
+            {
+                continue;
+            }
+            Ok(Err(_)) | Err(_) => {
+                failed = true;
+                continue;
+            }
         };
         // What the message said of its size was the sender's word.
         if bytes.len() as u64 > crate::room_watch::MAX_PREVIEW_BYTES {
@@ -4704,9 +4825,13 @@ async fn fetch_preview(
         // Decoding and scaling is CPU work; keep it off the async threads.
         let scaled = tokio::task::spawn_blocking(move || preview::make_preview(&bytes)).await;
         if let Ok(Some(preview)) = scaled {
-            let _ = tx.send(Update::Preview { event_id, preview });
-            return;
+            return Fetched::Preview(preview);
         }
+    }
+    if failed {
+        Fetched::Failed
+    } else {
+        Fetched::Nothing
     }
 }
 
@@ -4735,7 +4860,8 @@ async fn learn_names(
             && let Ok(Some(member)) = room.get_member_no_sync(&user_id).await
             && let Some(name) = member.display_name()
         {
-            names.insert(id, name.to_owned());
+            let name = convert::shown_name(name, &id, member.name_ambiguous());
+            names.insert(id, name);
             learned = true;
         } else {
             missed.insert(id);
@@ -4806,6 +4932,58 @@ async fn publish_timeline(
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
+
+    #[test]
+    fn a_picture_that_failed_is_asked_again_some_times_and_then_no_more() {
+        use std::time::Duration;
+        let waits: Vec<_> = (1..=super::PICTURE_TRIES + 1)
+            .map(super::picture_retry_after)
+            .collect();
+        let secs = |secs| Some(Duration::from_secs(secs));
+        assert_eq!(waits, [secs(5), secs(15), secs(60), None, None]);
+    }
+
+    #[test]
+    fn the_room_list_is_sent_at_first_and_then_only_when_it_changed() {
+        use crate::model::RoomEntry;
+        let room = |unread| RoomEntry::<String> {
+            id: "!a:x".into(),
+            unread,
+            ..RoomEntry::default()
+        };
+        let mut told = None;
+        // The first, also when there is no room.
+        assert_eq!(super::news_of(&mut told, vec![]), Some(vec![]));
+        assert_eq!(
+            super::news_of(&mut told, Vec::<RoomEntry<String>>::new()),
+            None
+        );
+        assert_eq!(
+            super::news_of(&mut told, vec![room(0)]),
+            Some(vec![room(0)])
+        );
+        assert_eq!(super::news_of(&mut told, vec![room(0)]), None);
+        assert_eq!(
+            super::news_of(&mut told, vec![room(1)]),
+            Some(vec![room(1)])
+        );
+        assert_eq!(super::news_of(&mut told, vec![room(1)]), None);
+        assert_eq!(
+            super::news_of(&mut told, vec![room(0)]),
+            Some(vec![room(0)])
+        );
+        assert_eq!(super::news_of(&mut told, vec![]), Some(vec![]));
+    }
+
+    #[test]
+    fn a_long_topic_is_cut_for_the_room_list() {
+        assert_eq!(super::listed_topic("Lunch\nat noon"), "Lunch\nat noon");
+        let cut = super::listed_topic(&"ä".repeat(50_000));
+        assert_eq!(cut.chars().count(), super::LISTED_TOPIC_CHARS + 1);
+        assert!(cut.ends_with('…'));
+        let exact = "x".repeat(super::LISTED_TOPIC_CHARS);
+        assert_eq!(super::listed_topic(&exact), exact);
+    }
 
     #[test]
     fn a_permission_changes_only_its_own_key() {

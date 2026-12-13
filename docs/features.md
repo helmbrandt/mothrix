@@ -99,8 +99,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Pictures right in the conversation: sharp in kitty and Ghostty (kitty
   graphics) and in terminals that draw Sixel (foot, WezTerm, Konsole,
   Windows Terminal, xterm as VT340), as coloured half blocks in any other
-  true-colour terminal. A Sixel picture that has no room beside the room
-  list or in the rows in view is made smaller, with its shape kept. Where
+  true-colour terminal. A sharp picture that has no room beside the room
+  list is made smaller, with its shape kept (a Sixel one also where it
+  has no room in the rows in view). Where
   its sender put a small version along that is large enough for this,
   only that is downloaded
 - `o` opens the original, or any file, in the desktop's default app
@@ -121,7 +122,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Opening an attachment hands pictures, sound, video and documents to the
   desktop's program for them; anything else (programs, scripts, web
   pages, and what is called like sound but does not begin like it) is
-  only saved, and mothrix says where
+  only saved, and mothrix says where. One that says it is larger than
+  1 GB is not downloaded
+- A name that several people in a room go by is shown with the id
+  behind it, `Amy (@amy:example.org)`, so that nobody passes for
+  another by taking their name
 
 ## Polls
 

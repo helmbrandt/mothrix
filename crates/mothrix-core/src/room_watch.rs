@@ -16,6 +16,11 @@ use crate::{convert::StablePolls, stable_polls::StablePoll};
 /// Pictures larger than this are not fetched for the conversation.
 pub const MAX_PREVIEW_BYTES: u64 = 15 * 1024 * 1024;
 
+/// An attachment that says it is larger than this is not opened, and a
+/// file that says so not carried to another server when forwarded: each
+/// is read whole into memory first.
+pub const MAX_ATTACHMENT_BYTES: u64 = 1 << 30;
+
 /// What of a room the conversation followed shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {

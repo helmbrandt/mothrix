@@ -280,38 +280,66 @@ pub fn install_hint(language: &str) -> String {
     }
 }
 
+/// The most one file of a dictionary may be long (the largest known
+/// are some megabytes): what answers under the address may be anything.
+const MAX_DICTIONARY_FILE: usize = 64 << 20;
+
 /// Download the dictionary for `language` into mothrix's own folder
-/// ([`user_dictionary_dir`]) and check that it loads; what did not load
-/// is taken away again. Where it went.
+/// ([`user_dictionary_dir`]) and check that it loads, before it takes
+/// the place of one that is there ([`install`]). Where it went.
 pub async fn download(language: &str, http: &matrix_sdk::reqwest::Client) -> Result<PathBuf> {
     let (aff_url, dic_url) =
         download_urls(language).with_context(|| format!("no download known for {language}"))?;
     let target = user_dictionary_dir()?;
     std::fs::create_dir_all(&target)?;
-    let files = [
-        (aff_url, target.join(format!("{language}.aff"))),
-        (dic_url, target.join(format!("{language}.dic"))),
-    ];
-    let mut fetched = Vec::new();
-    for (url, _) in &files {
-        let response = http.get(url).send().await?.error_for_status()?;
-        fetched.push(response.bytes().await?);
-    }
-    // Both arrived: only now in place, so that a broken download leaves
-    // no half of a dictionary behind.
-    for ((_, path), bytes) in files.iter().zip(&fetched) {
-        std::fs::write(path, bytes)?;
-    }
-    let check = language.to_owned();
-    let dirs = vec![target.clone()];
-    let loads = tokio::task::spawn_blocking(move || load(&[check], &dirs)).await?;
-    if let Err(error) = loads {
-        for (_, path) in &files {
-            let _ = std::fs::remove_file(path);
-        }
-        return Err(error.context("the downloaded dictionary could not be loaded"));
-    }
+    let aff = fetch(http, &aff_url).await?;
+    let dic = fetch(http, &dic_url).await?;
+    let (language, into) = (language.to_owned(), target.clone());
+    tokio::task::spawn_blocking(move || install(&language, &into, &aff, &dic)).await??;
     Ok(target)
+}
+
+/// What is at `url`, read as it comes and given up once it is longer
+/// than a dictionary's file may be.
+async fn fetch(http: &matrix_sdk::reqwest::Client, url: &str) -> Result<Vec<u8>> {
+    let too_long = || anyhow::anyhow!("{url} is too large for a dictionary");
+    let mut response = http.get(url).send().await?.error_for_status()?;
+    if (response.content_length()).is_some_and(|length| length > MAX_DICTIONARY_FILE as u64) {
+        return Err(too_long());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len() + chunk.len() > MAX_DICTIONARY_FILE {
+            return Err(too_long());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Put a downloaded dictionary into `target`: written into a folder of
+/// its own first and loaded from there, and only one that loads is
+/// moved to its place. What does not load (a page that some network put
+/// in the way, half a file) goes, and a dictionary of that language
+/// that was there stays as it was.
+fn install(language: &str, target: &Path, aff: &[u8], dic: &[u8]) -> Result<()> {
+    let new = target.join(format!(".{language}.{}.new", std::process::id()));
+    let _ = std::fs::remove_dir_all(&new);
+    std::fs::create_dir_all(&new)?;
+    let names = [format!("{language}.aff"), format!("{language}.dic")];
+    let installed = (|| {
+        for (name, bytes) in names.iter().zip([aff, dic]) {
+            std::fs::write(new.join(name), bytes)?;
+        }
+        load(&[language.to_owned()], std::slice::from_ref(&new))
+            .context("the downloaded dictionary could not be loaded")?;
+        for name in &names {
+            std::fs::rename(new.join(name), target.join(name))?;
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&new);
+    installed
 }
 
 /// Dictionaries `mothrix dictionary` can fetch: language and the path of its
@@ -501,6 +529,38 @@ mod tests {
         // A command is one after spaces too, as it is when sent.
         assert!(flagged("  /recover EsTa Dokumnte", 0).is_empty());
         assert_eq!(flagged("  /me wavse", 0), ["wavse"]);
+    }
+
+    #[test]
+    fn a_download_that_does_not_load_leaves_the_dictionary_that_was_there() {
+        let dir = std::env::temp_dir().join(format!("mothrix-install-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let checks = |word: &str| {
+            load(&["xx_XX".to_owned()], std::slice::from_ref(&dir))
+                .is_ok_and(|dictionaries| dictionaries.check(word))
+        };
+        install("xx_XX", &dir, b"SET UTF-8\n", b"1\nhello\n").unwrap();
+        assert!(checks("hello"));
+        // A page some network answers every address with.
+        let page = b"<html><body>Please sign in to the WiFi</body></html>";
+        let error = install("xx_XX", &dir, page, page).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("could not be loaded"),
+            "{error:#}"
+        );
+        assert!(checks("hello"), "the old one stays");
+        // A newer one that loads takes its place.
+        install("xx_XX", &dir, b"SET UTF-8\n", b"1\nworld\n").unwrap();
+        assert!(checks("world") && !checks("hello"));
+        // Nothing but the dictionary is left, whichever way it went.
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["xx_XX.aff", "xx_XX.dic"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

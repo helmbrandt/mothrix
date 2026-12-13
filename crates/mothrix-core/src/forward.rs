@@ -13,6 +13,8 @@ use matrix_sdk::{
 };
 use serde_json::Value;
 
+use crate::room_watch::MAX_ATTACHMENT_BYTES;
+
 /// The copy of a message to forward says who wrote it: a text is quoted
 /// under "Forwarded from Name:", a file gets that line as what is
 /// written with it (before what was written with it already).
@@ -117,6 +119,16 @@ pub fn files(content: &Value) -> Vec<(String, String)> {
 
 const OCTETS: &str = "application/octet-stream";
 
+/// The largest size a message says one of its files has (the file
+/// itself, its small picture); none where it says nothing.
+fn largest_file(content: &Value) -> Option<u64> {
+    let info = &content["info"];
+    [&info["size"], &info["thumbnail_info"]["size"]]
+        .into_iter()
+        .filter_map(Value::as_u64)
+        .max()
+}
+
 /// An encrypted file is not forwarded into an unencrypted room: the
 /// server could read it there.
 pub async fn only_encrypted(into: &Room, encrypted_file: bool) -> Result<()> {
@@ -165,6 +177,15 @@ pub async fn carry(
     for (uri, mime) in files(&parsed) {
         if server_of(&uri) == home {
             continue;
+        }
+        // Read whole into memory, and then uploaded. (The size is the
+        // sender's word; a file that says less than it is, is read.)
+        if largest_file(&parsed).is_some_and(|size| size > MAX_ATTACHMENT_BYTES) {
+            bail!(
+                "the file is too large to take along to the other account's server \
+                 (mothrix carries up to {} MB)",
+                MAX_ATTACHMENT_BYTES >> 20
+            );
         }
         let bytes = from
             .media()
@@ -313,6 +334,22 @@ mod tests {
         );
         assert_eq!(copy["msgtype"], "m.text");
         assert!(copy.get("from_device").is_none() && copy.get("to").is_none());
+    }
+
+    #[test]
+    fn the_size_a_message_says_its_files_have_is_the_largest_of_them() {
+        let said = json!({
+            "msgtype": "m.image", "body": "a.png", "url": "mxc://a.example/1",
+            "info": {"size": 5_000_000_000u64, "thumbnail_info": {"size": 9000}},
+        });
+        assert_eq!(largest_file(&said), Some(5_000_000_000));
+        let small_only = json!({"info": {"thumbnail_info": {"size": 9000}}});
+        assert_eq!(largest_file(&small_only), Some(9000));
+        assert_eq!(
+            largest_file(&json!({"msgtype": "m.file", "body": "a"})),
+            None
+        );
+        assert_eq!(largest_file(&json!({"info": {"size": "many"}})), None);
     }
 
     #[test]
