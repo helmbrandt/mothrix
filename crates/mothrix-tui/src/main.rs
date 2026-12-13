@@ -107,6 +107,7 @@ Usage:
   mothrix                                  start with all signed-in accounts
                                         (signs in first if there is none)
   mothrix --profile NAME                   start with only that account
+                                        (-p NAME for short, wherever it goes)
   mothrix login [SERVER] [--user NAME] [--password]
                                         sign in; SERVER is a homeserver name or
                                         URL, or a full Matrix ID. Browser sign-in
@@ -134,11 +135,13 @@ Usage:
                                         the screen as text and end. --room names
                                         the room to open, or a part of its name
                                         that no other has (else none opens,
-                                        unless there is only one room);
+                                        unless there is only one room); \"a>b\"
+                                        opens a, then b two seconds later;
                                         --say (only with --room) SENDS its text
-                                        there as a message (\"keys:...\" presses
-                                        keys instead); --size is the screen's
-                                        (110x36)
+                                        there as a message (\"/me ...\" as an
+                                        emote; a command line is refused,
+                                        \"keys:...\" presses keys instead);
+                                        --size is the screen's (110x36)
   mothrix --help | --version
 
 Inside mothrix (Alt+H or ? shows every key and command):
