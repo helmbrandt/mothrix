@@ -126,10 +126,9 @@ impl App {
         } else {
             chosen.retain(|language| *language != row.language);
         }
-        self.state.prefs.spell_languages = chosen;
-        self.state.config_dirty = true;
-        self.effects
-            .push(Effect::LoadSpelling(self.state.prefs.dictionaries()));
+        let chosen = chosen.into_iter().map(serde_json::Value::from).collect();
+        // Loaded again by what follows a change (`after_prefs`).
+        self.set_pref("spell_languages", serde_json::Value::Array(chosen));
         if ticked && !row.installed {
             if row.downloadable() {
                 self.download_language(at);

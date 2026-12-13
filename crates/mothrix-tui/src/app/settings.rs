@@ -276,6 +276,9 @@ impl App {
                 prefs.languagetool_api_key.clone(),
             )
         };
+        if now.dictionaries() != before.dictionaries() {
+            self.effects.push(Effect::LoadSpelling(now.dictionaries()));
+        }
         if checking(&now) != checking(before) {
             self.refresh_spelling();
         }
