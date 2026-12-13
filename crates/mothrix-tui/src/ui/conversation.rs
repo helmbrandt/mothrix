@@ -311,13 +311,19 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
         match &item.kind {
             ItemKind::Poll(poll) => push_poll(&mut lines, item, poll, width, theme),
             ItemKind::Redacted => lines.push(Row::plain(Line::from(Span::styled(
-                "  message deleted",
+                format!(
+                    "  {}",
+                    crate::message::stand_in(&item.kind).unwrap_or_default()
+                ),
                 dim.add_modifier(Modifier::ITALIC),
             )))),
             ItemKind::Undecryptable => lines.push(Row::of(
                 item,
                 Line::from(Span::styled(
-                    "  🔒 cannot decrypt this message yet (/recover <key> restores old messages)",
+                    format!(
+                        "  {}",
+                        crate::message::stand_in(&item.kind).unwrap_or_default()
+                    ),
                     dim,
                 )),
             )),

@@ -378,6 +378,26 @@ pub fn read_by_line(names: &[String], prefs: &crate::prefs::Prefs) -> Option<Str
     }
 }
 
+/// What stands where a message's words are not there, as the terminal
+/// says it under its sender's name: it was deleted, or it cannot be
+/// decrypted (yet; `/recover` with the recovery key restores old ones,
+/// in every front end's message box). None for any other message.
+pub fn stand_in(kind: &ItemKind) -> Option<&'static str> {
+    match kind {
+        ItemKind::Redacted => Some("message deleted"),
+        ItemKind::Undecryptable => {
+            Some("🔒 cannot decrypt this message yet (/recover <key> restores old messages)")
+        }
+        _ => None,
+    }
+}
+
+/// [`stand_in`] with who wrote it in front, for screens that show it as
+/// a line of its own, without the name above: "Amy: message deleted".
+pub fn stand_in_line(item: &Item) -> Option<String> {
+    stand_in(&item.kind).map(|words| format!("{}: {words}", item.sender_name))
+}
+
 /// What is said under a message that a thread started at: how many
 /// replies it has ("1 reply", "3 replies"), and who wrote the newest one
 /// with its words ("Ben: me too"; the name alone where it has none; empty
@@ -439,6 +459,27 @@ mod tests {
         assert_eq!(super::read_by_count(0), None);
         assert_eq!(super::read_by_count(1).unwrap(), "✓ read by 1 person");
         assert_eq!(super::read_by_count(50).unwrap(), "✓ read by 50 people");
+    }
+
+    #[test]
+    fn a_deleted_or_unreadable_message_is_stood_in_for_with_its_sender() {
+        use crate::model::{Item, ItemKind};
+        let item = |kind| Item {
+            kind,
+            sender_name: "Amy".into(),
+            body: "secret".into(),
+            ..Item::default()
+        };
+        assert_eq!(
+            super::stand_in_line(&item(ItemKind::Redacted)).unwrap(),
+            "Amy: message deleted"
+        );
+        assert!(
+            super::stand_in_line(&item(ItemKind::Undecryptable))
+                .unwrap()
+                .starts_with("Amy: 🔒 cannot decrypt this message yet")
+        );
+        assert_eq!(super::stand_in_line(&item(ItemKind::Text)), None);
     }
 
     fn names(names: &[&str]) -> Vec<String> {

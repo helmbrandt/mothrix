@@ -206,6 +206,11 @@ export interface Message {
    * replies ("3 replies"), and the newest with who wrote it ("Ben: me
    * too"; empty where it is not known). */
   thread_line: [string, string] | null;
+  /** The line that stands where its words are not there, with who wrote
+   * it ("Ben: message deleted", or that it cannot be decrypted yet), in
+   * the terminal's words (Rust's `message::stand_in_line`); null for any
+   * other message. */
+  stand_in: string | null;
   /** What can be done to it (Rust's `message::offered`): each a menu entry,
    * but `vote`, which the poll's answers are. */
   can: Offered;

@@ -83,7 +83,7 @@ const MESSAGE: (keyof Message)[] = [
   "key", "event_id", "sender_id", "sender_name", "sender_color", "ts_ms", "kind", "body", "copy", "code",
   "link", "preview_link", "continues", "voice", "blocks", "caption", "image", "is_own", "edited", "warning",
   "pending", "failed", "pinned", "reactions", "reply", "reply_to", "read_by", "read_by_line", "thread",
-  "thread_line", "can",
+  "thread_line", "stand_in", "can",
 ];
 const ROOM: (keyof Room)[] = [
   "id", "account", "name", "topic", "is_dm", "is_space", "is_invite", "favourite", "low_priority", "unread",

@@ -19,7 +19,7 @@ const picture = () => byId("$3");
 const poll = () => byId("$4");
 /** A message that could not be decrypted, made from a text. */
 function unreadable(): Message {
-  return { ...text(), event_id: "$5", kind: "Undecryptable", body: "", blocks: [], can: { ...text().can, copy: false, select: false, forward: false, copy_code: false, open_link: false } };
+  return { ...text(), event_id: "$6", kind: "Undecryptable", body: "", blocks: [], stand_in: "Amy: 🔒 cannot decrypt this message yet", can: { ...text().can, copy: false, select: false, forward: false, copy_code: false, open_link: false } };
 }
 const seen = { picture: "data:image/png;base64,AQID", favourites: ["👍", "🦋"] };
 
@@ -92,6 +92,9 @@ test("what is said under a row is Rust's words", () => {
   expect(reply.readBy).toBe("✓ read by Amy");
   expect(reply.thread?.replies).toBe("3 replies");
   expect(reply.thread?.newest).toBe("Ben: me too");
+  // A deleted message and one not decrypted say so as Rust does.
+  expect(rowOf(byId("$5"), seen).shape).toEqual({ kind: "line", text: "Ben: message deleted" });
+  expect(rowOf(unreadable(), seen).shape).toEqual({ kind: "line", text: "Amy: 🔒 cannot decrypt this message yet" });
   // Rust left the line out (the preferences): nothing, names or not.
   expect(rowOf({ ...byId("$2"), read_by_line: null }, seen).readBy).toBe(null);
   // A poll and a picture have them too.
@@ -120,8 +123,8 @@ test("a picture, a poll and an unreadable message show their warning, as words d
   });
   await app.waitFor("text:Lunch?");
   const warned = app.texts().filter((shown) => shown === "⚠ not encrypted").length;
-  // $1, $2, the picture, the poll, the unreadable one.
-  expect(warned).toBe(5);
+  // $1, $2, the picture, the poll, the unreadable one, the deleted one.
+  expect(warned).toBe(6);
 });
 
 test("who read a message and who is writing are shown as Rust says them", async () => {

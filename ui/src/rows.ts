@@ -7,8 +7,8 @@
 // lines under it (its reactions, who read it, its thread) and its menu:
 // one entry for each thing Rust says can be done to it (`can`, its
 // `message::offered`), in one order, with what choosing it does. The
-// words about it are Rust's (`read_by_line`, `thread_line`), as the
-// terminal says them. Every kind of row has all of these where its
+// words about it are Rust's (`read_by_line`, `thread_line`, `stand_in`),
+// as the terminal says them. Every kind of row has all of these where its
 // message has them: a poll or a picture is warned about and has a menu
 // like words. `Conversation.tsx` lays out what this says and carries out
 // what an entry does.
@@ -166,10 +166,10 @@ function shapeOf(m: Message, picture: string | undefined): Shape {
       return { kind: "marker" };
     case "State":
       return { kind: "line", text: m.body };
+    // Deleted, or not decrypted (yet): in Rust's words.
     case "Redacted":
-      return { kind: "line", text: `${m.sender_name} deleted a message` };
     case "Undecryptable":
-      return { kind: "line", text: `${m.sender_name}: could not decrypt this message yet` };
+      return { kind: "line", text: m.stand_in ?? "" };
     case "Media":
       return m.image && picture ? { kind: "picture", src: picture } : { kind: "bubble" };
     default:

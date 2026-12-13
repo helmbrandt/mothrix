@@ -366,6 +366,11 @@ pub struct Message {
     /// It goes on under the name above it ([`message::continues`]): its
     /// sender and time are not shown again.
     pub continues: bool,
+    /// The line that stands where its words are not there, with who
+    /// wrote it: it was deleted, or it cannot be decrypted (yet)
+    /// ([`message::stand_in_line`], the terminal's words); none for
+    /// any other.
+    pub stand_in: Cleaned<Option<String>>,
 }
 
 impl Message {
@@ -404,6 +409,7 @@ impl Message {
                         .as_ref()
                         .map(|(replies, newest)| message::thread_line(*replies, newest.as_ref())),
                 );
+                let stand_in = shown(message::stand_in_line(item));
                 let code = shown(if can.copy_code {
                     codeblock::code_blocks(&item.body).join("\n\n")
                 } else {
@@ -415,6 +421,7 @@ impl Message {
                     can,
                     copy,
                     code,
+                    stand_in,
                     link,
                     preview_link,
                     read_by_line,
@@ -3789,6 +3796,12 @@ mod tests {
                     event_id: "$3".into(),
                     ..item(&format!("```\n{HOSTILE}\n```"))
                 },
+                Item {
+                    event_id: "$4".into(),
+                    kind: ItemKind::Undecryptable,
+                    sender_name: words(),
+                    ..item("")
+                },
             ],
         });
         view.tell(Update::Typing {
@@ -5044,6 +5057,13 @@ mod tests {
                 Item {
                     kind: ItemKind::DateDivider,
                     ..item("Today")
+                },
+                Item {
+                    event_id: "$5".into(),
+                    kind: ItemKind::Redacted,
+                    sender_id: "@ben:example.org".into(),
+                    sender_name: "Ben".into(),
+                    ..item("")
                 },
             ],
         });
