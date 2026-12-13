@@ -245,4 +245,6 @@ down, set "LanguageTool languages" (or `languagetool_languages = ["de",
 For the paid service, set the server to `https://api.languagetoolplus.com`
 and enter your account e-mail and API key ("LanguageTool user" and
 "LanguageTool API key" in the settings). The key is kept in the config
-file, which is readable only by you.
+file, which is readable only by you. The settings do not show it: it is
+typed anew there, `Enter` on the empty field keeps the one there is, and
+`Delete` on its row takes it away.

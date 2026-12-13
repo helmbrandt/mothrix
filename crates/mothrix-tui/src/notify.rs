@@ -216,7 +216,10 @@ fn osascript(title: &str, body: &str) -> std::process::Command {
 
 /// `notify-send` showing a notification; "--" as for [`osascript`].
 /// The body is markup to most notification services: what would be read
-/// as a tag or an entity is written as text.
+/// as a tag or an entity is written as text. The title is plain text to
+/// them (the notification specification has markup in the body only),
+/// so a room called "Tom & Jerry" goes as it is: escaped, it would show
+/// its "&amp;".
 #[cfg(not(windows))]
 fn notify_send(title: &str, body: &str) -> std::process::Command {
     let body = body
@@ -375,14 +378,15 @@ mod tests {
         assert_eq!(args[args.len() - 3..], ["--", "-i", "-e"], "{args:?}");
 
         // A message's text is no markup of the notification service's.
-        let command = notify_send("Lunch", "Amy: <b>1 & 2</b>");
+        // Its title is plain text to them, and stays as it is.
+        let command = notify_send("Tom & <Jerry>", "Amy: <b>1 & 2</b>");
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_string_lossy())
             .collect();
         assert_eq!(
             args[args.len() - 3..],
-            ["--", "Lunch", "Amy: &lt;b&gt;1 &amp; 2&lt;/b&gt;"],
+            ["--", "Tom & <Jerry>", "Amy: &lt;b&gt;1 &amp; 2&lt;/b&gt;"],
             "{args:?}"
         );
     }

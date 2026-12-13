@@ -288,10 +288,12 @@ impl App {
         match key.code {
             KeyCode::Esc => self.overlays.close::<Help>(),
             KeyCode::Up => help.scroll = help.scroll.saturating_sub(1),
-            KeyCode::Down => help.scroll += 1,
+            KeyCode::Down => help.scroll = help.scroll.saturating_add(1),
             KeyCode::PageUp => help.scroll = help.scroll.saturating_sub(10),
-            KeyCode::PageDown => help.scroll += 10,
+            KeyCode::PageDown => help.scroll = help.scroll.saturating_add(10),
             KeyCode::Home => help.scroll = 0,
+            // As far as it goes: the next frame says how far that is, and
+            // until then going on from there stays there.
             KeyCode::End => help.scroll = usize::MAX,
             _ => {
                 help.filter.edit(key);
@@ -313,6 +315,27 @@ mod tests {
                 HelpLine::Entry { keys, what } => format!("{keys} | {what}\n"),
             })
             .collect()
+    }
+
+    #[test]
+    fn scrolling_on_from_the_end_stays_at_the_end() {
+        use crossterm::event::{MouseEvent, MouseEventKind};
+        let mut app = App::new(theme::THEMES[0], "@me:x".into());
+        app.overlays.open(Help::default());
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        // End is "as far as it goes" until the next frame says how far.
+        for further in [KeyCode::Down, KeyCode::PageDown] {
+            app.on_event(key(KeyCode::End));
+            app.on_event(key(further));
+            assert_eq!(app.overlays.get::<Help>().unwrap().scroll, usize::MAX);
+        }
+        app.on_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 1,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(app.overlays.get::<Help>().unwrap().scroll, usize::MAX);
     }
 
     #[test]

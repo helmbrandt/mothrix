@@ -59,6 +59,10 @@ pub fn columns(width: u16, prefs: &Prefs) -> Columns {
     }
 }
 
+/// What the status line says to a key for the panel while it lists
+/// none of the room's people.
+const PEOPLE_UNSEEN: &str = "The terminal is too low for the room's people: enlarge it, or Esc";
+
 /// The room info beside the conversation: the info, and the settings
 /// while they are open over it.
 #[derive(Clone, Debug)]
@@ -201,6 +205,11 @@ impl App {
     ) {
         match &self.panel {
             Some(panel) if panel.settings.is_some() => self.on_room_settings_key(key, commands),
+            // The people are out of sight (a low terminal): a key is
+            // about nobody the user sees. Esc gives the keys back.
+            Some(_) if self.panel_unseen && key.code != crossterm::event::KeyCode::Esc => {
+                self.notice = Some(PEOPLE_UNSEEN.to_owned());
+            }
             Some(_) => self.on_room_info_key(key, commands),
             None => self.focus = Focus::Composer,
         }

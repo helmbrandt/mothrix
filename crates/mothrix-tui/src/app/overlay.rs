@@ -67,8 +67,14 @@ impl Overlay {
 
     /// Put pasted text into the field being typed in, if there is one.
     /// Pasted text never goes past an open dialog to the message box.
+    /// Their fields have one line: line breaks in what is pasted are
+    /// spaces, as in the room list's filter. Not in a password, which is
+    /// nobody's to rewrite: there only those at its ends go (a password
+    /// manager's), as everywhere.
     pub fn paste(&mut self, text: &str) {
-        let text = text.trim();
+        let password = text.trim();
+        let line = one_line(text);
+        let text = line.as_str();
         match self {
             Self::Settings(settings) => {
                 if let Some(input) = settings.edit.as_mut() {
@@ -78,6 +84,10 @@ impl Overlay {
             Self::Accounts(dialog) => match &mut dialog.mode {
                 AccountsMode::Rename(input) => input.insert_str(text),
                 AccountsMode::Add(form) if !form.busy => {
+                    let text = match form.field {
+                        super::accounts::PASSWORD => password,
+                        _ => text,
+                    };
                     form.fields[form.field].insert_str(text);
                 }
                 _ => {}
@@ -93,7 +103,7 @@ impl Overlay {
                 // of what is listed now.
                 forward.on = None;
             }
-            Self::ResetPrompt(prompt) => prompt.0.insert_str(text),
+            Self::ResetPrompt(prompt) => prompt.0.insert_str(password),
             Self::SectionManager(manager) => {
                 if let Some(input) = manager.renaming.as_mut() {
                     input.insert_str(text);
@@ -124,6 +134,16 @@ impl Overlay {
             | Self::EditHistory(_) => {}
         }
     }
+}
+
+/// Pasted text for a field of one line: its lines, with a space between
+/// them.
+fn one_line(text: &str) -> String {
+    let lines = text.split(['\r', '\n']).map(str::trim);
+    lines
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The open dialogs, the one on top last.
@@ -483,6 +503,49 @@ mod tests {
             assert!(app.composer.is_empty(), "{overlay:?}");
             assert!(!app.overlays.is_empty(), "{overlay:?}");
         }
+    }
+
+    #[test]
+    fn line_breaks_pasted_into_a_dialog_s_one_line_field_are_spaces() {
+        let pasted = "pizza\r\ntonight\n\nat eight\n";
+        let mut search = app();
+        search.overlays.open(Search::default());
+        search.on_event(Event::Paste(pasted.into()));
+        let typed = search.overlays.get::<Search>().unwrap();
+        assert_eq!(typed.input.text(), "pizza tonight at eight");
+
+        let mut settings = app();
+        settings.overlays.open(SettingsDialog {
+            cursor: 0,
+            edit: Some(Input::default()),
+        });
+        settings.on_event(Event::Paste(pasted.into()));
+        let settings = settings.overlays.get::<SettingsDialog>().unwrap();
+        let typed = settings.edit.as_ref().map(|input| input.text());
+        assert_eq!(typed, Some("pizza tonight at eight"));
+
+        // The form for an account: its server, and its password, which
+        // is nobody's to rewrite: only the line break a password
+        // manager ends it with goes.
+        let mut app = app();
+        app.overlays.open(AccountsDialog {
+            cursor: 0,
+            mode: AccountsMode::Add(Box::default()),
+        });
+        app.on_event(Event::Paste("matrix.example.org\n".into()));
+        app.on_event(Event::Paste("\n:8448".into()));
+        for _ in 0..2 {
+            app.on_event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+        }
+        app.on_event(Event::Paste("hunter\n2\r\n".into()));
+        let Some(AccountsMode::Add(form)) =
+            app.overlays.get::<AccountsDialog>().map(|d| d.mode.clone())
+        else {
+            panic!("the form");
+        };
+        assert_eq!(form.fields[0].text(), "matrix.example.org:8448");
+        assert_eq!(form.field, 2);
+        assert_eq!(form.fields[2].text(), "hunter\n2");
     }
 
     #[test]

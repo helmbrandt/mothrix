@@ -90,7 +90,8 @@ no settings until the file is put right.
   direct (automatic proxy discovery is not used). A proxy address that
   cannot be used stops mothrix from connecting rather than going around
   it. A password in it (`http://user:password@proxy:3128`) is not shown
-  in the settings: the address is typed anew there
+  in the settings: the address is typed anew there (`Enter` on the
+  empty field keeps it, `Delete` on the row takes it away)
 - `account` (the profile the room list shows; empty for all),
   `account_order` (the accounts' order as profile names, as `K` and `J`
   in the accounts dialog leave it; those not named follow),

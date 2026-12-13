@@ -55,6 +55,15 @@ fn plain(text: impl AsRef<str>) -> String {
     message::for_terminal(text.as_ref())
 }
 
+/// What `mothrix logout` says at its end. `left` is why the device is
+/// still signed in on the server, with the server's own words in it.
+fn logged_out(profile: &str, left: Option<&str>) -> String {
+    plain(match left {
+        None => format!("Signed out; local data for profile '{profile}' removed."),
+        Some(left) => format!("Local data for profile '{profile}' removed. {left}"),
+    })
+}
+
 /// What the status line says when the settings could not be written.
 fn not_saved(error: &anyhow::Error) -> String {
     plain(format!(
@@ -447,22 +456,6 @@ fn said_into_a_named_room(room: Option<&str>, say: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Close the folders with drafts and opened attachments to other users of
-/// this computer (older versions made them open), and delete the
-/// attachments opened more than a day ago.
-fn keep_private() {
-    use mothrix_core::folders;
-    if let Some(data) = folders::data() {
-        let _ = folders::private_dir(&data);
-    }
-    if let Some(cache) = folders::cache() {
-        let _ = folders::private_dir(&cache);
-        let day = std::time::Duration::from_secs(24 * 60 * 60);
-        folders::sweep(&cache.join("media"), day);
-        folders::sweep(&cache.join("pasted"), day);
-    }
-}
-
 fn init_logging(paths: &Paths) {
     // The terminal belongs to the UI, so diagnostics go to a file.
     let _ = mothrix_core::folders::private_dir(&paths.data_dir);
@@ -537,10 +530,7 @@ async fn run() -> Result<()> {
         Mode::Logout => {
             let left = matrix::account::logout(&paths).await?;
             forget_profile_files(&paths, &primary);
-            match left {
-                None => println!("Signed out; local data for profile '{primary}' removed."),
-                Some(left) => println!("Local data for profile '{primary}' removed. {left}"),
-            }
+            println!("{}", logged_out(&primary, left.as_deref()));
             Ok(())
         }
         Mode::Accounts => {
@@ -606,7 +596,7 @@ async fn run() -> Result<()> {
                 clients.push((primary, client));
             }
             init_logging(&paths);
-            keep_private();
+            mothrix_core::folders::keep_private();
             // Only a build that installs updates has left such files;
             // any other would delete a file of the user's by that name.
             if build() == update::Build::Release
@@ -997,7 +987,17 @@ fn paint_frame(
     terminal: &mut Terminal<backend::Screen<std::io::Stdout>>,
     app: &mut App,
 ) -> Result<Vec<pictures::Placement>> {
-    let frame = terminal.draw(|frame| ui::draw(frame, app))?;
+    // What kitty is sent for this frame's pictures (a smaller copy of
+    // one wider than its room) goes out before the frame's cells, which
+    // name it: the terminal writes them once this closure is done.
+    let mut written = Ok(());
+    let frame = terminal.draw(|frame| {
+        ui::draw(frame, app);
+        if let Some(sequence) = app.pictures.take_kitty() {
+            written = write_terminal(&sequence);
+        }
+    })?;
+    written?;
     Ok(app.pictures.visible(frame.buffer))
 }
 
@@ -1073,14 +1073,21 @@ async fn update_command(paths: &Paths) -> Result<()> {
         return Ok(());
     };
     if build == update::Build::Packaged {
+        // (What a release is called and where its page is comes from
+        // the network, as the steps' words below do.)
         println!(
             "mothrix {} is out: update your package ({}).",
-            available.version, available.page
+            plain(&available.version),
+            plain(&available.page)
         );
         return Ok(());
     }
     if available.file.is_none() {
-        println!("mothrix {} is out: {}", available.version, available.page);
+        println!(
+            "mothrix {} is out: {}",
+            plain(&available.version),
+            plain(&available.page)
+        );
         return Ok(());
     }
     let version = available.version.clone();
@@ -1090,13 +1097,13 @@ async fn update_command(paths: &Paths) -> Result<()> {
         // the steps.
         if let update::Step::Downloading { done, .. } = step {
             if std::io::stdout().is_terminal() {
-                print!("\r{}", step.say(&version));
+                print!("\r{}", plain(step.say(&version)));
                 let _ = std::io::stdout().flush();
             } else if done == 0 {
-                println!("{}", step.say(&version));
+                println!("{}", plain(step.say(&version)));
             }
         } else {
-            println!("{}", step.say(&version));
+            println!("{}", plain(step.say(&version)));
         }
     };
     let data = update::download(&fetch, &available, &say).await;
@@ -1112,7 +1119,7 @@ async fn update_command(paths: &Paths) -> Result<()> {
     )?;
     println!(
         "mothrix {} is installed; start it again.",
-        available.version
+        plain(&available.version)
     );
     Ok(())
 }
@@ -1759,6 +1766,20 @@ fn script_keys(script: &str) -> std::collections::VecDeque<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_server_said_of_a_sign_out_is_printed_without_its_escapes() {
+        let said = logged_out(
+            "work",
+            Some("The device is still signed in on the server (\x1b]52;c;aGk=\x07 no)."),
+        );
+        assert!(!said.contains(['\x1b', '\x07']), "{said:?}");
+        assert!(said.starts_with("Local data for profile 'work' removed. The device"));
+        assert_eq!(
+            logged_out("work", None),
+            "Signed out; local data for profile 'work' removed."
+        );
+    }
 
     fn parsed(args: &[&str]) -> Result<Args> {
         parse(args.iter().map(|arg| (*arg).to_owned())).map(|args| args.expect("to run"))

@@ -83,6 +83,15 @@ pub struct Pictures {
     /// Those the terminal has a copy of (kitty), with its id there.
     kitty_ids: HashMap<String, u32>,
     next_kitty_id: u32,
+    /// What those were made of, to send a picture again for a smaller
+    /// box of cells ([`Pictures::fit_kitty`]). Not the logo's, which
+    /// only shows where it fits.
+    kitty_made_of: HashMap<String, Vec<u8>>,
+    /// Smaller copies the terminal has of those: the size each was
+    /// sent for last (columns, rows), and its id there.
+    kitty_fitted: HashMap<String, ((usize, usize), u32)>,
+    /// What is to be written to the terminal for such copies.
+    kitty_to_write: String,
     /// Those made into Sixel sequences.
     sixel: HashMap<String, String>,
     /// What those were made of (the picture, its columns and rows), to
@@ -115,6 +124,9 @@ impl Default for Pictures {
             previews: HashMap::new(),
             kitty_ids: HashMap::new(),
             next_kitty_id: 1,
+            kitty_made_of: HashMap::new(),
+            kitty_fitted: HashMap::new(),
+            kitty_to_write: String::new(),
             sixel: HashMap::new(),
             sixel_made_of: HashMap::new(),
             sixel_outdated: HashSet::new(),
@@ -188,6 +200,9 @@ impl Pictures {
                         preview.png_rows,
                     ));
                     self.kitty_ids.insert(key.clone(), id);
+                    if key != crate::logo::KEY {
+                        self.kitty_made_of.insert(key.clone(), preview.png.clone());
+                    }
                 }
                 Graphics::Blocks | Graphics::Off => {}
             }
@@ -213,8 +228,14 @@ impl Pictures {
             .filter(|key| *key != logo)
             .cloned()
             .collect();
+        // The smaller copies go with them; one not written yet is not
+        // written any more.
+        self.kitty_made_of.clear();
+        self.kitty_to_write.clear();
+        let copies: Vec<u32> = self.kitty_fitted.drain().map(|(_, (_, id))| id).collect();
         gone.iter()
             .filter_map(|key| self.kitty_ids.remove(key))
+            .chain(copies)
             .map(crate::kitty::delete)
             .collect()
     }
@@ -272,9 +293,61 @@ impl Pictures {
             }
         }
         Some(Drawn::Lines(match self.kitty_ids.get(key) {
-            Some(id) => placeholder_lines(preview, *id, max_width),
+            Some(id) => {
+                // Wider than its room: the smaller copy made for this
+                // room, all of it. (Where none was made, as for a layout
+                // that is not drawn, the picture's left part.)
+                let whole = (preview.png_columns, preview.png_rows);
+                let smaller = kitty_fitted(whole, max_width).filter(|size| *size != whole);
+                match (smaller, self.kitty_fitted.get(key)) {
+                    (Some(size), Some((made, copy))) if size == *made => {
+                        placeholder_lines(size, *copy, max_width)
+                    }
+                    _ => placeholder_lines(whole, *id, max_width),
+                }
+            }
             None => block_lines(preview, max_width),
         }))
+    }
+
+    /// A layout with room for `max_width` cells of a picture is about
+    /// to be made: kitty gets a smaller copy of each picture that is
+    /// wider. It draws a picture into the box of cells it was sent for
+    /// (all of it, with its shape kept), and placeholder cells only say
+    /// which cell of that box each is: fewer of them show a part of the
+    /// picture, never a smaller one. So a picture goes once more, under
+    /// an id of its own, for the box it has room for; one copy each, for
+    /// the size laid out last. [`Pictures::take_kitty`] has what to
+    /// write for it.
+    pub fn fit_kitty(&mut self, max_width: usize) {
+        for (key, png) in &self.kitty_made_of {
+            let Some(preview) = self.previews.get(key) else {
+                continue;
+            };
+            let whole = (preview.png_columns, preview.png_rows);
+            let Some(size) = kitty_fitted(whole, max_width).filter(|size| *size != whole) else {
+                continue;
+            };
+            let before = self.kitty_fitted.get(key);
+            if before.is_some_and(|(made, _)| *made == size) {
+                continue;
+            }
+            if let Some((_, id)) = before {
+                self.kitty_to_write.push_str(&crate::kitty::delete(*id));
+            }
+            let id = self.next_kitty_id;
+            self.next_kitty_id += 1;
+            self.kitty_to_write
+                .push_str(&crate::kitty::transmit(id, png, size.0, size.1));
+            self.kitty_fitted.insert(key.clone(), (size, id));
+        }
+    }
+
+    /// What to write to the terminal for the copies [`Pictures::fit_kitty`]
+    /// made, before the frame that shows them is written: its cells name
+    /// them.
+    pub fn take_kitty(&mut self) -> Option<String> {
+        (!self.kitty_to_write.is_empty()).then(|| std::mem::take(&mut self.kitty_to_write))
     }
 
     /// What a layout with pictures in it depends on, of this: when it
@@ -429,17 +502,27 @@ fn fitted(whole: (usize, usize), max_width: usize, view_rows: usize) -> Option<(
     Some((smaller(columns), smaller(rows)))
 }
 
+/// The columns and rows of the box a kitty picture of `whole` is shown
+/// in where `max_width` columns are there: its own, or both made smaller
+/// by the same factor ([`fitted`]) until it is no wider, and no wider
+/// than placeholders can say. A picture with room is never made smaller
+/// (one wider than placeholders can say shows what they can).
+fn kitty_fitted(whole: (usize, usize), max_width: usize) -> Option<(usize, usize)> {
+    if whole.0 <= max_width {
+        return Some(whole);
+    }
+    fitted(whole, max_width.min(crate::kitty::MAX_CELLS), 0)
+}
+
 /// Reserve the cells for a picture the terminal draws itself (kitty
-/// graphics): each cell holds a placeholder that names the picture (by
-/// its colour) and which part of it belongs there.
-fn placeholder_lines(preview: &Preview, id: u32, max_width: usize) -> Vec<Line<'static>> {
-    let columns = preview
-        .png_columns
-        .min(max_width)
-        .min(crate::kitty::MAX_CELLS);
+/// graphics), sent for a box of `size` (columns, rows): each cell holds
+/// a placeholder that names the picture (by its colour) and which part
+/// of it belongs there.
+fn placeholder_lines(size: (usize, usize), id: u32, max_width: usize) -> Vec<Line<'static>> {
+    let columns = size.0.min(max_width).min(crate::kitty::MAX_CELLS);
     let (r, g, b) = crate::kitty::id_color(id);
     let style = Style::new().fg(Color::Rgb(r, g, b));
-    (0..preview.png_rows.min(crate::kitty::MAX_CELLS))
+    (0..size.1.min(crate::kitty::MAX_CELLS))
         .map(|row| {
             let mut spans = vec![Span::raw("  ")];
             spans.extend(
@@ -558,6 +641,106 @@ mod tests {
         // Another way of drawing: the logo is made anew, the old one goes.
         pictures.graphics = Graphics::Blocks;
         assert_eq!(pictures.ensure_logo(), Some(crate::kitty::delete(3)));
+    }
+
+    /// The id (as kitty reads it from the cells' colour) and the size
+    /// in rows and columns of placeholder lines.
+    fn placeholders(drawn: Option<Drawn>) -> (Vec<Color>, usize, usize) {
+        let Some(Drawn::Lines(lines)) = drawn else {
+            panic!("lines");
+        };
+        let cells = |line: &Line<'static>| -> Vec<Span<'static>> {
+            let pieces = line.spans.iter();
+            pieces
+                .filter(|span| crate::kitty::is_placeholder(&span.content))
+                .cloned()
+                .collect()
+        };
+        let mut colours: Vec<Color> = lines
+            .iter()
+            .flat_map(cells)
+            .filter_map(|span| span.style.fg)
+            .collect();
+        colours.dedup();
+        (colours, lines.len(), cells(&lines[0]).len())
+    }
+
+    #[test]
+    fn kitty_shows_a_picture_wider_than_its_room_whole_and_smaller() {
+        let mut pictures = pictures(Graphics::Kitty);
+        let wide = Preview {
+            png_columns: 60,
+            png_rows: 18,
+            ..preview()
+        };
+        let sent = pictures.add("$a".into(), wide).expect("sent");
+        assert!(sent.contains("i=1,c=60,r=18"), "{sent:?}");
+        let of = |id: u32| {
+            let (r, g, b) = crate::kitty::id_color(id);
+            vec![Color::Rgb(r, g, b)]
+        };
+
+        // Room enough: as it was sent, and nothing more is.
+        pictures.fit_kitty(80);
+        assert_eq!(pictures.take_kitty(), None);
+        assert_eq!(placeholders(pictures.drawn("$a", 80)), (of(1), 18, 60));
+        pictures.fit_kitty(60);
+        assert_eq!(pictures.take_kitty(), None);
+        assert_eq!(placeholders(pictures.drawn("$a", 60)), (of(1), 18, 60));
+
+        // Half the room: the terminal gets it once more, for a box of
+        // half the columns and rows, into which it fits all of it; the
+        // cells name that copy, and each its place in the smaller box.
+        pictures.fit_kitty(30);
+        let copy = pictures.take_kitty().expect("a smaller copy");
+        assert_eq!(copy, crate::kitty::transmit(2, b"png", 30, 9));
+        assert_eq!(placeholders(pictures.drawn("$a", 30)), (of(2), 9, 30));
+        let Some(Drawn::Lines(lines)) = pictures.drawn("$a", 30) else {
+            panic!("lines");
+        };
+        let last = lines[8].spans.last().map(|span| span.content.to_string());
+        assert_eq!(last, Some(crate::kitty::placeholder(8, 29)));
+        // Once per size.
+        pictures.fit_kitty(30);
+        assert_eq!(pictures.take_kitty(), None);
+
+        // Another width: the copy before goes, one for it comes.
+        pictures.fit_kitty(20);
+        let copy = pictures.take_kitty().expect("another copy");
+        assert_eq!(
+            copy,
+            crate::kitty::delete(2) + crate::kitty::transmit(3, b"png", 20, 6).as_str()
+        );
+        assert_eq!(placeholders(pictures.drawn("$a", 20)), (of(3), 6, 20));
+        // With room again it is the whole one.
+        pictures.fit_kitty(80);
+        assert_eq!(pictures.take_kitty(), None);
+        assert_eq!(placeholders(pictures.drawn("$a", 80)), (of(1), 18, 60));
+
+        // A width nothing was made for (a layout that is not drawn):
+        // its left part, as far as there is room.
+        assert_eq!(placeholders(pictures.drawn("$a", 45)), (of(1), 18, 45));
+
+        // Leaving the room lets go of the copy too.
+        let mut gone = pictures.clear();
+        gone.sort();
+        assert_eq!(gone, [crate::kitty::delete(1), crate::kitty::delete(3)]);
+        pictures.fit_kitty(20);
+        assert_eq!(pictures.take_kitty(), None);
+    }
+
+    #[test]
+    fn a_smaller_copy_never_sent_is_not_sent_after_its_room_was_left() {
+        let mut pictures = pictures(Graphics::Kitty);
+        let wide = Preview {
+            png_columns: 60,
+            png_rows: 18,
+            ..preview()
+        };
+        pictures.add("$a".into(), wide);
+        pictures.fit_kitty(30);
+        pictures.clear();
+        assert_eq!(pictures.take_kitty(), None);
     }
 
     #[test]

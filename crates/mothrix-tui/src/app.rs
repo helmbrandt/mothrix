@@ -380,6 +380,9 @@ pub struct App {
     /// what it asks about (a terminal too small; set while drawing, as
     /// the click targets are): it takes no key but Esc.
     pub overlay_unseen: bool,
+    /// The same of the room info beside the conversation: the last
+    /// frame listed none of the room's people, whom its keys are about.
+    pub panel_unseen: bool,
     /// The colours drawn: those of `themes.shown()`.
     pub theme: Theme,
     /// Which theme is shown, and what the config keeps of it.
@@ -505,6 +508,7 @@ impl App {
             key_guard: std::time::Duration::from_millis(if cfg!(test) { 0 } else { 900 }),
             overlays: Overlays::default(),
             overlay_unseen: false,
+            panel_unseen: false,
             viewport: Viewport::default(),
             effects: Vec::new(),
             theme,
@@ -1269,7 +1273,11 @@ impl App {
                     });
                 }
                 self.composer_mentions.clear();
-                self.composer.set(&item.body);
+                // As it would be typed, so that Enter sends what it was:
+                // an emote with its `/me`, a slash at the start doubled.
+                let emote = matches!(item.kind, ItemKind::Emote);
+                self.composer
+                    .set(&crate::composed::as_typed(&item.body, emote));
                 self.compose = Compose::Edit {
                     event_id: item.event_id,
                 };
@@ -2074,6 +2082,11 @@ impl App {
             _ => true,
         };
         if !offered {
+            // It stays in the box, as a line that is no command does: but
+            // never a recovery key.
+            if name != "recover" {
+                self.composer.set(text);
+            }
             self.notice = Some(crate::features::NOT_ON_ISERV.to_owned());
             return;
         }
@@ -2326,7 +2339,7 @@ impl App {
                 if let Some(help) = self.overlays.get_mut::<Help>() {
                     help.scroll = match mouse.kind {
                         MouseEventKind::ScrollUp => help.scroll.saturating_sub(3),
-                        _ => help.scroll + 3,
+                        _ => help.scroll.saturating_add(3),
                     };
                 }
             }
@@ -3507,6 +3520,7 @@ mod tests {
                 "{line}"
             );
             app.notice = None;
+            app.composer.clear();
         };
         for line in [
             "/dm @amy:x",
@@ -3517,6 +3531,15 @@ mod tests {
         ] {
             refused(&mut app, line);
         }
+        // What was typed is not lost with it (a key never stays).
+        type_text(&mut app, "/dm @amy:x");
+        app.on_event(key(KeyCode::Enter));
+        assert_eq!(app.composer.text(), "/dm @amy:x");
+        app.composer.clear();
+        type_text(&mut app, "/Recover EsTc");
+        app.on_event(key(KeyCode::Enter));
+        assert!(app.composer.is_empty());
+        app.notice = None;
         // Joining is there.
         type_text(&mut app, "/join #club:x");
         let commands = app.on_event(key(KeyCode::Enter));
@@ -4276,6 +4299,49 @@ mod tests {
             &commands[..],
             [Command::Edit { event_id, text, .. }] if event_id == "$2" && text == "mine!"
         ));
+    }
+
+    #[test]
+    fn an_emote_edited_stays_an_emote_and_a_message_that_looks_like_one_a_message() {
+        let mut app = app();
+        app.on_event(key(KeyCode::Enter));
+        let mut emote = message("$1", "waves", true);
+        emote.kind = ItemKind::Emote;
+        app.tell(Update::Timeline {
+            room: "!a".into(),
+            items: vec![emote, message("$2", "/me is cool", true)],
+        });
+
+        // The box holds each as it would be typed to go out as it was.
+        app.select("$1".into());
+        let mut commands = Vec::new();
+        app.on_bar(BarAction::Edit, &mut commands);
+        assert_eq!(app.composer.text(), "/me waves");
+        type_text(&mut app, " twice");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::Edit { event_id, text, emote: true, .. }]
+                    if event_id == "$1" && text == "waves twice"
+            ),
+            "{commands:?}"
+        );
+
+        app.select("$2".into());
+        let mut commands = Vec::new();
+        app.on_bar(BarAction::Edit, &mut commands);
+        assert_eq!(app.composer.text(), "//me is cool");
+        type_text(&mut app, "!");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::Edit { event_id, text, emote: false, .. }]
+                    if event_id == "$2" && text == "/me is cool!"
+            ),
+            "{commands:?}"
+        );
     }
 
     #[test]

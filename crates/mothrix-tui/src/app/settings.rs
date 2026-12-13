@@ -287,11 +287,26 @@ impl App {
         }
     }
 
-    /// Take what was typed for a setting.
+    /// Take what was typed for a setting. A secret's field opens empty,
+    /// so nothing typed there is nothing new: what is stored stays, as
+    /// with Esc (Delete on the row takes it away).
     fn set_typed_setting(&mut self, setting: Setting, typed: String) {
+        if typed.is_empty() && self.setting_is_secret(setting) {
+            return;
+        }
         if let Setting::Pref(key) = setting {
             self.set_pref(key, serde_json::Value::String(typed));
         }
+    }
+
+    /// Whether a row holds what is not shown and typed anew: an API key,
+    /// an address with a password in it.
+    pub fn setting_is_secret(&self, setting: Setting) -> bool {
+        let Setting::Pref(key) = setting else {
+            return false;
+        };
+        let row = self.pref_row(key);
+        matches!(row, Some(row) if matches!(row.kind, Kind::Text { secret: true, .. }))
     }
 
     pub(super) fn on_settings_key(&mut self, key: KeyEvent) {
@@ -329,6 +344,13 @@ impl App {
                 self.change_setting(setting, true);
             }
             KeyCode::Left | KeyCode::Char('h') => self.change_setting(setting, false),
+            // A secret cannot be emptied in its field, which is empty
+            // before anything is typed.
+            KeyCode::Delete if self.setting_is_secret(setting) => {
+                if let Setting::Pref(key) = setting {
+                    self.set_pref(key, serde_json::Value::String(String::new()));
+                }
+            }
             _ => {}
         }
     }
@@ -340,6 +362,11 @@ mod tests {
 
     fn key(code: KeyCode) -> Event {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    /// (Where a test's own `key` names a setting.)
+    fn key_event(code: KeyCode) -> Event {
+        key(code)
     }
 
     #[test]
@@ -457,5 +484,60 @@ mod tests {
         }
         app.on_event(key(KeyCode::Enter));
         assert_eq!(app.state.prefs.proxy, "http://amy:new@p:3128");
+    }
+
+    #[test]
+    fn a_secret_is_kept_by_enter_on_its_empty_field_and_goes_with_delete() {
+        for (key, set) in [
+            ("languagetool_api_key", "s3cret"),
+            ("proxy", "http://amy:pw@p:3128"),
+        ] {
+            let mut app = App::new(theme::THEMES[0], "@me:x".into());
+            app.set_pref(key, set.into());
+            let stored = |app: &App| match key {
+                "proxy" => app.state.prefs.proxy.clone(),
+                _ => app.state.prefs.languagetool_api_key.clone(),
+            };
+            app.overlays.open(SettingsDialog {
+                cursor: Setting::Pref(key).index(),
+                edit: None,
+            });
+            // Its field opens empty (a secret is not shown): Enter there
+            // is no new, empty value.
+            app.on_event(key_event(KeyCode::Enter));
+            app.on_event(key_event(KeyCode::Enter));
+            let settings = app.overlays.get::<SettingsDialog>().unwrap();
+            assert!(settings.edit.is_none(), "{key}");
+            assert_eq!(stored(&app), set, "{key}");
+            // Delete on the row takes it away.
+            app.on_event(key_event(KeyCode::Delete));
+            assert_eq!(stored(&app), "", "{key}");
+        }
+    }
+
+    #[test]
+    fn delete_clears_only_a_secret_and_a_field_shown_is_emptied_by_enter() {
+        let mut app = App::new(theme::THEMES[0], "@me:x".into());
+        app.set_pref("languagetool_username", "amy@example.org".into());
+        app.set_pref("proxy", "http://p:3128".into());
+        for (key, _) in [("languagetool_username", ()), ("proxy", ())] {
+            app.overlays.open(SettingsDialog {
+                cursor: Setting::Pref(key).index(),
+                edit: None,
+            });
+            app.on_event(key_event(KeyCode::Delete));
+        }
+        assert_eq!(app.state.prefs.languagetool_username, "amy@example.org");
+        assert_eq!(app.state.prefs.proxy, "http://p:3128");
+        // What is shown in its field is seen to be emptied.
+        app.on_event(key_event(KeyCode::Enter));
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('u'),
+            KeyModifiers::CONTROL,
+        )));
+        let edit = app.overlays.get::<SettingsDialog>().unwrap().edit.as_ref();
+        assert_eq!(edit.map(|input| input.text()), Some(""));
+        app.on_event(key_event(KeyCode::Enter));
+        assert_eq!(app.state.prefs.proxy, "");
     }
 }

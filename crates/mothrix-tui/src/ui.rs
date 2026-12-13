@@ -108,6 +108,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_composer(frame, app, composer);
     if panel_width > 0 {
         draw_info_panel(frame, app, panel);
+    } else {
+        app.panel_unseen = false;
     }
     draw_mentions(frame, app, composer);
     draw_status(frame, app, status);
@@ -927,6 +929,9 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
     };
 
     app.pictures.view_rows = view.height as usize;
+    // (The room a picture has in a row: `Layout::of` asks for the same.)
+    app.pictures
+        .fit_kitty((view.width as usize).saturating_sub(2));
     // The layout of last time, while nothing it was made from changed.
     let made = conversation::Made::of(app, view.width as usize);
     let layout = match app.laid_out.take() {
@@ -1924,10 +1929,14 @@ fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &Settin
         height: 1,
         ..inner
     };
-    let text = if editing.is_some() {
-        " type or paste · Enter save · Esc cancel"
-    } else {
-        " ↑↓ choose · Enter or click to change · Esc close"
+    // A secret's field is empty before anything is typed, so Enter
+    // there keeps what is stored, and Delete on the row takes it away.
+    let secret = app.setting_is_secret(Setting::at(settings.cursor));
+    let text = match (editing.is_some(), secret) {
+        (true, true) => " type or paste · Enter save (empty: keep) · Esc cancel",
+        (true, false) => " type or paste · Enter save · Esc cancel",
+        (false, true) => " ↑↓ choose · Enter to change · Del to clear · Esc close",
+        (false, false) => " ↑↓ choose · Enter or click to change · Esc close",
     };
     put(frame, Paragraph::new(Span::styled(text, dim)), help);
     // Which mothrix this is, on the free line under the settings.
@@ -2890,7 +2899,13 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
     let Some(inner) = dialog(frame, app, area, "Room", 76, height) else {
         return;
     };
-    room_info_content(frame, app, inner, &info);
+    // Its keys and buttons are about the person under the cursor:
+    // where none is listed, nobody sees who that is.
+    let hits = app.hits.len();
+    if !room_info_content(frame, app, inner, &info) {
+        app.hits.truncate(hits);
+        unseen(frame, app, area);
+    }
 }
 
 /// The room info beside the conversation: the room's info and people, or
@@ -2921,9 +2936,19 @@ fn draw_info_panel(frame: &mut Frame, app: &mut App, area: Rect) {
         width: inner.width.saturating_sub(2),
         ..inner
     };
-    match &panel.settings {
-        Some(settings) => room_settings_content(frame, app, inner, settings, 3),
-        None => room_info_content(frame, app, inner, &panel.info),
+    // (No dialog, so nothing is said over it: with the people out of
+    // sight, `on_panel_key` takes only Esc and says why, and no button
+    // is there to be clicked.)
+    let hits = app.hits.len();
+    app.panel_unseen = match &panel.settings {
+        Some(settings) => {
+            room_settings_content(frame, app, inner, settings, 3);
+            false
+        }
+        None => !room_info_content(frame, app, inner, &panel.info),
+    };
+    if app.panel_unseen {
+        app.hits.truncate(hits);
     }
     // Its left edge can be dragged.
     app.hits.push(Hit {
@@ -2951,7 +2976,10 @@ fn button_rows<'a>(width: u16, buttons: &[(&'a str, HitAction)]) -> Vec<Vec<(&'a
 }
 
 /// What the room info shows, inside `inner`: the dialog's or the panel's.
-fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomInfo) {
+/// False where it is too low to list any of the room's people while its
+/// keys are about the one under the cursor (nothing is asked or typed):
+/// then they must not be taken.
+fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomInfo) -> bool {
     use crate::app::{InfoAction, InfoConfirm, InfoInput, InfoMode};
 
     let theme = app.theme;
@@ -2963,7 +2991,7 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
             Paragraph::new(Span::styled(" Loading…", dim)),
             line_at(1),
         );
-        return;
+        return true;
     };
     let width = inner.width as usize;
 
@@ -3075,6 +3103,8 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
 
     // The list scrolls to keep the cursor in view.
     let rows = inner.height.saturating_sub(5 + below) as usize;
+    let people_seen =
+        rows > 0 || details.members.is_empty() || !matches!(info.mode, InfoMode::List);
     let first = info.cursor.saturating_sub(rows.saturating_sub(1));
     for (offset, (index, member)) in details
         .members
@@ -3247,6 +3277,7 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
             }
         }
     }
+    people_seen
 }
 
 /// A room's settings: who may join, who reads the history, encryption,
@@ -3807,7 +3838,10 @@ fn draw_emoji_picker(frame: &mut Frame, app: &mut App, area: Rect, picker: Emoji
             Rect { height: 1, ..list },
         );
     }
-    for (offset, row) in grid.rows.iter().skip(scroll).take(page).enumerate() {
+    // Where the grid has no line (`page` is one even then, for the
+    // keys), no emoji is drawn nor to be clicked, and none is picked.
+    let seen = usize::from(list.height);
+    for (offset, row) in grid.rows.iter().skip(scroll).take(seen).enumerate() {
         let y = list.y + offset as u16;
         match row {
             GridRow::Title(title) => put(
@@ -3891,6 +3925,9 @@ fn draw_emoji_picker(frame: &mut Frame, app: &mut App, area: Rect, picker: Emoji
         )),
         help,
     );
+    if seen == 0 && !grid.emoji.is_empty() {
+        unseen(frame, app, area);
+    }
 }
 
 fn draw_search(frame: &mut Frame, app: &mut App, area: Rect, search: Search) {
@@ -4038,6 +4075,11 @@ fn draw_search(frame: &mut Frame, app: &mut App, area: Rect, search: Search) {
         )),
         help,
     );
+    // Enter opens the hit chosen: not one of a list without a line.
+    let listed = !search.hits.is_empty() && !search.waiting && search.searched.is_some();
+    if listed && list.height == 0 {
+        unseen(frame, app, area);
+    }
 }
 
 fn short_date(ts_ms: u64) -> String {
@@ -4208,6 +4250,229 @@ mod tests {
                 assert!(screen.contains(setting.label()), "{screen}");
             }
         }
+    }
+
+    #[test]
+    fn a_secret_setting_says_how_it_is_kept_and_how_it_is_cleared() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        app.state.prefs.languagetool_api_key = "s3cret".into();
+        let cursor = Setting::Pref("languagetool_api_key").index();
+        app.overlays.open(SettingsDialog { cursor, edit: None });
+        let screen = render_to_text(&mut app, 100, 44);
+        assert!(screen.contains("set (hidden)"), "{screen}");
+        assert!(screen.contains("Del to clear"), "{screen}");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let screen = render_to_text(&mut app, 100, 44);
+        assert!(screen.contains("Enter save (empty: keep)"), "{screen}");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Delete)));
+        let screen = render_to_text(&mut app, 100, 44);
+        assert!(!screen.contains("set (hidden)"), "{screen}");
+        assert_eq!(app.state.prefs.languagetool_api_key, "");
+
+        // Another row has neither.
+        app.overlays.close::<SettingsDialog>();
+        app.overlays.open(SettingsDialog {
+            cursor: 0,
+            edit: None,
+        });
+        let screen = render_to_text(&mut app, 100, 44);
+        assert!(!screen.contains("Del to clear"), "{screen}");
+    }
+
+    /// The first room's info with us (an admin) and Amy in it, open as
+    /// a dialog, the cursor on Amy.
+    fn info_about_amy(app: &mut App) {
+        use crate::model::{RoomDetails, RoomMember};
+        let room = app.state.rooms[0].id.clone();
+        let me = app.own_user_in(&room);
+        let member = |id: &str, name: &str, level: i64| RoomMember {
+            user_id: id.into(),
+            name: name.into(),
+            level,
+            ..RoomMember::default()
+        };
+        let mut details = RoomDetails {
+            room,
+            name: "Lunch".into(),
+            members: vec![member(&me, "Me", 100), member("@amy:x", "Amy", 0)],
+            can_kick: true,
+            can_ban: true,
+            ..RoomDetails::default()
+        };
+        details.settings.own_level = 100;
+        app.tell(Update::RoomDetails(details));
+        if let Some(info) = app.overlays.get_mut::<crate::app::RoomInfo>() {
+            info.cursor = 1;
+        }
+        if let Some(panel) = &mut app.panel {
+            panel.info.cursor = 1;
+        }
+    }
+
+    #[test]
+    fn a_room_info_that_shows_none_of_its_people_does_nothing_to_one() {
+        use crate::app::{InfoMode, RoomInfo};
+        use crossterm::event::{KeyCode, KeyEvent};
+        let key = |code| Event::Key(KeyEvent::from(code));
+        let mut app = sample();
+        let room = app.state.rooms[0].id.clone();
+        let mut commands = Vec::new();
+        app.open_room_info(room, &mut commands);
+        info_about_amy(&mut app);
+        let mode = |app: &App| app.overlays.get::<RoomInfo>().map(|info| info.mode.clone());
+
+        // Tall enough for a line of the list: the key asks about her.
+        let screen = render_to_text(&mut app, 100, 14);
+        assert!(screen.contains("@amy:x") && !app.overlay_unseen, "{screen}");
+        app.on_event(key(KeyCode::Char('x')));
+        assert!(matches!(mode(&app), Some(InfoMode::Confirm(_))));
+        app.on_event(key(KeyCode::Char('n')));
+        assert!(matches!(mode(&app), Some(InfoMode::List)));
+
+        // One row lower nobody is listed: no key removes, bans or
+        // writes to the one the cursor is on.
+        for height in 8..=13 {
+            let screen = render_to_text(&mut app, 100, height);
+            assert!(!screen.contains("@amy:x"), "{height}\n{screen}");
+            assert!(screen.contains("too small"), "{height}\n{screen}");
+            for pressed in ['x', 'b', 'm', 'r'] {
+                let commands = app.on_event(key(KeyCode::Char(pressed)));
+                assert!(commands.is_empty(), "{height} {pressed}: {commands:?}");
+                assert!(
+                    matches!(mode(&app), Some(InfoMode::List)),
+                    "{height} {pressed}"
+                );
+            }
+            assert!(app.on_event(key(KeyCode::Enter)).is_empty(), "{height}");
+            // Nor does a click on what is still drawn of its buttons.
+            if screen.contains("x  remove") {
+                click(&mut app, "x  remove", &screen);
+                assert!(matches!(mode(&app), Some(InfoMode::List)), "{height}");
+            }
+        }
+        app.on_event(key(KeyCode::Esc));
+        assert!(!app.overlays.is_open::<RoomInfo>());
+    }
+
+    #[test]
+    fn the_info_panel_that_shows_none_of_its_people_does_nothing_to_one() {
+        use crate::app::InfoMode;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let key = |code| Event::Key(KeyEvent::from(code));
+        let mut app = sample();
+        app.state.open_room = Some(app.state.rooms[0].id.clone());
+        render_to_text(&mut app, 160, 30);
+        let mut commands = Vec::new();
+        app.show_room_info(app.state.rooms[0].id.clone(), &mut commands);
+        assert!(app.panel.is_some() && app.focus == Focus::Panel);
+        info_about_amy(&mut app);
+        let mode = |app: &App| app.panel.as_ref().map(|panel| panel.info.mode.clone());
+
+        let screen = render_to_text(&mut app, 160, 30);
+        assert!(screen.contains("@amy:x"), "{screen}");
+        app.on_event(key(KeyCode::Char('x')));
+        assert!(matches!(mode(&app), Some(InfoMode::Confirm(_))));
+        app.on_event(key(KeyCode::Char('n')));
+
+        let screen = render_to_text(&mut app, 160, 10);
+        assert!(!screen.contains("@amy:x"), "{screen}");
+        click(&mut app, "x  remove", &screen);
+        assert!(matches!(mode(&app), Some(InfoMode::List)));
+        for pressed in ['x', 'b', 'm', 'r'] {
+            let commands = app.on_event(key(KeyCode::Char(pressed)));
+            assert!(commands.is_empty(), "{pressed}: {commands:?}");
+            assert!(matches!(mode(&app), Some(InfoMode::List)), "{pressed}");
+        }
+        assert!(
+            app.notice.as_deref().is_some_and(|n| n.contains("too low")),
+            "{:?}",
+            app.notice
+        );
+        // Esc gives the keys back, and a taller terminal the people.
+        app.on_event(key(KeyCode::Esc));
+        assert_eq!(app.focus, Focus::Composer);
+        app.focus = Focus::Panel;
+        render_to_text(&mut app, 160, 30);
+        app.on_event(key(KeyCode::Char('x')));
+        assert!(matches!(mode(&app), Some(InfoMode::Confirm(_))));
+    }
+
+    #[test]
+    fn a_search_that_shows_none_of_what_it_found_opens_none() {
+        use crate::app::Search;
+        use crate::model::SearchHit;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let key = |code| Event::Key(KeyEvent::from(code));
+        let mut app = sample();
+        app.state.open_room = Some("!lunch".into());
+        let mut search = Search {
+            hits: vec![SearchHit {
+                room: "!lunch".into(),
+                room_name: "Lunch Club".into(),
+                event_id: "$found".into(),
+                sender: "Amy".into(),
+                ts_ms: 1,
+                text: "pizza tonight".into(),
+            }],
+            searched: Some(("pizza".into(), false)),
+            ..Search::default()
+        };
+        search.input.set("pizza");
+        app.overlays.open(search);
+
+        // At eight rows the dialog is there, without a line for hits.
+        let screen = render_to_text(&mut app, 100, 8);
+        assert!(screen.contains("Search"), "{screen}");
+        assert!(!screen.contains("pizza tonight"), "{screen}");
+        assert!(app.overlay_unseen, "{screen}");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(commands.is_empty(), "{commands:?}");
+        assert!(app.overlays.is_open::<Search>());
+
+        // One more and it shows, and Enter goes there.
+        let screen = render_to_text(&mut app, 100, 9);
+        assert!(screen.contains("pizza tonight"), "{screen}");
+        assert!(!app.overlay_unseen);
+        app.on_event(key(KeyCode::Enter));
+        assert!(!app.overlays.is_open::<Search>());
+
+        // Nothing found yet: a query is typed and sent at any height.
+        let mut app = sample();
+        app.state.open_room = Some("!lunch".into());
+        app.overlays.open(Search::default());
+        render_to_text(&mut app, 100, 8);
+        assert!(!app.overlay_unseen);
+    }
+
+    #[test]
+    fn an_emoji_picker_that_shows_no_emoji_takes_none() {
+        use crate::app::{EmojiPicker, PickFor};
+        use crossterm::event::{KeyCode, KeyEvent};
+        let key = |code| Event::Key(KeyEvent::from(code));
+        let mut app = sample();
+        app.state.open_room = Some("!lunch".into());
+        app.overlays.open(EmojiPicker::new(PickFor::Insert));
+
+        let screen = render_to_text(&mut app, 100, 8);
+        assert!(app.overlay_unseen, "{screen}");
+        // No cell of the grid is there to be clicked either.
+        assert!(
+            !app.hits
+                .iter()
+                .any(|hit| matches!(hit.action, HitAction::EmojiPick(_))),
+            "{screen}"
+        );
+        app.on_event(key(KeyCode::Enter));
+        assert!(app.overlays.is_open::<EmojiPicker>());
+        assert!(app.composer.is_empty());
+
+        render_to_text(&mut app, 100, 9);
+        assert!(!app.overlay_unseen);
+        app.on_event(key(KeyCode::Enter));
+        assert!(!app.overlays.is_open::<EmojiPicker>());
+        assert!(!app.composer.is_empty());
     }
 
     #[test]
@@ -5848,6 +6113,63 @@ mod tests {
             matches!(&commands[..], [Command::Verify(VerifyInput::Confirm)]),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn a_kitty_picture_wider_than_the_conversation_is_shown_whole_and_smaller() {
+        let mut app = sample();
+        app.pictures.graphics = crate::app::Graphics::Kitty;
+        app.state.open_room = Some("!lunch".into());
+        let mut picture = message("pic", "Amy", "[image] cat.png", 1_000);
+        picture.kind = ItemKind::Media;
+        picture.image = true;
+        app.tell(Update::Timeline {
+            room: "!lunch".into(),
+            items: vec![picture],
+        });
+        app.tell(Update::Preview {
+            event_id: "$pic".into(),
+            preview: Preview {
+                width: 2,
+                height: 2,
+                pixels: vec![[1, 2, 3, 255]; 4],
+                png: b"png".to_vec(),
+                png_columns: 60,
+                png_rows: 18,
+            },
+        });
+        assert_eq!(app.take_graphics().len(), 1);
+        let picture_rows = |screen: &str| -> Vec<usize> {
+            let rows = screen.lines();
+            rows.map(|line| line.matches('\u{10EEEE}').count())
+                .filter(|cells| *cells > 0)
+                .collect()
+        };
+
+        // Room for all of it: as it was sent.
+        let screen = render_to_text(&mut app, 120, 40);
+        assert_eq!(picture_rows(&screen), vec![60; 18], "{screen}");
+        assert_eq!(app.pictures.take_kitty(), None);
+
+        // A narrow terminal: fewer columns, and fewer rows by as much,
+        // of a copy the terminal fits the whole picture into.
+        let screen = render_to_text(&mut app, 60, 40);
+        let rows = picture_rows(&screen);
+        let columns = rows[0];
+        assert!(
+            columns < 60 && rows.iter().all(|row| *row == columns),
+            "{screen}"
+        );
+        assert_eq!(rows.len(), columns * 18 / 60, "{screen}");
+        let copy = app.pictures.take_kitty().expect("a copy for that box");
+        assert!(
+            copy.starts_with("\x1b_Ga=T,U=1,")
+                && copy.contains(&format!(",c={columns},r={},", rows.len())),
+            "{copy:?}"
+        );
+        // Drawn again, nothing is sent again.
+        render_to_text(&mut app, 60, 40);
+        assert_eq!(app.pictures.take_kitty(), None);
     }
 
     #[test]

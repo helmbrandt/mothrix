@@ -14,7 +14,7 @@ use crate::input::Input;
 pub const ADD_FIELDS: [&str; 4] = ["Server", "User", "Password", "Name"];
 const SERVER: usize = 0;
 const USER: usize = 1;
-const PASSWORD: usize = 2;
+pub(super) const PASSWORD: usize = 2;
 const NAME: usize = 3;
 
 #[derive(Clone, Debug, Default)]
