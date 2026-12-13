@@ -660,8 +660,10 @@ export type Local =
   /** An emoji picked on the emoji page, for the box that asked (`asked`). */
   | { type: "picked"; asked: number; emoji: string }
   /** What the screens say themselves (the desktop's engine ended, a file
-   * saved, an event that could not be read). */
-  | { type: "say"; text: string }
+   * saved, an event that could not be read). `stays`: it does not go by
+   * itself, only when pressed (after it nothing works any more: the
+   * desktop's engine ended). */
+  | { type: "say"; text: string; stays?: boolean }
   /** The notice `text` went (its time was up, or it was pressed); a
    * newer one stays. */
   | { type: "notice_gone"; text: string }
@@ -748,6 +750,9 @@ export interface State {
   signIn: SignIn;
   favourites: string[];
   notice: string | null;
+  /** A notice that stays until pressed (`say` with `stays`): after it
+   * nothing works any more, and that must not pass unseen. */
+  lasting: string | null;
   release: Release | null;
   /** Which mothrix runs, as the desktop's engine told it (the iPhone's
    * host answers when asked: `Transport.about`). */
@@ -814,6 +819,7 @@ export function initialState(): State {
     signIn: { busy: false, error: null, lines: [] },
     favourites: [],
     notice: null,
+    lasting: null,
     release: null,
     about: null,
     searchHits: null,
@@ -1072,7 +1078,7 @@ export function reduce(state: State, event: Input): Step {
       if (!answers(state, "emoji", event.asked)) return next({});
       return next({ picked: { asked: event.asked, emoji: event.emoji } });
     case "say":
-      return next({ notice: event.text });
+      return next({ notice: event.text, ...(event.stays ? { lasting: event.text } : {}) });
     case "notice_gone":
       return state.notice === event.text ? next({ notice: null }) : next({});
     case "key_kept":

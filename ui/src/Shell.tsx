@@ -6,8 +6,8 @@
 // recovery key that must be seen. A shell keeps its layout: where the
 // room list is, its first page, where the notice sits.
 
-import { effect, signal, Text, untracked, View } from "nsh";
-import { act, apply, notice, openRoom, openThread, recoveryKey } from "./bridge";
+import { effect, Text, untracked, View } from "nsh";
+import { act, apply, lasting, notice, openRoom, openThread, recoveryKey } from "./bridge";
 import { Conversation } from "./Conversation";
 import { EditsPage, EmojiPage, ForwardPage, PollPage, TextPage } from "./Pages";
 import { RoomInfo } from "./RoomInfo";
@@ -101,12 +101,10 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
 
 /** How long a notice stays by itself. */
 const NOTICE_MS = 6000;
-/** A notice that stays until pressed: after it nothing works any more
- * (the desktop's engine ended), and that must not pass unseen. */
-export const lasting = signal<string | null>(null);
 
 /** What Rust (or the shell) has to say, over the pages: it goes by
- * itself after a while, or at once when pressed. */
+ * itself after a while, or at once when pressed; one said to stay
+ * (`lasting`: the desktop's engine ended) only when pressed. */
 export function Notice(props: { class: string; style?: Record<string, number> }) {
   effect(() => {
     const shown = notice();

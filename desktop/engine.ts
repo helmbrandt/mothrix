@@ -11,7 +11,6 @@
 import { Notifications } from "nsh";
 import proc, { platform, spawn } from "process";
 import { act, apply, type Transport } from "../ui/src/bridge";
-import { lasting } from "../ui/src/Shell";
 
 let engine: ReturnType<typeof spawn> | null = null;
 /** Whether the engine shows the notifications (Linux), not nsh: a click on
@@ -52,8 +51,8 @@ export const engineTransport: Transport = {
     engine.on("exit", (result) => {
       engine = null;
       const ended = `mothrix-engine ended (${result.error ?? result.signal ?? `code ${result.code}`}).`;
-      lasting.set(ended);
-      apply({ type: "say", text: ended });
+      // It stays until pressed: nothing works any more after it.
+      apply({ type: "say", text: ended, stays: true });
     });
     // The first snapshot comes by itself; this one is for a reload.
     tellEngine("refresh");

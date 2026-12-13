@@ -529,7 +529,10 @@ test("what the screens are done with goes through the reducer too", () => {
   // A notice gone by its time, or pressed; a newer one stays.
   expect(step(before, { type: "notice_gone", text: "Saved." }).state.notice).toBe(null);
   expect(step(before, { type: "notice_gone", text: "older" }).changed).toEqual([]);
-  expect(step(before, { type: "say", text: "Engine ended." }).state.notice).toBe("Engine ended.");
+  expect(step(before, { type: "say", text: "Saved: a.pdf" }).state.lasting).toBe(null);
+  // One that stays until pressed (the desktop's engine ended).
+  const ended = step(before, { type: "say", text: "Engine ended.", stays: true }).state;
+  expect([ended.notice, ended.lasting]).toEqual(["Engine ended.", "Engine ended."]);
   expect(step(before, { type: "key_kept" }).state.recoveryKey).toBe(null);
   // Scrolled to: a message asked to be shown since stays.
   expect(step(before, { type: "revealed", event_id: "$1" }).state.reveal).toBe(null);
