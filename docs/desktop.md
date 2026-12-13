@@ -35,7 +35,8 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   come back on stdout, both as JSON lines, the same JSON as the iPhone
   app's (`mothrix-ffi`'s `view.rs`); a long event comes in pieces
   (`+…` lines, then `=…`). The engine's own lines (`refresh`, `focus`,
-  `clicked`, `pick` in; `notice`, `raise` out) are read and
+  `clicked`, `pick` in; `notice`, `raise` and `about`, which mothrix
+  runs for the settings' About, out) are read and
   written in `crates/mothrix-gui/src/lines.rs`; the window's side is
   `desktop/engine.ts`, the screens' transport there. It ends when the
   window closes (stdin ends).

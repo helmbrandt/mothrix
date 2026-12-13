@@ -79,6 +79,7 @@ export const {
   favourites,
   notice,
   release,
+  about,
   searchHits,
   roomDetails,
   roomAdmin,

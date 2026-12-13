@@ -412,6 +412,9 @@ fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
 fn engine() {
     let listener = Arc::new(Stdout(Mutex::new(std::io::stdout())));
     let notice = |text: String| listener.on_event(lines::Output::notice(text).json());
+    // Which mothrix this is, for the settings' About (again with each
+    // snapshot asked for: the screens were loaded anew).
+    listener.on_event(lines::Output::about().json());
     let mothrix = match Mothrix::desktop(listener.clone()) {
         Ok(mothrix) => mothrix,
         Err(error) => {
@@ -442,7 +445,10 @@ fn engine() {
             continue;
         };
         match input {
-            lines::Input::Refresh => mothrix.refresh(),
+            lines::Input::Refresh => {
+                mothrix.refresh();
+                listener.on_event(lines::Output::about().json());
+            }
             lines::Input::Focus(focused) => mothrix.focus(focused),
             lines::Input::Clicked(room) => mothrix.open_from_notification(room),
             lines::Input::Pick(asked) => pick(mothrix.clone(), asked),

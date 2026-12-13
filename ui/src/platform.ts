@@ -7,6 +7,7 @@
 // (`desktop/engine.ts`). `bridge.ts` uses the one set before `start`.
 
 import { host } from "nsh";
+import type { About } from "./protocol";
 
 /** How actions reach Rust, its events come back, and what the platform does. */
 export interface Transport {
@@ -44,11 +45,6 @@ export interface Transport {
   sendLog?(): void;
 }
 
-/** What the iPhone's host says about the app. */
-export interface About {
-  version: string;
-  source: string;
-}
 
 /** Nothing comes of a host call that failed (no such handler, cancelled). */
 const call = (name: string, data?: unknown) => void host.call(name, data).catch(() => {});

@@ -7,7 +7,7 @@
 
 import { Clipboard, effect, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
-import { act, accounts, apply, askPushers, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type PrefRow, type Problem, type SectionRow } from "./bridge";
+import { about, act, accounts, apply, askPushers, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type About as AboutApp, type Account, type PrefRow, type Problem, type SectionRow } from "./bridge";
 import { ask } from "./Ask";
 import { platform } from "./platform";
 import { Page } from "./Page";
@@ -508,13 +508,13 @@ export function SettingsPage(props: { onChanges: () => void }) {
 
 /** Which mothrix this is, what each release brought, its source, and
  * its logs to send (the iPhone's: its host knows the version, the source
- * and the logs). */
+ * and the logs; the desktop's engine tells the version and the source). */
 function About(props: { onChanges: () => void }) {
-  const about = signal<{ version: string; source: string } | null>(null);
-  void platform().about?.().then((said) => about.set(said));
+  const answered = signal<AboutApp | null>(null);
+  void platform().about?.().then((said) => answered.set(said));
   const sendLog = !!platform().sendLog;
   return () => {
-    const said = about();
+    const said = answered() ?? about();
     return (
       <Group
         title="About"

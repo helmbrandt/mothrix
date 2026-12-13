@@ -133,6 +133,19 @@ test("the iPhone's settings say which mothrix this is, and send the log", async 
   expect(app.host.calls().some((call) => call.name === "sendLog")).toBe(true);
 });
 
+test("which mothrix this is comes from the desktop's engine too", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  told.snapshot.open_room = null;
+  // No host that answers (the desktop's has none): the engine tells it.
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.host.send("event", JSON.stringify({ type: "about", version: "0.17.3 (abc1234)", source: "https://example.org/mothrix" }));
+  await app.waitFor("text:Settings");
+  await app.press("text:Settings");
+  await app.waitFor("text:mothrix 0.17.3 (abc1234)");
+  await app.waitFor("text:Source code");
+});
+
 test("What's new shows the releases Rust tells, this one marked", async () => {
   const told = JSON.parse(JSON.stringify(snapshot));
   told.snapshot.open_room = null;

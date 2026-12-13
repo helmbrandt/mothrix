@@ -160,6 +160,10 @@ pub enum Output {
     /// Bring the window forward (its notification was clicked).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Raise,
+    /// Which mothrix this is ("0.2.0", with the commit for a build that
+    /// is not the release), and where its source is: the settings'
+    /// About, as the iPhone's host answers it.
+    About { version: String, source: String },
 }
 
 impl Output {
@@ -167,6 +171,14 @@ impl Output {
     pub fn notice(text: impl Into<String>) -> Self {
         Self::Notice {
             text: shown(text.into()),
+        }
+    }
+
+    /// This program's version and source.
+    pub fn about() -> Self {
+        Self::About {
+            version: mothrix_ffi::mothrix_version(),
+            source: mothrix_ffi::mothrix_repository(),
         }
     }
 
@@ -278,5 +290,9 @@ mod tests {
             Output::notice("no\u{202e} answer\u{1b}[2J").json(),
             r#"{"type":"notice","text":"no answer[2J"}"#
         );
+        let about: serde_json::Value = serde_json::from_str(&Output::about().json()).unwrap();
+        assert_eq!(about["type"], "about");
+        assert_eq!(about["version"], mothrix_ffi::mothrix_version());
+        assert_eq!(about["source"], env!("CARGO_PKG_REPOSITORY"));
     }
 }

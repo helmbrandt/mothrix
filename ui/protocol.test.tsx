@@ -67,11 +67,12 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   changelog: ["asked", "releases"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
   raise: [],
+  about: ["version", "source"],
 };
 
 /** The desktop engine's own events: not among mothrix-ffi's samples
  * (crates/mothrix-gui tests their lines). */
-const ENGINE_ONLY = ["release", "raise"];
+const ENGINE_ONLY = ["release", "raise", "about"];
 
 /** What the screens read of the snapshot and of what is inside events:
  * each must be there (Rust may send more). */
@@ -426,6 +427,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   // The engine's: below.
   release: null,
   raise: null,
+  about: null,
 };
 
 test("each sample event does to the state what it says, and nothing else", () => {
@@ -593,7 +595,7 @@ test("a timeline told again keeps the messages that did not change, and the list
   for (let i = 1; i < first.items.length; i++) expect(after.items[i]).toBe(first.items[i]);
 });
 
-test("the desktop engine's events: a release with what to say, and raising the window", () => {
+test("the desktop engine's events: a release with what to say, raising the window, and which mothrix runs", () => {
   const release: Event = {
     type: "release",
     version: "0.15.0",
@@ -615,6 +617,10 @@ test("the desktop engine's events: a release with what to say, and raising the w
   });
   expect(after.state.notice).toBe("mothrix 0.15.0 is out.");
   expect(step(initialState(), { type: "raise" }).effects).toEqual([{ type: "raise" }]);
+  // Which mothrix runs, for the settings' About.
+  const about = step(initialState(), { type: "about", version: "0.17.3 (abc1234)", source: "https://example.org/mothrix" });
+  expect(about.state.about).toEqual({ version: "0.17.3 (abc1234)", source: "https://example.org/mothrix" });
+  expect(about.effects).toEqual([]);
 });
 
 test("pictures switched off are no longer shown", () => {

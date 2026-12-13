@@ -532,6 +532,15 @@ export interface Release {
   installed: boolean;
 }
 
+/** Which mothrix this is ("0.2.0", with the commit for a build that is
+ * not the release; the iPhone's adds its build number), and where its
+ * source is: the iPhone's host answers it, the desktop's engine tells it
+ * (`about`). */
+export interface About {
+  version: string;
+  source: string;
+}
+
 /** Everything there is to show, at the start and when asked again. */
 export interface Snapshot {
   accounts: Account[];
@@ -555,7 +564,7 @@ export interface Snapshot {
 }
 
 /** Every event, by its `type` (Rust's `view::Event`, and the desktop
- * engine's `release` and `raise`). */
+ * engine's `release`, `raise` and `about`). */
 export type Event =
   | { type: "snapshot"; snapshot: Snapshot }
   | { type: "notify"; room: string; title: string; body: string }
@@ -596,7 +605,9 @@ export type Event =
   | { type: "changelog"; asked: number; releases: ChangelogRelease[] }
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
-  | { type: "raise" };
+  | { type: "raise" }
+  // Which mothrix runs, for the settings' About.
+  | ({ type: "about" } & About);
 
 // -- What the screens ask and do ---------------------------------------------
 
@@ -738,6 +749,9 @@ export interface State {
   favourites: string[];
   notice: string | null;
   release: Release | null;
+  /** Which mothrix runs, as the desktop's engine told it (the iPhone's
+   * host answers when asked: `Transport.about`). */
+  about: About | null;
   searchHits: { query: string; hits: SearchHit[] } | null;
   roomDetails: RoomDetails | null;
   /** What may be changed of the room in `roomDetails`. */
@@ -801,6 +815,7 @@ export function initialState(): State {
     favourites: [],
     notice: null,
     release: null,
+    about: null,
     searchHits: null,
     roomDetails: null,
     roomAdmin: null,
@@ -1029,6 +1044,10 @@ export function reduce(state: State, event: Input): Step {
     case "raise":
       effects.push({ type: "raise" });
       return next({});
+    case "about": {
+      const { type: _, ...about } = event;
+      return next({ about });
+    }
     case "media":
       // Only the file the user asked to open last (in this conversation), once.
       if (!answers(state, "open_media", event.asked)) return next({});
