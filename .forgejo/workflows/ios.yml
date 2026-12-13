@@ -105,6 +105,13 @@ jobs:
       - name: The Xcode project
         run: cd ios && xcodegen
 
+      # Xcode's build folder is one kept folder too. Left to itself it
+      # makes one in ~/Library/Developer/Xcode/DerivedData per work
+      # folder, which is new every run: 0.8 GB each, 118 GB by
+      # 2026-12-13, when the disk ran full.
+      - name: Xcode's build folder
+        run: echo "DERIVED=$HOME/ci-derived/mothrix" >> "$GITHUB_ENV"
+
       # Not for TestFlight: those builds were tested when they were pushed.
       - name: Build and test in the simulator
         if: ${{ !inputs.testflight }}
@@ -116,11 +123,13 @@ jobs:
           [ -n "$device" ] || device=$(xcrun simctl list devices available | grep -v "18 Pro\|Duo" | grep -m1 -o 'iPhone [^(]*' | sed 's/ *$//')
           if [ -n "$device" ]; then
             caffeinate -i xcodebuild test -project Mothrix.xcodeproj -scheme Mothrix \
+              -derivedDataPath "$DERIVED" \
               -destination "platform=iOS Simulator,name=$device" \
               CODE_SIGNING_ALLOWED=NO | tail -n 60
           else
             echo "No simulator here: building only."
             caffeinate -i xcodebuild build -project Mothrix.xcodeproj -scheme Mothrix \
+              -derivedDataPath "$DERIVED" \
               -destination 'generic/platform=iOS Simulator' \
               CODE_SIGNING_ALLOWED=NO | tail -n 60
           fi
@@ -193,9 +202,17 @@ jobs:
           # cloud-managed distribution certificate.
           caffeinate -i xcodebuild archive -project Mothrix.xcodeproj -scheme Mothrix \
             -configuration Release -destination 'generic/platform=iOS' \
-            -archivePath build/Mothrix.xcarchive \
+            -archivePath build/Mothrix.xcarchive -derivedDataPath "$DERIVED" \
             DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO
+          # The build's symbols, for reading the crash reports of its
+          # testers (docs/ios.md), kept as long as TestFlight keeps a
+          # build (90 days) and some days more; the Rust library's are
+          # most of their 90 MB.
+          mkdir -p "$HOME/ci-dsyms"
+          (cd build/Mothrix.xcarchive/dSYMs && tar -cf - *.dSYM) | gzip -6 \
+            > "$HOME/ci-dsyms/$(date +%Y%m%d-%H%M)-run$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:7}.tar.gz"
+          find "$HOME/ci-dsyms" -name '*.tar.gz' -mtime +100 -delete
           app=build/Mothrix.xcarchive/Products/Applications/Mothrix.app
           codesign --force --sign - "$app/Frameworks/MothrixFFI.framework"
           codesign --force --sign - --entitlements NSE/MothrixNSE.entitlements "$app/PlugIns/MothrixNSE.appex"

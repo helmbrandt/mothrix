@@ -224,7 +224,9 @@ xcframework hands it to the archive),
 so a crash report from TestFlight or the phone's Analytics Data names
 them: Xcode's Organizer does that with the dSYM uploaded to App Store
 Connect, or by hand on the Mac with `xcrun atos` and the archive's
-dSYM, whose UUID is the report's `slice_uuid`.
+dSYM, whose UUID is the report's `slice_uuid`. The CI keeps each
+TestFlight build's dSYMs on the Mac for 100 days, in
+`~/ci-dsyms/DATE-runN-COMMIT.tar.gz`.
 
 Debug builds show a line with the item count in conversations and say
 when an event or a message could not be read. They log each action's
