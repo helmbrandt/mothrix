@@ -16,6 +16,7 @@ use crate::{
     client_state::{ClientState, ForFrontEnd},
     matrix::{self, Command, SyncStatus, Update},
     model::{RoomEntry, SearchHit},
+    room_key::RoomKey,
 };
 
 /// One signed-in account, as the UI shows it.
@@ -93,7 +94,8 @@ pub fn prefix_for(profile: &str) -> String {
 /// the account without a prefix is not among them. Such a key is nobody
 /// else's: answering a notification of the account that is gone must not
 /// go out as another one that happens to be in the same room.
-pub fn split<'a>(prefixes: &[String], key: &'a str) -> Option<(usize, &'a str)> {
+pub fn split<'a>(prefixes: &[String], key: &'a RoomKey) -> Option<(usize, &'a str)> {
+    let key = key.as_str();
     for (index, prefix) in prefixes.iter().enumerate() {
         if !prefix.is_empty()
             && let Some(room_id) = key.strip_prefix(prefix.as_str())
@@ -109,7 +111,8 @@ pub fn split<'a>(prefixes: &[String], key: &'a str) -> Option<(usize, &'a str)> 
 /// The profile of `profiles` a room key belongs to, and the room id in it,
 /// for what has only the profiles on disk (the iPhone's extensions). A
 /// key without a profile's prefix is the default profile's.
-pub fn split_by_profile<'a>(profiles: &[String], key: &'a str) -> (String, &'a str) {
+pub fn split_by_profile<'a>(profiles: &[String], key: &'a RoomKey) -> (String, &'a str) {
+    let key = key.as_str();
     profiles
         .iter()
         .filter(|name| *name != "default")
@@ -405,7 +408,7 @@ struct Slot {
     id: u64,
     /// What goes in front of its room ids in a room key.
     prefix: String,
-    commands: mpsc::UnboundedSender<Command>,
+    commands: mpsc::UnboundedSender<Command<String>>,
     /// Its SDK client (none behind a test's backend).
     client: Option<Client>,
     /// Its latest room list.
@@ -424,13 +427,13 @@ pub struct Accounts {
     /// In the order the UI lists them.
     slots: Vec<Slot>,
     next_id: u64,
-    merged: mpsc::UnboundedSender<(u64, Update)>,
+    merged: mpsc::UnboundedSender<(u64, Update<String>)>,
     /// Updates of all accounts, with the mark of the account they come
-    /// from (for [`Accounts::deliver`]).
-    pub updates: mpsc::UnboundedReceiver<(u64, Update)>,
+    /// from (for [`Accounts::deliver`]), rooms named by their ids.
+    pub updates: mpsc::UnboundedReceiver<(u64, Update<String>)>,
     /// The running search: what it looks for, and the room it looks in
     /// (its key), none for everywhere.
-    search: (String, Option<String>),
+    search: (String, Option<RoomKey>),
     /// The account whose room is open.
     open: Option<usize>,
     /// The account a verification is going on with.
@@ -686,7 +689,7 @@ impl Accounts {
     /// conversation followed (answering from a notification). A second
     /// client on the same store beside the running one must never be
     /// made: both would encrypt with keys the other has moved on from.
-    pub fn client_of(&self, key: &str) -> Option<(Client, String)> {
+    pub fn client_of(&self, key: &RoomKey) -> Option<(Client, String)> {
         let (account, room_id) = split(&self.prefixes(), key)?;
         let client = self.slots.get(account)?.client.clone()?;
         Some((client, room_id.to_owned()))
@@ -698,7 +701,7 @@ impl Accounts {
     }
 
     /// Hand an update of one account to the UI.
-    pub fn deliver(&mut self, app: &mut impl FrontEnd, id: u64, mut update: Update) {
+    pub fn deliver(&mut self, app: &mut impl FrontEnd, id: u64, update: Update<String>) {
         // Late news from an account that was signed out meanwhile.
         let Some(account) = self.slots.iter().position(|slot| slot.id == id) else {
             return;
@@ -706,9 +709,7 @@ impl Accounts {
         self.welcome(app);
         // Inside the UI a room is known by its key.
         let prefix = &self.slots[account].prefix;
-        for room_id in update.room_ids_mut() {
-            *room_id = format!("{prefix}{room_id}");
-        }
+        let update = update.map_rooms(|room_id| RoomKey::of(prefix, &room_id));
         match update {
             Update::Sections(told) => {
                 let prefixes = self.prefixes();
@@ -749,12 +750,12 @@ impl Accounts {
             }
             Update::SearchResults {
                 query,
-                room_id,
+                room,
                 mut hits,
             } => {
                 // Only the running search's: an older one's, or the same
                 // words' in another place (one room, all chats), is gone.
-                if (&query, &room_id) != (&self.search.0, &self.search.1) {
+                if (&query, &room) != (&self.search.0, &self.search.1) {
                     return;
                 }
                 // The same room can turn up in two accounts.
@@ -773,7 +774,7 @@ impl Accounts {
                 all.sort_by_key(|hit| std::cmp::Reverse(hit.ts_ms));
                 app.on_update(ForFrontEnd::SearchResults {
                     query,
-                    room: room_id,
+                    room,
                     hits: all,
                 });
             }
@@ -807,7 +808,7 @@ impl Accounts {
                             match carried.await {
                                 Ok(content) => {
                                     let _ = commands.send(Command::SendForwarded {
-                                        room_id,
+                                        room: room_id,
                                         content,
                                         encrypted_file,
                                     });
@@ -821,7 +822,7 @@ impl Accounts {
                     _ => self.send(
                         &*app,
                         Command::SendForwarded {
-                            room_id: to,
+                            room: to,
                             content,
                             encrypted_file,
                         },
@@ -936,7 +937,7 @@ impl Accounts {
     /// to the room's account, one [`Command::To`] an account to that one,
     /// the rest to [`FrontEnd::active_account`].
     pub fn send(&mut self, app: &impl FrontEnd, command: Command) {
-        let (named, mut command) = match command {
+        let (named, command) = match command {
             Command::To { account, command } => (Some(account), *command),
             command => (None, command),
         };
@@ -956,11 +957,7 @@ impl Accounts {
             }
             return;
         }
-        if let Command::Search {
-            query,
-            room_id: None,
-        } = &command
-        {
+        if let Command::Search { query, room: None } = &command {
             // Everywhere: all accounts, or the one being shown.
             self.start_search(query, None);
             for (account, slot) in self.slots.iter().enumerate() {
@@ -971,26 +968,19 @@ impl Accounts {
                 {
                     let _ = slot.commands.send(Command::Search {
                         query: query.clone(),
-                        room_id: None,
+                        room: None,
                     });
                 }
             }
             return;
         }
-        // A search in one room is known by the room's key, as its answer
-        // will name it.
-        let searched_in = match &command {
-            Command::Search {
-                room_id: Some(key), ..
-            } => Some(key.clone()),
-            _ => None,
-        };
-        // About a room: goes to the account the room's key names, and to
-        // nobody when that account is not running.
+        // About a room: goes to the account the room's key names, with the
+        // room's id for its key, and to nobody when that account is not
+        // running.
         let prefixes = self.prefixes();
-        let owner = match command.room_id_mut() {
+        let owner = match command.room() {
             Some(key) => {
-                let Some((account, room_id)) = split(&prefixes, key) else {
+                let Some((account, _)) = split(&prefixes, key) else {
                     tracing::warn!("a command for a room of no running account was dropped");
                     if let Some(slot) = self.slots.first() {
                         let _ = self
@@ -999,7 +989,6 @@ impl Accounts {
                     }
                     return;
                 };
-                *key = room_id.to_owned();
                 Some(account)
             }
             None => None,
@@ -1015,8 +1004,10 @@ impl Accounts {
                 }
                 account
             }
-            (Command::Search { query, .. }, Some(account)) => {
-                self.start_search(query, searched_in);
+            // A search in one room is known by the room's key, as its
+            // answer will name it.
+            (Command::Search { query, room }, Some(account)) => {
+                self.start_search(query, room.clone());
                 account
             }
             (_, Some(account)) => account,
@@ -1026,13 +1017,16 @@ impl Accounts {
             (Command::Forward { .. }, None) => self.open.unwrap_or_else(|| app.active_account()),
             (_, None) => named.unwrap_or_else(|| app.active_account()),
         };
+        let command = command.map_room(|key| {
+            split(&prefixes, &key).map_or_else(String::new, |(_, room_id)| room_id.to_owned())
+        });
         if let Some(slot) = self.slots.get(account) {
             let _ = slot.commands.send(command);
         }
     }
 
     /// A new search: what was found for the last one goes.
-    fn start_search(&mut self, query: &str, room: Option<String>) {
+    fn start_search(&mut self, query: &str, room: Option<RoomKey>) {
         self.search = (query.to_owned(), room);
         for slot in &mut self.slots {
             slot.found.clear();
@@ -1095,17 +1089,17 @@ mod tests {
     fn a_room_key_names_its_profile() {
         let profiles = ["default".to_owned(), "work".to_owned()];
         assert_eq!(
-            split_by_profile(&profiles, "!abc:x.org"),
+            split_by_profile(&profiles, &RoomKey::from("!abc:x.org")),
             ("default".into(), "!abc:x.org")
         );
         assert_eq!(
-            split_by_profile(&profiles, "work/!abc:x.org"),
+            split_by_profile(&profiles, &RoomKey::from("work/!abc:x.org")),
             ("work".into(), "!abc:x.org")
         );
         // Without the default profile signed in, an unprefixed key is
         // still its.
         assert_eq!(
-            split_by_profile(&profiles[1..], "!abc:x.org"),
+            split_by_profile(&profiles[1..], &RoomKey::from("!abc:x.org")),
             ("default".into(), "!abc:x.org")
         );
     }

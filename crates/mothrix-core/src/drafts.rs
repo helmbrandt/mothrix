@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::composed::Composed;
+use crate::{composed::Composed, room_key::RoomKey};
 
 /// Whether `text` may be kept as a draft: something is written, and it
 /// is no command with a secret in it (`/recover` and the recovery key),
@@ -24,17 +24,18 @@ pub fn keepable(text: &str) -> bool {
     Composed::of(text).keepable()
 }
 
-/// The key of a conversation's draft: its room, and its thread after `|`.
-fn key(room: &str, thread: Option<&str>) -> String {
+/// The key of a conversation's draft: its room's key, and its thread
+/// after `|`.
+fn key(room: &RoomKey, thread: Option<&str>) -> String {
     match thread {
         Some(thread) => format!("{room}|{thread}"),
-        None => room.to_owned(),
+        None => room.to_string(),
     }
 }
 
-/// The room a key is of.
-fn room_of(key: &str) -> &str {
-    key.split_once('|').map_or(key, |(room, _)| room)
+/// The room a draft's key is of.
+fn room_of(key: &str) -> RoomKey {
+    RoomKey::from(key.split_once('|').map_or(key, |(room, _)| room))
 }
 
 /// What was written and not sent, by conversation.
@@ -59,14 +60,14 @@ impl From<Drafts> for BTreeMap<String, String> {
 
 impl Drafts {
     /// The draft of `room` (its key) and `thread` in it, if it has one.
-    pub fn get(&self, room: &str, thread: Option<&str>) -> Option<&str> {
+    pub fn get(&self, room: &RoomKey, thread: Option<&str>) -> Option<&str> {
         self.0.get(&key(room, thread)).map(String::as_str)
     }
 
     /// Keep `text` as the draft of `room` and `thread`; none when it may
     /// not be kept ([`keepable`]: nothing written, a secret). Whether that
     /// changed what is kept (the file is written again then).
-    pub fn keep(&mut self, room: &str, thread: Option<&str>, text: &str) -> bool {
+    pub fn keep(&mut self, room: &RoomKey, thread: Option<&str>, text: &str) -> bool {
         let key = key(room, thread);
         if keepable(text) {
             self.0.insert(key, text.to_owned()).as_deref() != Some(text)
@@ -76,20 +77,20 @@ impl Drafts {
     }
 
     /// The draft of `room` and `thread`, which is none from now on.
-    pub fn take(&mut self, room: &str, thread: Option<&str>) -> Option<String> {
+    pub fn take(&mut self, room: &RoomKey, thread: Option<&str>) -> Option<String> {
         self.0.remove(&key(room, thread))
     }
 
     /// No draft of `room` and `thread` any more (sent). Whether there was.
-    pub fn clear(&mut self, room: &str, thread: Option<&str>) -> bool {
+    pub fn clear(&mut self, room: &RoomKey, thread: Option<&str>) -> bool {
         self.take(room, thread).is_some()
     }
 
     /// No draft of `room` any more, nor of its threads (the room was
     /// left). Whether there was one.
-    pub fn forget_room(&mut self, room: &str) -> bool {
+    pub fn forget_room(&mut self, room: &RoomKey) -> bool {
         let before = self.0.len();
-        self.0.retain(|key, _| room_of(key) != room);
+        self.0.retain(|key, _| room_of(key) != *room);
         self.0.len() != before
     }
 
@@ -101,13 +102,13 @@ impl Drafts {
         let prefixes = [crate::accounts::prefix_for(profile)];
         let before = self.0.len();
         self.0
-            .retain(|key, _| crate::accounts::split(&prefixes, room_of(key)).is_none());
+            .retain(|key, _| crate::accounts::split(&prefixes, &room_of(key)).is_none());
         self.0.len() != before
     }
 
     /// Only the drafts of the rooms `keep` says yes to.
-    pub fn retain_rooms(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.0.retain(|key, _| keep(room_of(key)));
+    pub fn retain_rooms(&mut self, mut keep: impl FnMut(&RoomKey) -> bool) {
+        self.0.retain(|key, _| keep(&room_of(key)));
     }
 
     /// These drafts too, in place of any of the same conversations.
@@ -139,66 +140,78 @@ mod tests {
         assert!(keepable("//recover is the command"));
 
         let mut drafts = Drafts::default();
-        assert!(!drafts.keep("!a", None, "/recover"));
-        assert!(!drafts.keep("!a", None, "/recover EsTc"));
+        assert!(!drafts.keep(&RoomKey::from("!a"), None, "/recover"));
+        assert!(!drafts.keep(&RoomKey::from("!a"), None, "/recover EsTc"));
         assert!(drafts.is_empty());
         // A secret written over a draft takes it away: the draft was
         // the start of it.
-        drafts.keep("!a", None, "/rec");
-        assert!(drafts.keep("!a", None, "/recover EsTc"));
-        assert_eq!(drafts.get("!a", None), None);
+        drafts.keep(&RoomKey::from("!a"), None, "/rec");
+        assert!(drafts.keep(&RoomKey::from("!a"), None, "/recover EsTc"));
+        assert_eq!(drafts.get(&RoomKey::from("!a"), None), None);
     }
 
     #[test]
     fn a_room_and_each_of_its_threads_have_their_own() {
         let mut drafts = Drafts::default();
-        assert!(drafts.keep("!a", None, "to the room"));
-        assert!(drafts.keep("!a", Some("$root"), "to the thread"));
-        assert!(drafts.keep("work/!a", None, "another account's"));
+        assert!(drafts.keep(&RoomKey::from("!a"), None, "to the room"));
+        assert!(drafts.keep(&RoomKey::from("!a"), Some("$root"), "to the thread"));
+        assert!(drafts.keep(&RoomKey::from("work/!a"), None, "another account's"));
         // The same again changes nothing.
-        assert!(!drafts.keep("!a", None, "to the room"));
-        assert_eq!(drafts.get("!a", None), Some("to the room"));
-        assert_eq!(drafts.get("!a", Some("$root")), Some("to the thread"));
-        assert_eq!(drafts.get("!a", Some("$else")), None);
-        assert_eq!(drafts.get("work/!a", None), Some("another account's"));
+        assert!(!drafts.keep(&RoomKey::from("!a"), None, "to the room"));
+        assert_eq!(drafts.get(&RoomKey::from("!a"), None), Some("to the room"));
+        assert_eq!(
+            drafts.get(&RoomKey::from("!a"), Some("$root")),
+            Some("to the thread")
+        );
+        assert_eq!(drafts.get(&RoomKey::from("!a"), Some("$else")), None);
+        assert_eq!(
+            drafts.get(&RoomKey::from("work/!a"), None),
+            Some("another account's")
+        );
 
         // Taken, it is gone; cleared, too.
         assert_eq!(
-            drafts.take("!a", Some("$root")).as_deref(),
+            drafts.take(&RoomKey::from("!a"), Some("$root")).as_deref(),
             Some("to the thread")
         );
-        assert_eq!(drafts.get("!a", Some("$root")), None);
-        assert!(drafts.clear("!a", None));
-        assert!(!drafts.clear("!a", None));
+        assert_eq!(drafts.get(&RoomKey::from("!a"), Some("$root")), None);
+        assert!(drafts.clear(&RoomKey::from("!a"), None));
+        assert!(!drafts.clear(&RoomKey::from("!a"), None));
         // Emptied in the box: no draft.
-        drafts.keep("!b", None, "x");
-        assert!(drafts.keep("!b", None, ""));
+        drafts.keep(&RoomKey::from("!b"), None, "x");
+        assert!(drafts.keep(&RoomKey::from("!b"), None, ""));
         assert_eq!(drafts.len(), 1);
     }
 
     #[test]
     fn a_room_left_takes_its_threads_drafts_along() {
         let mut drafts = Drafts::default();
-        drafts.keep("!a", None, "room");
-        drafts.keep("!a", Some("$root"), "thread");
-        drafts.keep("!ab", None, "another room");
-        assert!(drafts.forget_room("!a"));
-        assert!(!drafts.forget_room("!a"));
+        drafts.keep(&RoomKey::from("!a"), None, "room");
+        drafts.keep(&RoomKey::from("!a"), Some("$root"), "thread");
+        drafts.keep(&RoomKey::from("!ab"), None, "another room");
+        assert!(drafts.forget_room(&RoomKey::from("!a")));
+        assert!(!drafts.forget_room(&RoomKey::from("!a")));
         assert_eq!(drafts.len(), 1);
-        assert_eq!(drafts.get("!ab", None), Some("another room"));
+        assert_eq!(
+            drafts.get(&RoomKey::from("!ab"), None),
+            Some("another room")
+        );
     }
 
     #[test]
     fn a_profile_forgotten_takes_its_drafts_and_only_its() {
         let mut drafts = Drafts::default();
-        drafts.keep("!a", None, "default's");
-        drafts.keep("work/!b", None, "work's");
-        drafts.keep("work/!b", Some("$t"), "work's thread");
-        drafts.keep("workshop/!c", None, "another name");
+        drafts.keep(&RoomKey::from("!a"), None, "default's");
+        drafts.keep(&RoomKey::from("work/!b"), None, "work's");
+        drafts.keep(&RoomKey::from("work/!b"), Some("$t"), "work's thread");
+        drafts.keep(&RoomKey::from("workshop/!c"), None, "another name");
         assert!(drafts.forget_profile("work"));
         assert!(!drafts.forget_profile("work"));
         assert_eq!(drafts.len(), 2);
-        assert_eq!(drafts.get("workshop/!c", None), Some("another name"));
+        assert_eq!(
+            drafts.get(&RoomKey::from("workshop/!c"), None),
+            Some("another name")
+        );
         // The default profile's rooms are the ones without a prefix.
         assert!(drafts.forget_profile("default"));
         assert_eq!(drafts.len(), 1);
@@ -212,8 +225,11 @@ mod tests {
             r#"{"!a": "by room", "work/!b|$root": "in a thread", "!c": "/recover EsTc", "!d": " "}"#,
         )
         .unwrap();
-        assert_eq!(read.get("!a", None), Some("by room"));
-        assert_eq!(read.get("work/!b", Some("$root")), Some("in a thread"));
+        assert_eq!(read.get(&RoomKey::from("!a"), None), Some("by room"));
+        assert_eq!(
+            read.get(&RoomKey::from("work/!b"), Some("$root")),
+            Some("in a thread")
+        );
         assert_eq!(read.len(), 2);
         // And written the same way.
         let written = serde_json::to_value(&read).unwrap();
@@ -226,15 +242,18 @@ mod tests {
     #[test]
     fn only_some_rooms_drafts_are_kept_and_others_added() {
         let mut drafts = Drafts::default();
-        drafts.keep("!a", None, "mine");
-        drafts.keep("work/!b", Some("$t"), "work's");
-        drafts.retain_rooms(|room| room.starts_with("work/"));
+        drafts.keep(&RoomKey::from("!a"), None, "mine");
+        drafts.keep(&RoomKey::from("work/!b"), Some("$t"), "work's");
+        drafts.retain_rooms(|room| room.as_str().starts_with("work/"));
         assert_eq!(drafts.len(), 1);
         let mut more = Drafts::default();
-        more.keep("work/!b", Some("$t"), "newer");
-        more.keep("!c", None, "another");
+        more.keep(&RoomKey::from("work/!b"), Some("$t"), "newer");
+        more.keep(&RoomKey::from("!c"), None, "another");
         drafts.extend(more);
-        assert_eq!(drafts.get("work/!b", Some("$t")), Some("newer"));
-        assert_eq!(drafts.get("!c", None), Some("another"));
+        assert_eq!(
+            drafts.get(&RoomKey::from("work/!b"), Some("$t")),
+            Some("newer")
+        );
+        assert_eq!(drafts.get(&RoomKey::from("!c"), None), Some("another"));
     }
 }

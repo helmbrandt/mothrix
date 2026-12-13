@@ -26,7 +26,7 @@ impl App {
         let features = self
             .state
             .open_room
-            .as_deref()
+            .as_ref()
             .map_or(Features::ALL, |room| self.state.room_features(room));
         let can = crate::message::offered(item, self.state.open_thread.is_some(), features);
         let mut actions = Vec::new();

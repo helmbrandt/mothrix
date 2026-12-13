@@ -10,6 +10,7 @@
 use mothrix_core::prefs::Prefs;
 
 use super::{App, Focus, RoomInfo, RoomSettingsDialog};
+use crate::room_key::RoomKey;
 use crate::{app::InfoMode, matrix::Command};
 
 /// The narrowest and widest room list, and panel (the settings' rows
@@ -96,12 +97,12 @@ impl App {
         if self.panel_shown() {
             return self.close_info_panel();
         }
-        let Some(room_id) = self.state.open_room.clone() else {
+        let Some(key) = self.state.open_room.clone() else {
             self.notice = Some("Open a room first.".to_owned());
             return;
         };
         if !self.panel_fits() {
-            return self.open_room_info(room_id, commands);
+            return self.open_room_info(key, commands);
         }
         self.open_info_panel();
     }
@@ -128,18 +129,18 @@ impl App {
         }
     }
 
-    /// The room info of `room_id`, asked for (`/info`, `i` in the room
+    /// The room info of `key`, asked for (`/info`, `i` in the room
     /// list, the room menu): in the panel where it is the open room and
     /// the panel fits, else as a dialog.
-    pub(crate) fn show_room_info(&mut self, room_id: String, commands: &mut Vec<Command>) {
-        if self.state.open_room.as_deref() == Some(room_id.as_str()) && self.panel_fits() {
+    pub(crate) fn show_room_info(&mut self, key: RoomKey, commands: &mut Vec<Command>) {
+        if self.state.open_room.as_ref() == Some(&key) && self.panel_fits() {
             self.open_info_panel();
             if let Some(panel) = &mut self.panel {
                 panel.settings = None;
                 panel.info.mode = InfoMode::List;
             }
         } else {
-            self.open_room_info(room_id, commands);
+            self.open_room_info(key, commands);
         }
     }
 
@@ -151,26 +152,26 @@ impl App {
             .open_room
             .clone()
             .filter(|_| self.state.prefs.info_panel);
-        let Some(room_id) = room else {
+        let Some(key) = room else {
             self.panel = None;
             if self.focus == Focus::Panel {
                 self.focus = Focus::Composer;
             }
             return;
         };
-        if self.panel.as_ref().map(|panel| &panel.info.room_id) == Some(&room_id) {
+        if self.panel.as_ref().map(|panel| &panel.info.room) == Some(&key) {
             return;
         }
         self.panel = Some(InfoPanel {
             info: RoomInfo {
-                room_id: room_id.clone(),
+                room: key.clone(),
                 details: None,
                 cursor: 0,
                 mode: InfoMode::List,
             },
             settings: None,
         });
-        self.send_later(Command::RoomDetails { room_id });
+        self.send_later(Command::RoomDetails { room: key });
     }
 
     /// The panel's text field (who to invite, the room's name or topic)
@@ -321,11 +322,11 @@ mod tests {
         app
     }
 
-    fn asked(app: &mut App) -> Vec<String> {
+    fn asked(app: &mut App) -> Vec<RoomKey> {
         app.take_effects()
             .into_iter()
             .filter_map(|effect| match effect {
-                Effect::Command(Command::RoomDetails { room_id }) => Some(room_id),
+                Effect::Command(Command::RoomDetails { room }) => Some(room),
                 _ => None,
             })
             .collect()
@@ -345,7 +346,7 @@ mod tests {
         // Another room opens: the panel shows that one.
         app.state.open_room = Some("!b".into());
         app.on_event(key(KeyCode::Null, KeyModifiers::NONE));
-        assert_eq!(app.panel.as_ref().unwrap().info.room_id, "!b");
+        assert_eq!(app.panel.as_ref().unwrap().info.room, "!b");
         assert_eq!(asked(&mut app), ["!b"]);
         // Tab goes round through it.
         app.focus = Focus::Composer;
@@ -363,7 +364,7 @@ mod tests {
         let mut app = app_in_room(160);
         app.on_event(key(KeyCode::Char('i'), KeyModifiers::ALT));
         app.on_room_details(crate::model::RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             name: "A".into(),
             can_invite: true,
             ..Default::default()
@@ -400,7 +401,7 @@ mod tests {
         app.show_room_info("!a".into(), &mut commands);
         assert!(!app.overlays.is_open::<RoomInfo>() && app.panel_shown());
         app.on_room_details(crate::model::RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             name: "A".into(),
             ..Default::default()
         });

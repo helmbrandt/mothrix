@@ -84,6 +84,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `theme_choice.rs` | `ThemeChoice`, which theme is shown, held by both front ends: the name chosen (kept while its theme is not there) or none (then the first followed theme, else the default), all themes in one order (followed, built-in, own; a followed one wins over an own one of its name), going round them (`step`), what a change of the followed ones changes (`follow`), and the name the config keeps (`saved`: empty for none) |
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
+| `room_key.rs` | `RoomKey`, how the front ends know a room: made from an account's prefix and a room id (`of`), never handed to the SDK; the types that carry rooms between a front end and a backend name them by it or by their ids |
 | `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, unfold all, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`), rooms found by name in the list's order (`find_rooms`: the terminal's filter and Enter, the screens' "Find a room"); `ClientState::sidebar` builds the `Sidebar` |
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
@@ -182,13 +183,18 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
 
 ## Things that are not obvious
 
-- **Room keys.** Inside the UI a room is known by a key: its id, with
-  `profile/` in front for every profile but `default` (see `accounts.rs`).
-  The config's sections and the drafts hold these keys. Never hand a key
-  to the SDK; `Accounts::send` turns it back into an id. Which commands
-  and updates carry a room is `Command::room_id_mut` and
-  `Update::room_ids_mut`; both list every variant, so a new one has to
-  say. A command that names no room goes to the open room's account
+- **Room keys.** Inside the UI a room is known by a key (`RoomKey`,
+  `room_key.rs`): its id, with `profile/` in front for every profile but
+  `default` (see `accounts.rs`). The config's sections and the drafts
+  hold these keys; written down a key is its text alone. Never hand a key
+  to the SDK: no SDK call takes a `RoomKey`. What carries rooms between a
+  front end and a backend (`Command`, `Update`, `RoomEntry`,
+  `Conversation`, `RoomDetails`, `SearchHit`, `Section`) is generic over
+  how it names them, keys by default, ids (`String`) in the backend:
+  `Accounts::deliver` makes an update's ids keys (`Update::map_rooms`),
+  `Accounts::send` a command's key an id (`Command::map_room`); both
+  list every variant, so a new one has to say. Only these, the sections'
+  merge and the iPhone's notifications make a key (`RoomKey::of`). A command that names no room goes to the open room's account
   (`ClientState::active_account`), unless the action was about another
   account (a dialog of one, another account's room info): then the
   front end wraps it as `Command::To { account, command }`, and

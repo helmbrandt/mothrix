@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{features::Features, model::Role};
+use crate::{features::Features, model::Role, room_key::RoomKey};
 
 /// The level of a room's creator from room version 12 on: above anyone's.
 pub const CREATOR: i64 = i64::MAX;
@@ -481,11 +481,11 @@ impl RoomSettings {
         rows
     }
 
-    /// The command that gives row `key` the value `value` in room
-    /// `room_id`, where that is one it may take; none for the value it has.
+    /// The command that gives row `key` the value `value` in `room`,
+    /// where that is one it may take; none for the value it has.
     pub fn change(
         &self,
-        room_id: &str,
+        room: &RoomKey,
         key: &str,
         value: &str,
         features: Features,
@@ -495,25 +495,25 @@ impl RoomSettings {
         if !row.choices.iter().any(|choice| choice.value == value) {
             return None;
         }
-        let room_id = room_id.to_owned();
+        let room = room.clone();
         fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Option<T> {
             serde_json::from_value(serde_json::Value::from(value)).ok()
         }
         match key {
             "joining" => parse(value)
                 .filter(|joining| *joining != self.joining)
-                .map(|joining| Command::SetJoining { room_id, joining }),
+                .map(|joining| Command::SetJoining { room, joining }),
             "history" => parse(value)
                 .filter(|history| *history != self.history)
-                .map(|history| Command::SetHistory { room_id, history }),
+                .map(|history| Command::SetHistory { room, history }),
             "encryption" => {
-                (value == "on" && !self.encrypted).then_some(Command::EnableEncryption { room_id })
+                (value == "on" && !self.encrypted).then_some(Command::EnableEncryption { room })
             }
             _ => {
                 let permission: Permission = parse(key.strip_prefix(LEVEL)?)?;
                 let level: i64 = value.parse().ok()?;
                 (level != self.level(permission)).then_some(Command::SetPermission {
-                    room_id,
+                    room,
                     permission,
                     level,
                 })
@@ -640,11 +640,11 @@ mod tests {
         assert_eq!(kick.value, "moderators and up");
         assert_eq!(kick.choices.len(), 3);
         assert!(matches!(
-            admin.change("!r", "joining", "public", Features::ALL),
-            Some(Command::SetJoining { room_id, joining: Joining::Public }) if room_id == "!r"
+            admin.change(&RoomKey::from("!r"), "joining", "public", Features::ALL),
+            Some(Command::SetJoining { room, joining: Joining::Public }) if room == "!r"
         ));
         assert!(matches!(
-            admin.change("!r", "level:kick", "100", Features::ALL),
+            admin.change(&RoomKey::from("!r"), "level:kick", "100", Features::ALL),
             Some(Command::SetPermission {
                 permission: Permission::Kick,
                 level: 100,
@@ -652,7 +652,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            admin.change("!r", "encryption", "on", Features::ALL),
+            admin.change(&RoomKey::from("!r"), "encryption", "on", Features::ALL),
             Some(Command::EnableEncryption { .. })
         ));
         // The level that turns encryption on is a row of its own, which
@@ -663,7 +663,12 @@ mod tests {
             .unwrap();
         assert!(level.choices.len() > 1);
         assert!(matches!(
-            admin.change("!r", "level:encryption", "50", Features::ALL),
+            admin.change(
+                &RoomKey::from("!r"),
+                "level:encryption",
+                "50",
+                Features::ALL
+            ),
             Some(Command::SetPermission {
                 permission: Permission::Encryption,
                 level: 50,
@@ -673,16 +678,24 @@ mod tests {
         // What it is already, or what is not offered: nothing.
         assert!(
             admin
-                .change("!r", "level:kick", "50", Features::ALL)
+                .change(&RoomKey::from("!r"), "level:kick", "50", Features::ALL)
                 .is_none()
         );
         assert!(
             admin
-                .change("!r", "level:kick", "75", Features::ALL)
+                .change(&RoomKey::from("!r"), "level:kick", "75", Features::ALL)
                 .is_none()
         );
-        assert!(admin.change("!r", "kick", "100", Features::ALL).is_none());
-        assert!(admin.change("!r", "flying", "on", Features::ALL).is_none());
+        assert!(
+            admin
+                .change(&RoomKey::from("!r"), "kick", "100", Features::ALL)
+                .is_none()
+        );
+        assert!(
+            admin
+                .change(&RoomKey::from("!r"), "flying", "on", Features::ALL)
+                .is_none()
+        );
         // A moderator is shown the values, and offered none.
         let moderator = settings(MODERATOR);
         assert!(
@@ -693,7 +706,7 @@ mod tests {
         );
         assert!(
             moderator
-                .change("!r", "joining", "public", Features::ALL)
+                .change(&RoomKey::from("!r"), "joining", "public", Features::ALL)
                 .is_none()
         );
         // Roles: what giving one means is said.
@@ -805,7 +818,7 @@ mod tests {
         assert!(rows.iter().any(|row| row.key == "joining"));
         assert!(
             admin
-                .change("!r", "encryption", "on", Features::ISERV)
+                .change(&RoomKey::from("!r"), "encryption", "on", Features::ISERV)
                 .is_none()
         );
     }

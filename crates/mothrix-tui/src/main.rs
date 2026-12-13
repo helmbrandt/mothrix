@@ -24,8 +24,9 @@ mod ui;
 // modules.
 use mothrix_core::{
     accounts, checking, client_state, codeblock, composed, drafts, emoji, features, format, inline,
-    matrix, member, message, model, room_settings, search, sections, sidebar, spell, update,
-    verify,
+    matrix, member, message, model,
+    room_key::{self, RoomKey},
+    room_settings, search, sections, sidebar, spell, update, verify,
 };
 
 /// The version shown: "0.2.0", or with the commit for a build that is not
@@ -834,7 +835,7 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
 #[derive(Default, Serialize, Deserialize)]
 struct SessionState {
     #[serde(default)]
-    last_room: String,
+    last_room: RoomKey,
     /// By conversation: what a run before drafts of threads kept by room
     /// reads as the rooms' own.
     #[serde(default)]
@@ -880,7 +881,8 @@ fn forget_drafts_on_disk(profile: &str) {
 
 /// Whether a room key belongs to one of the accounts with these prefixes
 /// (an id as it is: the account without a prefix).
-fn of_these_accounts(prefixes: &[String], room: &str) -> bool {
+fn of_these_accounts(prefixes: &[String], room: &RoomKey) -> bool {
+    let room = room.as_str();
     prefixes.iter().any(|prefix| match prefix.as_str() {
         "" => room.starts_with('!'),
         prefix => room.starts_with(prefix),
@@ -1648,13 +1650,13 @@ async fn snapshot(
 
         if rooms_arrived && !opened {
             let wanted = targets.front().cloned().unwrap_or_default();
-            if let Some(room_id) = find_room(&app, &wanted) {
+            if let Some(found) = find_room(&app, &wanted) {
                 opened = true;
                 targets.pop_front();
                 next_hop = tokio::time::Instant::now() + Duration::from_secs(2);
                 next_key = tokio::time::Instant::now() + Duration::from_secs(2);
                 let mut commands = Vec::new();
-                app.on_hit(app::HitAction::OpenRoom(room_id.clone()), &mut commands);
+                app.on_hit(app::HitAction::OpenRoom(found.clone()), &mut commands);
                 snapshot_effects(&mut app, &mut backend, &signin_tx, commands);
                 // Read as the message box reads it: "/me" sends an
                 // emote; a command is given as keys.
@@ -1663,7 +1665,7 @@ async fn snapshot(
                         composed::Composed::Message { text, emote } => backend.send(
                             &app,
                             Command::Send {
-                                into: mothrix_core::model::Conversation::new(room_id, None),
+                                into: mothrix_core::model::Conversation::new(found, None),
                                 text,
                                 emote,
                                 mentions: Vec::new(),
@@ -1686,14 +1688,15 @@ async fn snapshot(
 /// one room whose name or key contains it. Not the first of several:
 /// `--say` sends a real message into what this finds, and anyone can
 /// name a room so that it contains another's name.
-fn find_room(app: &App, wanted: &str) -> Option<String> {
+fn find_room(app: &App, wanted: &str) -> Option<RoomKey> {
     let rooms = &app.state.rooms;
+    let key = |entry: &model::RoomEntry| entry.id.as_str().to_lowercase();
     let exact = rooms
         .iter()
-        .find(|entry| entry.name.to_lowercase() == wanted || entry.id.to_lowercase() == wanted);
-    let mut containing = rooms.iter().filter(|entry| {
-        entry.name.to_lowercase().contains(wanted) || entry.id.to_lowercase().contains(wanted)
-    });
+        .find(|entry| entry.name.to_lowercase() == wanted || key(entry) == wanted);
+    let mut containing = rooms
+        .iter()
+        .filter(|entry| entry.name.to_lowercase().contains(wanted) || key(entry).contains(wanted));
     let only = match (containing.next(), containing.next()) {
         (Some(one), None) => Some(one),
         _ => None,

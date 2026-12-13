@@ -124,7 +124,7 @@ fn hits_from_events(
     room_id: &str,
     room_name: &str,
     terms: &[String],
-) -> Vec<SearchHit> {
+) -> Vec<SearchHit<String>> {
     let messages = || {
         events
             .iter()
@@ -136,7 +136,7 @@ fn hits_from_events(
     }
     let hit = |event_id: &str, sender: &str, ts_ms: u64, text: &str| {
         matches(text, terms).then(|| SearchHit {
-            room_id: room_id.to_owned(),
+            room: room_id.to_owned(),
             room_name: room_name.to_owned(),
             event_id: event_id.to_owned(),
             sender: sender.to_owned(),
@@ -187,7 +187,7 @@ fn hits_from_server(
     names: &HashMap<String, String>,
     plain: &HashSet<String>,
     terms: &[String],
-) -> Vec<SearchHit> {
+) -> Vec<SearchHit<String>> {
     let mut by_room: HashMap<&str, Vec<Value>> = HashMap::new();
     for event in events {
         if let Some(room_id) = event["room_id"].as_str()
@@ -215,7 +215,11 @@ async fn room_name(room: &Room) -> String {
 }
 
 /// Search `query` in the room `only_room`, or in every joined room.
-pub async fn search(client: &Client, query: &str, only_room: Option<&RoomId>) -> Vec<SearchHit> {
+pub async fn search(
+    client: &Client,
+    query: &str,
+    only_room: Option<&RoomId>,
+) -> Vec<SearchHit<String>> {
     let terms = terms(query);
     if terms.is_empty() {
         return Vec::new();
@@ -238,7 +242,7 @@ pub async fn search(client: &Client, query: &str, only_room: Option<&RoomId>) ->
         }
     }
 
-    let mut hits: Vec<SearchHit> = Vec::new();
+    let mut hits: Vec<SearchHit<String>> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
     // 1. The local cache.
@@ -304,11 +308,11 @@ pub async fn search(client: &Client, query: &str, only_room: Option<&RoomId>) ->
     // Show display names instead of user ids where the room knows them.
     let mut sender_names: HashMap<(String, String), String> = HashMap::new();
     for hit in &mut hits {
-        let key = (hit.room_id.clone(), hit.sender.clone());
+        let key = (hit.room.clone(), hit.sender.clone());
         if !sender_names.contains_key(&key) {
             let mut name = crate::convert::localpart(&hit.sender);
             if let (Ok(room_id), Ok(user_id)) =
-                (RoomId::parse(&hit.room_id), UserId::parse(&hit.sender))
+                (RoomId::parse(&hit.room), UserId::parse(&hit.sender))
                 && let Some(room) = client.get_room(&room_id)
                 && let Ok(Some(member)) = room.get_member_no_sync(&user_id).await
             {

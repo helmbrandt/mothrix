@@ -14,6 +14,7 @@ use crate::{
     accounts::Account,
     model::{RoomEntry, Section},
     prefs::{Prefs, SortMode},
+    room_key::RoomKey,
     sections::{label, parent_name},
 };
 
@@ -160,7 +161,7 @@ pub enum Target {
     /// Fold or unfold what is kept under this fold key.
     Fold(String),
     /// Open the room with this key.
-    Room(String),
+    Room(RoomKey),
 }
 
 /// One line of the room list, ready to draw.
@@ -202,7 +203,7 @@ pub struct Sidebar<'a> {
     /// The account shown alone, if any.
     pub account_filter: Option<usize>,
     /// The open room stays in the unread view once it has been read.
-    pub open_room: Option<&'a str>,
+    pub open_room: Option<&'a RoomKey>,
 }
 
 impl Sidebar<'_> {
@@ -378,7 +379,7 @@ impl Sidebar<'_> {
             } else if room.unread > 0
                 || room.mentions > 0
                 || room.is_invite
-                || self.open_room == Some(room.id.as_str())
+                || self.open_room == Some(&room.id)
             {
                 unread.push(index);
             }

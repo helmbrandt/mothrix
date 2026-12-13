@@ -18,6 +18,7 @@ use crate::{
     matrix::{Command, Update},
     model::{Conversation, Item, Member, Notify, RoomEntry},
     prefs::Prefs,
+    room_key::RoomKey,
     sections::OwnSections,
     sidebar::Folds,
 };
@@ -52,7 +53,7 @@ pub const NEW_MESSAGE: &str = "New message";
 /// A room with new messages, to tell the user about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notification {
-    pub room: String,
+    pub room: RoomKey,
     /// The room's name.
     pub title: String,
     /// The newest message as the room list shows it, after who wrote it
@@ -65,8 +66,8 @@ pub struct Notification {
 /// What came of leaving a room ([`ClientState::leave`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Left {
-    /// The room left (its key).
-    pub room: String,
+    /// The room left.
+    pub room: RoomKey,
     /// It was the open room, which is closed now: the front end lets go
     /// of what it showed of it.
     pub closed: bool,
@@ -76,7 +77,7 @@ impl Left {
     /// What the account is to do about it.
     pub fn commands(&self) -> Vec<Command> {
         vec![Command::Leave {
-            room_id: self.room.clone(),
+            room: self.room.clone(),
         }]
     }
 }
@@ -98,8 +99,8 @@ pub enum Opening {
     /// kicked from and invited again while it was shown, that was
     /// accepted: opening it anew is what joins it.)
     Opened {
-        room: String,
-        previous: Option<String>,
+        room: RoomKey,
+        previous: Option<RoomKey>,
     },
 }
 
@@ -129,10 +130,10 @@ pub enum ForFrontEnd {
     /// is listed now.
     Rooms {
         news: Vec<Notification>,
-        show: Option<String>,
+        show: Option<RoomKey>,
     },
     /// A room to show now: the account says to go there, and it is listed.
-    Show(String),
+    Show(RoomKey),
     /// The conversation shown has other messages now.
     Items,
     /// Other people are writing in the open room.
@@ -162,13 +163,13 @@ pub enum ForFrontEnd {
     /// The answer to [`Command::EditHistory`]: the first version, then
     /// each edit; empty where they could not be loaded.
     EditHistory {
-        room: String,
+        room: RoomKey,
         event_id: String,
         versions: Vec<crate::model::Version>,
     },
     /// The answer to [`Command::RoomAvatar`], a small square PNG.
     RoomAvatar {
-        room: String,
+        room: RoomKey,
         url: String,
         png: Vec<u8>,
     },
@@ -184,7 +185,7 @@ pub enum ForFrontEnd {
     /// (its key), or with `None` everywhere, over all accounts.
     SearchResults {
         query: String,
-        room: Option<String>,
+        room: Option<RoomKey>,
         hits: Vec<crate::model::SearchHit>,
     },
     /// The message asked for with [`Command::Reveal`] is now loaded.
@@ -223,7 +224,7 @@ pub struct ClientState {
     pub unread_only: bool,
     /// The room shown (its key), and the thread in it (its first message,
     /// or [`crate::matrix::PINNED_VIEW`]).
-    pub open_room: Option<String>,
+    pub open_room: Option<RoomKey>,
     pub open_thread: Option<String>,
     /// The conversation of the open room or thread.
     pub items: Vec<Item>,
@@ -232,7 +233,7 @@ pub struct ClientState {
     /// Who is writing in the open room.
     pub typing: Vec<String>,
     /// A room to open as soon as it is listed (one just joined).
-    pub goto: Option<String>,
+    pub goto: Option<RoomKey>,
     /// Link previews by address (title, description), and the addresses
     /// asked for (once each while a room is shown).
     pub link_previews: HashMap<String, (String, String)>,
@@ -255,19 +256,19 @@ pub struct ClientState {
     /// forgotten), or by the front end, which sets it then.
     pub drafts_dirty: bool,
     /// Unread counts as last seen, by room key.
-    last_unread: HashMap<String, u64>,
+    last_unread: HashMap<RoomKey, u64>,
     /// Rooms with news whose message the list does not have yet
     /// ([`NEWS_WAIT`]): since when, and the time of the newest message
     /// listed then.
-    news_waiting: HashMap<String, (Instant, Option<u64>)>,
+    news_waiting: HashMap<RoomKey, (Instant, Option<u64>)>,
     /// The invitation the user was just asked about, and when (see
     /// [`ClientState::open`]).
-    invite_asked: Option<(String, Instant)>,
+    invite_asked: Option<(RoomKey, Instant)>,
     /// The rooms a command of the user asked for (joined, made, a chat
     /// started), and since when: should the list still call one an
     /// invitation when it opens, there is nothing left to ask. Each for
     /// [`INVITATION_ASKED`] at most, and until it is listed as joined.
-    wanted: HashMap<String, Instant>,
+    wanted: HashMap<RoomKey, Instant>,
 }
 
 impl Default for ClientState {
@@ -403,10 +404,7 @@ impl ClientState {
     /// the one the front end suggests (`hint`: the terminal's cursor),
     /// else the first.
     pub fn active_account(&self, hint: Option<usize>) -> usize {
-        let open = self
-            .open_room
-            .as_deref()
-            .and_then(|key| self.account_of(key));
+        let open = self.open_room.as_ref().and_then(|key| self.account_of(key));
         open.or(self.account_filter)
             .or(hint)
             .filter(|account| *account < self.accounts.len())
@@ -416,7 +414,7 @@ impl ClientState {
     /// The account the room `key` belongs to, by the key itself: a room
     /// is not always listed (while the lists are incomplete, the open
     /// one too).
-    fn account_of(&self, key: &str) -> Option<usize> {
+    fn account_of(&self, key: &RoomKey) -> Option<usize> {
         crate::accounts::split(&self.prefixes(), key).map(|(account, _)| account)
     }
 
@@ -480,7 +478,7 @@ impl ClientState {
     }
 
     /// What the server of the account of the room `key` offers.
-    pub fn room_features(&self, key: &str) -> Features {
+    pub fn room_features(&self, key: &RoomKey) -> Features {
         self.account_of(key)
             .map_or(Features::ALL, |account| self.features(account))
     }
@@ -517,16 +515,14 @@ impl ClientState {
         if account >= self.accounts.len() {
             return false;
         }
-        let open = self
-            .open_room
-            .as_deref()
-            .and_then(|key| self.account_of(key));
+        let open = self.open_room.as_ref().and_then(|key| self.account_of(key));
         let closed = open == Some(account) && self.close();
         // A room it was to go to, or asked about, is nobody's now.
         let prefixes = self.prefixes();
-        let its =
-            |key: &str| crate::accounts::split(&prefixes, key).is_some_and(|(of, _)| of == account);
-        if self.goto.as_deref().is_some_and(its) {
+        let its = |key: &RoomKey| {
+            crate::accounts::split(&prefixes, key).is_some_and(|(of, _)| of == account)
+        };
+        if self.goto.as_ref().is_some_and(its) {
             self.goto = None;
         }
         if (self.invite_asked.as_ref()).is_some_and(|(key, _)| its(key)) {
@@ -580,8 +576,8 @@ impl ClientState {
     /// The user leaves a room (its key): it is closed if it is open, and
     /// its drafts go, its threads' too. Returns what the account is to
     /// do, and whether the open room was closed.
-    pub fn leave(&mut self, room: &str) -> Left {
-        let closed = self.open_room.as_deref() == Some(room) && self.close();
+    pub fn leave(&mut self, room: &RoomKey) -> Left {
+        let closed = self.open_room.as_ref() == Some(room) && self.close();
         self.drafts_dirty |= self.drafts.forget_room(room);
         Left {
             room: room.to_owned(),
@@ -596,7 +592,7 @@ impl ClientState {
     /// where the hit's room did not open (no longer listed, an invitation
     /// asked about, also the open room's own invitation after a kick),
     /// and another room stays open.
-    pub fn open_hit(&mut self, room: &str, event_id: &str) -> (Opening, Option<Command>) {
+    pub fn open_hit(&mut self, room: &RoomKey, event_id: &str) -> (Opening, Option<Command>) {
         let opening = self.open(room);
         let opened = matches!(opening, Opening::Opened { .. } | Opening::Again { .. });
         let reveal = opened.then(|| Command::Reveal {
@@ -615,7 +611,7 @@ impl ClientState {
     ///
     /// This is for what the user did: a key, a click, a tap. A room that
     /// opens by itself goes through [`ClientState::show`].
-    pub fn open(&mut self, room: &str) -> Opening {
+    pub fn open(&mut self, room: &RoomKey) -> Opening {
         self.open_as(room, true)
     }
 
@@ -625,14 +621,14 @@ impl ClientState {
     /// an invitation: only the user's own second open joins, however
     /// soon after the first this comes. (An invitation asked about this
     /// way is joined by the user's next open, as after their own first.)
-    pub fn show(&mut self, room: &str) -> Opening {
+    pub fn show(&mut self, room: &RoomKey) -> Opening {
         self.open_as(room, false)
     }
 
     /// `by_user`: the user opened it, so this may be the second open of
     /// an invitation that joins it.
-    fn open_as(&mut self, room: &str, by_user: bool) -> Opening {
-        let Some(known) = self.rooms.iter().find(|known| known.id == room) else {
+    fn open_as(&mut self, room: &RoomKey, by_user: bool) -> Opening {
+        let Some(known) = self.rooms.iter().find(|known| known.id == *room) else {
             return Opening::NotListed;
         };
         let is_invite = known.is_invite;
@@ -658,7 +654,7 @@ impl ClientState {
         self.invite_asked = None;
         // An invitation that is the open room (kicked and invited again
         // while it was shown) is opened anew: that is what joins it.
-        if self.open_room.as_deref() == Some(room) && !is_invite {
+        if self.open_room.as_ref() == Some(room) && !is_invite {
             return Opening::Again {
                 left_thread: self.leave_thread(),
             };
@@ -682,11 +678,11 @@ impl ClientState {
     /// "join or decline" on a tap in the room list): the answer was
     /// "join", so there is nothing left to ask. Anything else opens as
     /// [`ClientState::open`] opens it.
-    pub fn accept(&mut self, room: &str) -> Opening {
+    pub fn accept(&mut self, room: &RoomKey) -> Opening {
         if self
             .rooms
             .iter()
-            .any(|known| known.id == room && known.is_invite)
+            .any(|known| known.id == *room && known.is_invite)
         {
             self.wanted.insert(room.to_owned(), Instant::now());
         }
@@ -779,7 +775,7 @@ impl ClientState {
     /// or of a room to go to that is not listed yet, is nothing for the
     /// front end. The rest of the update is the front end's, as it is.
     pub fn take(&mut self, update: Update) -> Option<ForFrontEnd> {
-        let shown = |state: &Self, room: &str| state.open_room.as_deref() == Some(room);
+        let shown = |state: &Self, room: &RoomKey| state.open_room.as_ref() == Some(room);
         Some(match update {
             Update::Rooms(rooms) => {
                 let news = self.set_rooms(rooms);
@@ -793,40 +789,36 @@ impl ClientState {
                 self.goto = Some(room);
                 return self.take_goto().map(ForFrontEnd::Show);
             }
-            Update::Timeline { room_id, items } => {
-                if !shown(self, &room_id) || self.open_thread.is_some() {
+            Update::Timeline { room, items } => {
+                if !shown(self, &room) || self.open_thread.is_some() {
                     return None;
                 }
                 self.items = items;
                 ForFrontEnd::Items
             }
-            Update::Thread {
-                room_id,
-                root,
-                items,
-            } => {
-                if !shown(self, &room_id) || self.open_thread.as_deref() != Some(root.as_str()) {
+            Update::Thread { room, root, items } => {
+                if !shown(self, &room) || self.open_thread.as_deref() != Some(root.as_str()) {
                     return None;
                 }
                 self.items = items;
                 ForFrontEnd::Items
             }
-            Update::ThreadFailed { room_id, root } => {
-                if !shown(self, &room_id) || self.open_thread.as_deref() != Some(root.as_str()) {
+            Update::ThreadFailed { room, root } => {
+                if !shown(self, &room) || self.open_thread.as_deref() != Some(root.as_str()) {
                     return None;
                 }
                 self.leave_thread();
                 ForFrontEnd::LeftThread { root }
             }
-            Update::Typing { room_id, names } => {
-                if !shown(self, &room_id) {
+            Update::Typing { room, names } => {
+                if !shown(self, &room) {
                     return None;
                 }
                 self.typing = names;
                 ForFrontEnd::Typing
             }
-            Update::Members { room_id, members } => {
-                if !shown(self, &room_id) {
+            Update::Members { room, members } => {
+                if !shown(self, &room) {
                     return None;
                 }
                 self.members = members;
@@ -846,30 +838,20 @@ impl ClientState {
             Update::Pushers { account, pushers } => ForFrontEnd::Pushers { account, pushers },
             Update::RoomDetails(details) => ForFrontEnd::RoomDetails(details),
             Update::EditHistory {
-                room_id,
+                room,
                 event_id,
                 versions,
             } => ForFrontEnd::EditHistory {
-                room: room_id,
+                room,
                 event_id,
                 versions,
             },
-            Update::RoomAvatar { room_id, url, png } => ForFrontEnd::RoomAvatar {
-                room: room_id,
-                url,
-                png,
-            },
+            Update::RoomAvatar { room, url, png } => ForFrontEnd::RoomAvatar { room, url, png },
             Update::OwnAvatar { user_id, png } => ForFrontEnd::OwnAvatar { user_id, png },
             Update::Preview { event_id, preview } => ForFrontEnd::Preview { event_id, preview },
-            Update::SearchResults {
-                query,
-                room_id,
-                hits,
-            } => ForFrontEnd::SearchResults {
-                query,
-                room: room_id,
-                hits,
-            },
+            Update::SearchResults { query, room, hits } => {
+                ForFrontEnd::SearchResults { query, room, hits }
+            }
             Update::Reveal(event_id) => ForFrontEnd::Reveal(event_id),
             Update::MediaFile { event_id, path } => ForFrontEnd::MediaFile { event_id, path },
             Update::NotSent { into, text } => ForFrontEnd::NotSent { into, text },
@@ -907,7 +889,7 @@ impl ClientState {
 
     /// The room to show now that it is listed, if one is waiting
     /// ([`ClientState::goto`]: a room just joined).
-    pub fn take_goto(&mut self) -> Option<String> {
+    pub fn take_goto(&mut self) -> Option<RoomKey> {
         let room = self.goto.as_ref()?;
         if !self.rooms.iter().any(|known| known.id == *room) {
             return None;
@@ -1101,7 +1083,7 @@ mod tests {
         let mut invite = room("!invite", 0);
         invite.is_invite = true;
         state.rooms.extend([space, invite]);
-        let ids = |state: &ClientState, filter: &str| -> Vec<String> {
+        let ids = |state: &ClientState, filter: &str| -> Vec<RoomKey> {
             state
                 .forward_targets(filter)
                 .into_iter()
@@ -1123,10 +1105,16 @@ mod tests {
         // The lists are incomplete: the open room is not among them.
         state.rooms.retain(|room| room.id != "work/!c");
         assert_eq!(state.active_account(Some(0)), 1);
-        assert_eq!(state.room_features("work/!c"), Features::ISERV);
-        assert_eq!(state.room_features("!a"), Features::ALL);
+        assert_eq!(
+            state.room_features(&RoomKey::from("work/!c")),
+            Features::ISERV
+        );
+        assert_eq!(state.room_features(&RoomKey::from("!a")), Features::ALL);
         // A key of no account here is nobody's.
-        assert_eq!(state.room_features("gone/!x"), Features::ALL);
+        assert_eq!(
+            state.room_features(&RoomKey::from("gone/!x")),
+            Features::ALL
+        );
         state.open_room = Some("gone/!x".into());
         assert_eq!(state.active_account(Some(1)), 1);
     }
@@ -1282,10 +1270,10 @@ mod tests {
     #[test]
     fn a_listed_room_opens_and_the_open_one_again_leads_out_of_its_thread() {
         let mut state = two_accounts();
-        assert_eq!(state.open("!x"), Opening::NotListed);
+        assert_eq!(state.open(&RoomKey::from("!x")), Opening::NotListed);
         assert_eq!(state.open_room, None);
         state.link_previews_asked.insert("https://x.example".into());
-        let opening = state.open("!a");
+        let opening = state.open(&RoomKey::from("!a"));
         assert!(matches!(&opening.commands()[..], [Command::Open(room)] if room == "!a"));
         // Which links were asked about is each room's own.
         assert!(state.link_previews_asked.is_empty());
@@ -1293,14 +1281,17 @@ mod tests {
         state.items.push(Item::default());
         state.members.push(Member::default());
         // Again: out of the thread, back to the room.
-        let again = state.open("!a");
+        let again = state.open(&RoomKey::from("!a"));
         assert_eq!(again, Opening::Again { left_thread: true });
         assert!(matches!(&again.commands()[..], [Command::CloseThread]));
         assert!(state.items.is_empty() && state.open_thread.is_none());
-        assert_eq!(state.open("!a"), Opening::Again { left_thread: false });
+        assert_eq!(
+            state.open(&RoomKey::from("!a")),
+            Opening::Again { left_thread: false }
+        );
         // Another room: what was shown of the first one goes.
         assert_eq!(
-            state.open("work/!c"),
+            state.open(&RoomKey::from("work/!c")),
             Opening::Opened {
                 room: "work/!c".into(),
                 previous: Some("!a".into())
@@ -1312,25 +1303,35 @@ mod tests {
     #[test]
     fn a_left_room_leaves_no_draft_nor_its_threads() {
         let mut state = two_accounts();
-        state.drafts.keep("!a", None, "to the room");
-        state.drafts.keep("!a", Some("$root"), "to the thread");
-        state.drafts.keep("!b", None, "another room's");
-        state.open("!a");
+        state.drafts.keep(&RoomKey::from("!a"), None, "to the room");
+        state
+            .drafts
+            .keep(&RoomKey::from("!a"), Some("$root"), "to the thread");
+        state
+            .drafts
+            .keep(&RoomKey::from("!b"), None, "another room's");
+        state.open(&RoomKey::from("!a"));
         state.enter_thread("$root");
-        let left = state.leave("!a");
+        let left = state.leave(&RoomKey::from("!a"));
         assert!(left.closed && state.open_room.is_none() && state.open_thread.is_none());
-        assert!(matches!(&left.commands()[..], [Command::Leave { room_id }] if room_id == "!a"));
+        assert!(matches!(&left.commands()[..], [Command::Leave { room }] if *room == "!a"));
         assert!(state.drafts_dirty);
-        assert_eq!(state.drafts.get("!a", None), None);
-        assert_eq!(state.drafts.get("!a", Some("$root")), None);
-        assert_eq!(state.drafts.get("!b", None), Some("another room's"));
+        assert_eq!(state.drafts.get(&RoomKey::from("!a"), None), None);
+        assert_eq!(state.drafts.get(&RoomKey::from("!a"), Some("$root")), None);
+        assert_eq!(
+            state.drafts.get(&RoomKey::from("!b"), None),
+            Some("another room's")
+        );
         // A room that is not open: the open one stays, and without
         // drafts nothing is to be written again.
-        state.open("work/!c");
+        state.open(&RoomKey::from("work/!c"));
         state.drafts_dirty = false;
-        let left = state.leave("!a");
+        let left = state.leave(&RoomKey::from("!a"));
         assert!(!left.closed && !state.drafts_dirty);
-        assert_eq!(state.open_room.as_deref(), Some("work/!c"));
+        assert_eq!(
+            state.open_room.as_ref().map(RoomKey::as_str),
+            Some("work/!c")
+        );
     }
 
     #[test]
@@ -1345,13 +1346,18 @@ mod tests {
             section("Clients", &["work/!c"]),
         ]);
         state.folded = Folds::new(["@work", "work:Team", "Team"].map(str::to_owned));
-        state.drafts.keep("!a", None, "mine");
-        state.drafts.keep("work/!c", Some("$t"), "work's");
+        state.drafts.keep(&RoomKey::from("!a"), None, "mine");
+        state
+            .drafts
+            .keep(&RoomKey::from("work/!c"), Some("$t"), "work's");
         assert!(state.forget_profile("work"));
         assert_eq!(state.sections[..], [section("Team", &["!a"])]);
         assert_eq!(state.folded.keys(), ["Team"]);
-        assert_eq!(state.drafts.get("work/!c", Some("$t")), None);
-        assert_eq!(state.drafts.get("!a", None), Some("mine"));
+        assert_eq!(
+            state.drafts.get(&RoomKey::from("work/!c"), Some("$t")),
+            None
+        );
+        assert_eq!(state.drafts.get(&RoomKey::from("!a"), None), Some("mine"));
         assert!(state.config_dirty && state.drafts_dirty);
         // Nothing more of it: nothing to write again.
         state.config_dirty = false;
@@ -1363,25 +1369,25 @@ mod tests {
     #[test]
     fn a_search_hit_is_looked_for_only_where_its_room_opened() {
         let mut state = invited();
-        state.open("!a");
+        state.open(&RoomKey::from("!a"));
         state.enter_thread("$root");
         // The open room again: out of its thread, and looked for there.
-        let (opening, reveal) = state.open_hit("!a", "$1");
+        let (opening, reveal) = state.open_hit(&RoomKey::from("!a"), "$1");
         assert_eq!(opening, Opening::Again { left_thread: true });
         assert!(matches!(reveal, Some(Command::Reveal { event_id }) if event_id == "$1"));
         // Another room opens, and the message is looked for in it.
-        let (opening, reveal) = state.open_hit("!b", "$2");
+        let (opening, reveal) = state.open_hit(&RoomKey::from("!b"), "$2");
         assert!(matches!(opening, Opening::Opened { .. }));
         assert!(matches!(reveal, Some(Command::Reveal { event_id }) if event_id == "$2"));
         // A room no longer listed, or an invitation, does not open: the
         // message is not looked for in the room that stays open.
         assert!(matches!(
-            state.open_hit("!gone", "$3"),
+            state.open_hit(&RoomKey::from("!gone"), "$3"),
             (Opening::NotListed, None)
         ));
-        let (opening, reveal) = state.open_hit("!party", "$4");
+        let (opening, reveal) = state.open_hit(&RoomKey::from("!party"), "$4");
         assert!(matches!(opening, Opening::Invitation { .. }) && reveal.is_none());
-        assert_eq!(state.open_room.as_deref(), Some("!b"));
+        assert_eq!(state.open_room.as_ref().map(RoomKey::as_str), Some("!b"));
     }
 
     /// The rooms of `two_accounts`, and an invitation "!party".
@@ -1399,31 +1405,43 @@ mod tests {
     #[test]
     fn an_invitation_the_front_end_asked_about_itself_is_joined_at_once() {
         let mut state = invited();
-        let joined = state.accept("!party");
+        let joined = state.accept(&RoomKey::from("!party"));
         assert!(matches!(&joined.commands()[..], [Command::Open(room)] if room == "!party"));
-        assert_eq!(state.open_room.as_deref(), Some("!party"));
+        assert_eq!(
+            state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!party")
+        );
         // A room that is not listed is not waited for: listed later as
         // an invitation, it is asked about like any other.
         let mut state = two_accounts();
-        assert_eq!(state.accept("!party"), Opening::NotListed);
+        assert_eq!(state.accept(&RoomKey::from("!party")), Opening::NotListed);
         let mut rooms = state.rooms.clone();
         rooms.push(RoomEntry {
             is_invite: true,
             ..room("!party", 0)
         });
         state.set_rooms(rooms);
-        assert!(matches!(state.open("!party"), Opening::Invitation { .. }));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
         // A room joined long ago opens as ever, and leaves nothing behind.
         let mut state = invited();
-        assert!(matches!(state.accept("!a"), Opening::Opened { .. }));
-        assert!(matches!(state.open("!party"), Opening::Invitation { .. }));
+        assert!(matches!(
+            state.accept(&RoomKey::from("!a")),
+            Opening::Opened { .. }
+        ));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
     }
 
     #[test]
     fn an_invitation_is_asked_about_first_and_joined_when_opened_again_soon() {
         let mut state = invited();
-        state.open("!a");
-        let first = state.open("!party");
+        state.open(&RoomKey::from("!a"));
+        let first = state.open(&RoomKey::from("!party"));
         assert_eq!(
             first,
             Opening::Invitation {
@@ -1431,24 +1449,33 @@ mod tests {
             }
         );
         assert!(first.commands().is_empty());
-        assert_eq!(state.open_room.as_deref(), Some("!a"));
+        assert_eq!(state.open_room.as_ref().map(RoomKey::as_str), Some("!a"));
         assert!(state.invitation_asked().is_some());
         // Again: joined.
-        let second = state.open("!party");
+        let second = state.open(&RoomKey::from("!party"));
         assert!(matches!(&second.commands()[..], [Command::Open(room)] if room == "!party"));
         assert_eq!(state.invitation_asked(), None);
 
         // Another room opened in between, the front end saying the user
         // went on, or a long while: asked again.
         let mut state = invited();
-        state.open("!party");
-        state.open("!a");
-        assert!(matches!(state.open("!party"), Opening::Invitation { .. }));
+        state.open(&RoomKey::from("!party"));
+        state.open(&RoomKey::from("!a"));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
         state.forget_invitation();
-        assert!(matches!(state.open("!party"), Opening::Invitation { .. }));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
         state.invite_asked = Some(("!party".into(), Instant::now() - INVITATION_ASKED));
-        assert!(matches!(state.open("!party"), Opening::Invitation { .. }));
-        assert_eq!(state.open_room.as_deref(), Some("!a"));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
+        assert_eq!(state.open_room.as_ref().map(RoomKey::as_str), Some("!a"));
     }
 
     #[test]
@@ -1460,7 +1487,10 @@ mod tests {
             state.take(Update::GoTo("!party".into())),
             Some(ForFrontEnd::Show(room)) if room == "!party"
         ));
-        assert!(matches!(state.open("!party"), Opening::Opened { .. }));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Opened { .. }
+        ));
     }
 
     #[test]
@@ -1468,34 +1498,55 @@ mod tests {
         // The room open last time is an invitation now; every room list
         // of the start shows it again.
         let mut state = invited();
-        assert!(matches!(state.show("!party"), Opening::Invitation { .. }));
+        assert!(matches!(
+            state.show(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
         let asked = state.invitation_asked();
         assert!(asked.is_some());
-        assert!(matches!(state.show("!party"), Opening::Invitation { .. }));
+        assert!(matches!(
+            state.show(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
         assert_eq!(state.open_room, None);
         // The question stands as it was put: the user's own open joins.
         assert_eq!(state.invitation_asked(), asked);
-        assert!(matches!(state.open("!party"), Opening::Opened { .. }));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Opened { .. }
+        ));
 
         // The user asked, and the room is shown by itself right after.
         let mut state = invited();
-        assert!(matches!(state.open("!party"), Opening::Invitation { .. }));
-        assert!(matches!(state.show("!party"), Opening::Invitation { .. }));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
+        assert!(matches!(
+            state.show(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
         assert_eq!(state.open_room, None);
         // Any other room shows as it opens.
-        assert!(matches!(state.show("!a"), Opening::Opened { .. }));
+        assert!(matches!(
+            state.show(&RoomKey::from("!a")),
+            Opening::Opened { .. }
+        ));
     }
 
     #[test]
     fn the_invitation_of_the_open_room_is_asked_about_and_then_joined() {
         // Kicked and invited again while the room is shown.
         let mut state = two_accounts();
-        state.open("!a");
+        state.open(&RoomKey::from("!a"));
         let mut rooms = state.rooms.clone();
         rooms[0].is_invite = true;
         state.set_rooms(rooms);
-        assert!(matches!(state.open("!a"), Opening::Invitation { .. }));
-        let second = state.open("!a");
+        assert!(matches!(
+            state.open(&RoomKey::from("!a")),
+            Opening::Invitation { .. }
+        ));
+        let second = state.open(&RoomKey::from("!a"));
         assert_eq!(
             second,
             Opening::Opened {
@@ -1506,11 +1557,14 @@ mod tests {
         assert!(matches!(&second.commands()[..], [Command::Open(room)] if room == "!a"));
         // The front end's own "join" does the same.
         let mut state = two_accounts();
-        state.open("!a");
+        state.open(&RoomKey::from("!a"));
         let mut rooms = state.rooms.clone();
         rooms[0].is_invite = true;
         state.set_rooms(rooms);
-        assert!(matches!(state.accept("!a"), Opening::Opened { .. }));
+        assert!(matches!(
+            state.accept(&RoomKey::from("!a")),
+            Opening::Opened { .. }
+        ));
     }
 
     #[test]
@@ -1525,8 +1579,14 @@ mod tests {
         state.set_rooms(rooms.clone());
         state.take(Update::GoTo("!party".into()));
         state.take(Update::GoTo("!club".into()));
-        assert!(matches!(state.show("!party"), Opening::Opened { .. }));
-        assert!(matches!(state.show("!club"), Opening::Opened { .. }));
+        assert!(matches!(
+            state.show(&RoomKey::from("!party")),
+            Opening::Opened { .. }
+        ));
+        assert!(matches!(
+            state.show(&RoomKey::from("!club")),
+            Opening::Opened { .. }
+        ));
 
         // Listed as joined: no longer waited for. Left, and invited
         // again later, it is asked about.
@@ -1538,14 +1598,20 @@ mod tests {
         assert!(state.wanted.is_empty());
         joined[3].is_invite = true;
         state.set_rooms(joined);
-        assert!(matches!(state.open("!party"), Opening::Invitation { .. }));
+        assert!(matches!(
+            state.open(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
 
         // Asked for long ago (the room list never called it joined).
         let mut state = invited();
         state
             .wanted
             .insert("!party".into(), Instant::now() - INVITATION_ASKED);
-        assert!(matches!(state.show("!party"), Opening::Invitation { .. }));
+        assert!(matches!(
+            state.show(&RoomKey::from("!party")),
+            Opening::Invitation { .. }
+        ));
     }
 
     #[test]
@@ -1708,14 +1774,14 @@ mod tests {
 
     fn timeline(room: &str, event_id: &str) -> Update {
         Update::Timeline {
-            room_id: room.into(),
+            room: room.into(),
             items: vec![item(event_id)],
         }
     }
 
     fn thread(room: &str, root: &str, event_id: &str) -> Update {
         Update::Thread {
-            room_id: room.into(),
+            room: room.into(),
             root: root.into(),
             items: vec![item(event_id)],
         }
@@ -1732,7 +1798,7 @@ mod tests {
     #[test]
     fn only_news_of_the_conversation_shown_is_taken() {
         let mut state = two_accounts();
-        state.open("!a");
+        state.open(&RoomKey::from("!a"));
         assert!(state.take(timeline("!b", "$other")).is_none());
         assert!(matches!(
             state.take(timeline("!a", "$one")),
@@ -1754,7 +1820,7 @@ mod tests {
         assert_eq!(shown(&state), ["$reply"]);
 
         let typing = |room: &str| Update::Typing {
-            room_id: room.into(),
+            room: room.into(),
             names: vec!["Amy".into()],
         };
         assert!(state.take(typing("!b")).is_none());
@@ -1764,7 +1830,7 @@ mod tests {
         ));
         assert_eq!(state.typing, ["Amy"]);
         let members = |room: &str| Update::Members {
-            room_id: room.into(),
+            room: room.into(),
             members: vec![Member::default()],
         };
         assert!(state.take(members("!b")).is_none());
@@ -1779,7 +1845,7 @@ mod tests {
     fn closing_leaves_nothing_of_the_room() {
         let mut state = two_accounts();
         assert!(!state.close());
-        state.open("!a");
+        state.open(&RoomKey::from("!a"));
         state.enter_thread("$root");
         state.take(thread("!a", "$root", "$reply"));
         state.typing = vec!["Amy".into()];
@@ -1793,7 +1859,7 @@ mod tests {
     fn a_thread_is_entered_from_the_room_or_another_thread() {
         let mut state = two_accounts();
         assert!(!state.enter_thread("$root"), "no room is open");
-        state.open("!a");
+        state.open(&RoomKey::from("!a"));
         assert!(!state.enter_thread(""));
         assert!(state.enter_thread("$root"));
         assert!(!state.enter_thread("$root"), "it is shown already");
@@ -1804,10 +1870,10 @@ mod tests {
     #[test]
     fn a_thread_that_could_not_be_opened_leads_back_to_the_room() {
         let mut state = two_accounts();
-        state.open("!a");
+        state.open(&RoomKey::from("!a"));
         state.enter_thread("$root");
         let failed = |room: &str, root: &str| Update::ThreadFailed {
-            room_id: room.into(),
+            room: room.into(),
             root: root.into(),
         };
         // About a thread left meanwhile: nothing.
@@ -1833,7 +1899,7 @@ mod tests {
         let Some(ForFrontEnd::Rooms { show, .. }) = state.take(listed) else {
             panic!("rooms");
         };
-        assert_eq!(show.as_deref(), Some("!new"));
+        assert_eq!(show.as_ref().map(RoomKey::as_str), Some("!new"));
         assert!(matches!(
             state.take(Update::GoTo("!a".into())),
             Some(ForFrontEnd::Show(room)) if room == "!a"

@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     accounts::{Account, split},
     model::Section,
+    room_key::RoomKey,
     sidebar::Folds,
 };
 
@@ -45,7 +46,7 @@ pub const EVENT_TYPE: &str = "de.tmrk.mothrix.sections";
 /// this device write its own over it.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
-    pub sections: Vec<Section>,
+    pub sections: Vec<Section<String>>,
     /// Who wrote it; none from a mothrix that did not say yet (0.3.0 and
     /// before, which pass over this when they read), and none when it is
     /// said in a way this mothrix does not read: the sections beside it
@@ -87,7 +88,7 @@ pub fn next_write(last: u64, now_ms: u64) -> u64 {
 pub enum Said {
     /// It stores none yet.
     Nothing,
-    Sections(Vec<Section>),
+    Sections(Vec<Section<String>>),
     /// What it stores cannot be read here (a newer mothrix's form): not
     /// "nothing", and nothing is to be written over it.
     Unreadable,
@@ -341,7 +342,7 @@ impl OwnSections {
     /// Put a room into the section `name` (made if new; `Parent/Name`
     /// makes a subsection), or into none. The error says what is wrong
     /// with the name; then nothing changed.
-    pub fn assign(&mut self, room: &str, name: Option<&str>) -> Result<(), String> {
+    pub fn assign(&mut self, room: &RoomKey, name: Option<&str>) -> Result<(), String> {
         let name = name
             .filter(|name| !name.trim().is_empty())
             .map(|typed| self.clean_name(typed, None).map(|(name, _)| name))
@@ -351,10 +352,10 @@ impl OwnSections {
         }
         if let Some(name) = name {
             match self.0.iter_mut().find(|section| section.name == name) {
-                Some(section) => section.rooms.push(room.to_owned()),
+                Some(section) => section.rooms.push(room.clone()),
                 None => self.0.push(Section {
                     name,
-                    rooms: vec![room.to_owned()],
+                    rooms: vec![room.clone()],
                 }),
             }
         }
@@ -425,8 +426,9 @@ impl OwnSections {
     /// Put `room` right before or after `beside` in the section that
     /// holds both: the order `SortMode::Own` shows. Returns whether it
     /// moved.
-    pub fn place(&mut self, room: &str, beside: &str, after: bool) -> bool {
-        let holds = |section: &&mut Section, key: &str| section.rooms.iter().any(|at| at == key);
+    pub fn place(&mut self, room: &RoomKey, beside: &RoomKey, after: bool) -> bool {
+        let holds =
+            |section: &&mut Section, key: &RoomKey| section.rooms.iter().any(|at| at == key);
         let Some(section) = self
             .0
             .iter_mut()
@@ -443,7 +445,7 @@ impl OwnSections {
             .iter()
             .position(|key| key == beside)
             .map_or(section.rooms.len(), |at| at + usize::from(after));
-        section.rooms.insert(at, room.to_owned());
+        section.rooms.insert(at, room.clone());
         true
     }
 
@@ -613,8 +615,8 @@ impl OwnSections {
 /// rooms (as ids). Nothing else: a section that would hold nothing on a
 /// device with only this account would be tidied away there and sent back
 /// without, for this device to add again, for ever.
-pub fn share(sections: &[Section], prefixes: &[String], account: usize) -> Vec<Section> {
-    let own: Vec<Section> = sections
+pub fn share(sections: &[Section], prefixes: &[String], account: usize) -> Vec<Section<String>> {
+    let own: Vec<Section<String>> = sections
         .iter()
         .map(|section| Section {
             name: section.name.clone(),
@@ -647,9 +649,14 @@ pub fn share(sections: &[Section], prefixes: &[String], account: usize) -> Vec<S
 /// in the share's order among themselves, and a section that held its
 /// rooms and that it no longer names goes when nothing else is left in
 /// it.
-fn merge(sections: &mut Vec<Section>, prefixes: &[String], account: usize, theirs: &[Section]) {
+fn merge(
+    sections: &mut Vec<Section>,
+    prefixes: &[String],
+    account: usize,
+    theirs: &[Section<String>],
+) {
     let prefix = prefixes.get(account).cloned().unwrap_or_default();
-    let mine = |key: &String| split(prefixes, key).is_some_and(|(owner, _)| owner == account);
+    let mine = |key: &RoomKey| split(prefixes, key).is_some_and(|(owner, _)| owner == account);
     let had: Vec<String> = sections
         .iter()
         .filter(|section| section.rooms.iter().any(mine))
@@ -671,7 +678,7 @@ fn merge(sections: &mut Vec<Section>, prefixes: &[String], account: usize, their
     }
     let mut after: Option<usize> = None;
     for incoming in theirs {
-        let keys = incoming.rooms.iter().map(|id| format!("{prefix}{id}"));
+        let keys = incoming.rooms.iter().map(|id| RoomKey::of(&prefix, id));
         let at = match sections.iter().position(|s| s.name == incoming.name) {
             Some(at) => at,
             None => {
@@ -730,7 +737,7 @@ fn merge(sections: &mut Vec<Section>, prefixes: &[String], account: usize, their
 pub struct Sync {
     /// `None` until heard; then what it stores (`None` inside: nothing
     /// yet).
-    known: Option<Option<Vec<Section>>>,
+    known: Option<Option<Vec<Section<String>>>>,
     /// The number of the newest write sent (0: none in this run).
     written: u64,
     /// The number of the write that is to come back from the server
@@ -802,7 +809,7 @@ impl Sync {
         sections: &mut OwnSections,
         prefixes: &[String],
         account: usize,
-        stored: Option<Vec<Section>>,
+        stored: Option<Vec<Section<String>>>,
     ) -> bool {
         // Only room ids: what an account stores is its server's word, and
         // anything else could name another account's room here. And only
@@ -843,7 +850,7 @@ impl Sync {
         prefixes: &[String],
         account: usize,
         now_ms: u64,
-    ) -> Option<(u64, Vec<Section>)> {
+    ) -> Option<(u64, Vec<Section<String>>)> {
         let stored = self.known.as_mut()?;
         let now = share(sections, prefixes, account);
         let same = match stored {
@@ -864,7 +871,8 @@ impl Sync {
 mod tests {
     use super::*;
 
-    fn section(name: &str, rooms: &[&str]) -> Section {
+    /// A section of keys, or of ids as an account stores it.
+    fn section<R: for<'a> From<&'a str>>(name: &str, rooms: &[&str]) -> Section<R> {
         Section {
             name: name.into(),
             rooms: rooms.iter().map(|room| (*room).into()).collect(),
@@ -980,7 +988,7 @@ mod tests {
         offline: bool,
         /// The write that has not reached the server (the newest asked
         /// for, as `matrix::keep_sections` holds it).
-        waiting: Option<(u64, Vec<Section>)>,
+        waiting: Option<(u64, Vec<Section<String>>)>,
     }
 
     impl Device {
@@ -1004,7 +1012,7 @@ mod tests {
     }
 
     /// The content a device writes, or (without one) an older mothrix.
-    fn content(sections: &[Section], by: Option<(&str, u64)>) -> String {
+    fn content(sections: &[Section<String>], by: Option<(&str, u64)>) -> String {
         serde_json::to_string(&Stored {
             sections: sections.to_vec(),
             by: by.map(|(device, write)| Written {
@@ -1016,7 +1024,19 @@ mod tests {
     }
 
     impl World {
-        fn new(stored: Vec<Section>, devices: Vec<(OwnSections, Vec<String>)>) -> Self {
+        /// `stored`: what the account stores at first, of keys of the
+        /// account without a prefix (its ids) or of ids.
+        fn new<R: ToString>(
+            stored: Vec<Section<R>>,
+            devices: Vec<(OwnSections, Vec<String>)>,
+        ) -> Self {
+            let stored: Vec<Section<String>> = stored
+                .into_iter()
+                .map(|section| Section {
+                    name: section.name,
+                    rooms: section.rooms.iter().map(R::to_string).collect(),
+                })
+                .collect();
             let first = content(&stored, None);
             let devices = devices
                 .into_iter()
@@ -1129,14 +1149,16 @@ mod tests {
         world.devices[0].offline = true;
         world.devices[0]
             .sections
-            .assign("!b", Some("Team"))
+            .assign(&RoomKey::from("!b"), Some("Team"))
             .unwrap();
         assert!(world.send(0));
         assert!(world.devices[0].waiting.is_some());
         // Meanwhile the phone makes the sections anew.
         let phone = &mut world.devices[1].sections;
-        phone.assign("!a", Some("Work")).unwrap();
-        phone.assign("!f", Some("Work/Home")).unwrap();
+        phone.assign(&RoomKey::from("!a"), Some("Work")).unwrap();
+        phone
+            .assign(&RoomKey::from("!f"), Some("Work/Home"))
+            .unwrap();
         assert!(world.send(1));
         let made = [section("Work", &["!a"]), section("Work/Home", &["!f"])];
         assert_eq!(world.devices[1].sections[..], made);
@@ -1150,7 +1172,7 @@ mod tests {
         // What is changed on the laptop from here on goes up as ever.
         world.devices[0]
             .sections
-            .assign("!b", Some("Work"))
+            .assign(&RoomKey::from("!b"), Some("Work"))
             .unwrap();
         assert_eq!(world.settle(), 1);
         assert_eq!(world.devices[1].sections[0], section("Work", &["!a", "!b"]));
@@ -1166,13 +1188,13 @@ mod tests {
         // not left it (its backend is busy) when the first comes back.
         world.devices[0]
             .sections
-            .assign("!b", Some("Team"))
+            .assign(&RoomKey::from("!b"), Some("Team"))
             .unwrap();
         assert!(world.send(0));
         world.devices[0].offline = true;
         world.devices[0]
             .sections
-            .assign("!c", Some("Team"))
+            .assign(&RoomKey::from("!c"), Some("Team"))
             .unwrap();
         assert!(world.send(0));
         world.look(0);
@@ -1197,10 +1219,13 @@ mod tests {
         // only, which holds what was there before.
         world.devices[0]
             .sections
-            .assign("!b", Some("Team"))
+            .assign(&RoomKey::from("!b"), Some("Team"))
             .unwrap();
         assert!(world.send(0));
-        world.devices[0].sections.assign("!b", None).unwrap();
+        world.devices[0]
+            .sections
+            .assign(&RoomKey::from("!b"), None)
+            .unwrap();
         assert!(world.send(0));
         world.look(0);
         world.settle();
@@ -1209,7 +1234,7 @@ mod tests {
         // the first device's first write, and no echo of it.
         world.devices[1]
             .sections
-            .assign("!b", Some("Team"))
+            .assign(&RoomKey::from("!b"), Some("Team"))
             .unwrap();
         assert_eq!(world.settle(), 1);
         let after = [section("Team", &["!a", "!b"])];
@@ -1222,18 +1247,19 @@ mod tests {
         // The other device runs mothrix 0.3.0: its writes say nothing of
         // who made them.
         let one = vec![String::new()];
+        let stored = vec![section("Team", &["!a"])];
         let before = vec![section("Team", &["!a"])];
         let mut world = World::new(
-            before.clone(),
+            stored.clone(),
             vec![(OwnSections::new(before.clone()), one.clone())],
         );
         world.devices[0]
             .sections
-            .assign("!b", Some("Team"))
+            .assign(&RoomKey::from("!b"), Some("Team"))
             .unwrap();
         assert_eq!(world.settle(), 1);
         // It takes the room out again: what this device stored at first.
-        world.stored.push(content(&before, None));
+        world.stored.push(content(&stored, None));
         assert_eq!(world.settle(), 0);
         assert_eq!(world.devices[0].sections[..], before[..]);
         // And what this version writes, 0.3.0 reads: the sections where
@@ -1299,7 +1325,7 @@ mod tests {
                 unreadable: true
             }
         );
-        sections.assign("!b", Some("Team")).unwrap();
+        sections.assign(&RoomKey::from("!b"), Some("Team")).unwrap();
         assert!(sync.to_send(&sections, &prefixes(), 0, 0).is_none());
         assert_eq!(sections[..], [section("Team", &["!a", "!b"])]);
         assert_eq!(
@@ -1361,9 +1387,9 @@ mod tests {
         let mut sections = OwnSections::default();
         let one = vec![String::new()];
         sync.said(&mut sections, &one, 0, Said::Nothing.into());
-        sections.assign("!a", Some("Team")).unwrap();
+        sections.assign(&RoomKey::from("!a"), Some("Team")).unwrap();
         assert_eq!(sync.to_send(&sections, &one, 0, 1).unwrap().0, 1);
-        sections.assign("!b", Some("Team")).unwrap();
+        sections.assign(&RoomKey::from("!b"), Some("Team")).unwrap();
         assert_eq!(sync.to_send(&sections, &one, 0, 2).unwrap().0, 2);
         let two = [section("Team", &["!a", "!b"])];
         // The sync brings the first write back after the second was sent.
@@ -1384,7 +1410,7 @@ mod tests {
         assert!(told.ends_waiting_write());
         assert!(sync.said(&mut sections, &one, 0, told).changed);
         assert_eq!(sections[..], [section("Team", &["!a"])]);
-        sections.assign("!b", Some("Team")).unwrap();
+        sections.assign(&RoomKey::from("!b"), Some("Team")).unwrap();
         assert!(sync.to_send(&sections, &one, 0, 3).is_some());
         let unmarked = content(&[section("Team", &["!a"])], None);
         let told = watch.look(Some(unmarked)).unwrap();
@@ -1441,7 +1467,7 @@ mod tests {
             section("Work", &[]),
             section("Work/Clients", &["work/!d"]),
         ]);
-        let stored = vec![section("Team", &["!a"]), section("Work", &[])];
+        let stored: Vec<Section<String>> = vec![section("Team", &["!a"]), section("Work", &[])];
         let mut world = World::new(
             stored,
             vec![
@@ -1540,14 +1566,14 @@ mod tests {
             section("Team", &["!a", "!b", "!c"]),
             section("Other", &["!x"]),
         ]);
-        assert!(own.place("!c", "!a", false));
+        assert!(own.place(&RoomKey::from("!c"), &RoomKey::from("!a"), false));
         assert_eq!(own[0].rooms, ["!c", "!a", "!b"]);
-        assert!(own.place("!c", "!b", true));
+        assert!(own.place(&RoomKey::from("!c"), &RoomKey::from("!b"), true));
         assert_eq!(own[0].rooms, ["!a", "!b", "!c"]);
         // Not beside itself, a room of another section, or one unknown.
-        assert!(!own.place("!a", "!a", true));
-        assert!(!own.place("!a", "!x", true));
-        assert!(!own.place("!a", "!nowhere", true));
+        assert!(!own.place(&RoomKey::from("!a"), &RoomKey::from("!a"), true));
+        assert!(!own.place(&RoomKey::from("!a"), &RoomKey::from("!x"), true));
+        assert!(!own.place(&RoomKey::from("!a"), &RoomKey::from("!nowhere"), true));
         assert_eq!(own[0].rooms, ["!a", "!b", "!c"]);
     }
 
@@ -1589,7 +1615,7 @@ mod tests {
         );
         assert!(sync.to_send(&sections, &prefixes(), 0, 0).is_none());
         // A move here goes up; the same share coming back changes nothing.
-        sections.assign("!b", Some("Team")).unwrap();
+        sections.assign(&RoomKey::from("!b"), Some("Team")).unwrap();
         let sent = sync
             .to_send(&sections, &prefixes(), 0, 0)
             .map(|(_, share)| share);
@@ -1621,6 +1647,7 @@ mod tests {
         assert!(sync.heard(&mut sections, &prefixes(), 0, Some(stored)));
         let tidy = [section("Work", &[]), section("Work/Clients", &["!a"])];
         assert_eq!(sections[..], tidy);
+        let tidy = [section("Work", &[]), section("Work/Clients", &["!a"])];
         assert_eq!(
             sync.to_send(&sections, &prefixes(), 0, 0),
             Some((1, tidy.to_vec()))
@@ -1639,9 +1666,15 @@ mod tests {
         assert!(sync.heard(&mut sections, &prefixes(), 0, Some(stored)));
         assert_eq!(sections[..], [section("Work[2J", &["!a"])]);
         // As typed.
-        sections.assign("!c", Some("\u{2066}Team\u{2069}")).unwrap();
+        sections
+            .assign(&RoomKey::from("!c"), Some("\u{2066}Team\u{2069}"))
+            .unwrap();
         assert_eq!(names(&sections), ["Work[2J", "Team"]);
-        assert!(sections.assign("!c", Some("\u{1b}")).is_err());
+        assert!(
+            sections
+                .assign(&RoomKey::from("!c"), Some("\u{1b}"))
+                .is_err()
+        );
         // As the config file has them.
         let kept = OwnSections::new(vec![section("Home\r", &["!d"])]);
         assert_eq!(names(&kept), ["Home"]);
@@ -1672,52 +1705,57 @@ mod tests {
     #[test]
     fn rooms_go_into_sections_made_as_needed_and_emptied_ones_go() {
         let mut own = OwnSections::default();
-        own.assign("!a", Some(" Work ")).unwrap();
+        own.assign(&RoomKey::from("!a"), Some(" Work ")).unwrap();
         // The name matches regardless of case; a room is in one section.
-        own.assign("!b", Some("work")).unwrap();
-        own.assign("!a", Some("Family")).unwrap();
+        own.assign(&RoomKey::from("!b"), Some("work")).unwrap();
+        own.assign(&RoomKey::from("!a"), Some("Family")).unwrap();
         assert_eq!(
             own[..],
             [section("Work", &["!b"]), section("Family", &["!a"])]
         );
-        own.assign("!b", None).unwrap();
-        own.assign("!a", Some("  ")).unwrap();
+        own.assign(&RoomKey::from("!b"), None).unwrap();
+        own.assign(&RoomKey::from("!a"), Some("  ")).unwrap();
         assert!(own.is_empty());
 
         // Names that cannot be: nothing changes.
-        own.assign("!a", Some("Family")).unwrap();
+        own.assign(&RoomKey::from("!a"), Some("Family")).unwrap();
         for bad in ["Pinned", "low priority", "a/b/c", "Work/", "/"] {
-            assert!(own.assign("!a", Some(bad)).is_err(), "{bad}");
+            assert!(
+                own.assign(&RoomKey::from("!a"), Some(bad)).is_err(),
+                "{bad}"
+            );
         }
         assert_eq!(own[..], [section("Family", &["!a"])]);
 
         // A section that came this way from elsewhere can still be used.
         let mut own = OwnSections::new(vec![section("CHATS", &["!a"])]);
-        own.assign("!b", Some("chats")).unwrap();
+        own.assign(&RoomKey::from("!b"), Some("chats")).unwrap();
         assert_eq!(own[..], [section("CHATS", &["!a", "!b"])]);
     }
 
     #[test]
     fn subsections_get_their_parent_and_come_right_after_it() {
         let mut own = OwnSections::default();
-        own.assign("!c", Some("Work / Clients")).unwrap();
-        own.assign("!a", Some("Home")).unwrap();
-        own.assign("!b", Some("work")).unwrap();
+        own.assign(&RoomKey::from("!c"), Some("Work / Clients"))
+            .unwrap();
+        own.assign(&RoomKey::from("!a"), Some("Home")).unwrap();
+        own.assign(&RoomKey::from("!b"), Some("work")).unwrap();
         assert_eq!(names(&own), ["Work", "Work/Clients", "Home"]);
         // The parent's spelling is taken over.
-        own.assign("!d", Some("WORK/Suppliers")).unwrap();
+        own.assign(&RoomKey::from("!d"), Some("WORK/Suppliers"))
+            .unwrap();
         assert_eq!(
             names(&own),
             ["Work", "Work/Clients", "Work/Suppliers", "Home"]
         );
         // An emptied parent stays while a subsection holds a room.
-        own.assign("!b", None).unwrap();
+        own.assign(&RoomKey::from("!b"), None).unwrap();
         assert_eq!(
             names(&own),
             ["Work", "Work/Clients", "Work/Suppliers", "Home"]
         );
-        own.assign("!c", None).unwrap();
-        own.assign("!d", None).unwrap();
+        own.assign(&RoomKey::from("!c"), None).unwrap();
+        own.assign(&RoomKey::from("!d"), None).unwrap();
         assert_eq!(names(&own), ["Home"]);
         assert_eq!(label("Work/Clients"), "Clients");
         assert_eq!(parent_name("Work/Clients"), Some("Work"));

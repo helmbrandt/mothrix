@@ -81,6 +81,7 @@ use crate::{
         RoomMember, SearchHit, Section, VerifyState,
     },
     preview,
+    room_key::RoomKey,
     room_watch::{RoomWatch, Seen},
     stable_polls::{self, StablePoll},
     verify::{self, VerifyInput},
@@ -92,7 +93,7 @@ pub mod media;
 
 /// The sections to keep in the account, with the number of the write
 /// ([`crate::sections::Written`]); for [`keep_sections`].
-type SectionsToKeep = Option<(u64, Vec<Section>)>;
+type SectionsToKeep = Option<(u64, Vec<Section<String>>)>;
 
 /// Tell the UI what the account stores of its sections: first as the
 /// server has it (or, offline, the local store), then each change a sync
@@ -105,7 +106,7 @@ type SectionsToKeep = Option<(u64, Vec<Section>)>;
 async fn watch_sections(
     client: Client,
     waiting: tokio::sync::watch::Sender<SectionsToKeep>,
-    tx: mpsc::UnboundedSender<Update>,
+    tx: mpsc::UnboundedSender<Update<String>>,
     paused: tokio::sync::watch::Receiver<bool>,
 ) {
     use matrix_sdk::ruma::events::GlobalAccountDataEventType;
@@ -202,7 +203,7 @@ const SECTIONS_TRIES_SAID: usize = 5;
 async fn keep_sections(
     client: Client,
     mut wanted: tokio::sync::watch::Receiver<SectionsToKeep>,
-    tx: mpsc::UnboundedSender<Update>,
+    tx: mpsc::UnboundedSender<Update<String>>,
 ) {
     while wanted.changed().await.is_ok() {
         let mut tries = 0;
@@ -236,7 +237,7 @@ async fn keep_sections(
 
 /// Keep `sections` (this account's share) in the account data, as this
 /// device's write number `write`.
-async fn store_sections(client: &Client, sections: Vec<Section>, write: u64) -> Result<()> {
+async fn store_sections(client: &Client, sections: Vec<Section<String>>, write: u64) -> Result<()> {
     use matrix_sdk::ruma::events::GlobalAccountDataEventType;
     let by = client.device_id().map(|device| crate::sections::Written {
         device: device.to_string(),
@@ -271,28 +272,28 @@ pub enum SyncStatus {
 /// ([`crate::client_state::ClientState::take`]) as a
 /// [`crate::client_state::ForFrontEnd`].
 #[derive(Debug)]
-pub enum Update {
+pub enum Update<R = RoomKey> {
     /// Our own display name.
     OwnName(String),
     /// A picture from the clipboard, saved to this file, ready to send.
     PastedImage(String),
     /// Text from the clipboard.
     PastedText(String),
-    Rooms(Vec<RoomEntry>),
+    Rooms(Vec<RoomEntry<R>>),
     Timeline {
-        room_id: String,
+        room: R,
         items: Vec<Item>,
     },
     /// The messages of a thread of the open room, first message included.
     Thread {
-        room_id: String,
+        room: R,
         root: String,
         items: Vec<Item>,
     },
     /// The thread (or the pinned messages) asked for could not be opened:
     /// the room's conversation is followed again.
     ThreadFailed {
-        room_id: String,
+        room: R,
         root: String,
     },
     /// What the homeserver found behind a web address; empty when it
@@ -312,18 +313,18 @@ pub enum Update {
         pushers: Vec<crate::push::Registered>,
     },
     /// The answer to [`Command::RoomDetails`].
-    RoomDetails(RoomDetails),
+    RoomDetails(RoomDetails<R>),
     /// The answer to [`Command::EditHistory`]: the first version, then
     /// each edit; empty where they could not be loaded.
     EditHistory {
-        room_id: String,
+        room: R,
         event_id: String,
         versions: Vec<crate::model::Version>,
     },
     /// The answer to [`Command::RoomAvatar`]: the picture at `url` as a
     /// small square PNG ([`preview::make_avatar`]).
     RoomAvatar {
-        room_id: String,
+        room: R,
         url: String,
         png: Vec<u8>,
     },
@@ -335,15 +336,15 @@ pub enum Update {
         png: Vec<u8>,
     },
     /// Show this room (one just made or joined) as soon as it is listed.
-    GoTo(String),
+    GoTo(R),
     /// Who is writing in the open room right now (display names).
     Typing {
-        room_id: String,
+        room: R,
         names: Vec<String>,
     },
     /// Joined members of the open room, for @-mention completion.
     Members {
-        room_id: String,
+        room: R,
         members: Vec<Member>,
     },
     /// A downloaded picture, ready to show under its message.
@@ -360,8 +361,8 @@ pub enum Update {
     /// (one room's late answer is not one for all chats).
     SearchResults {
         query: String,
-        room_id: Option<String>,
-        hits: Vec<SearchHit>,
+        room: Option<R>,
+        hits: Vec<SearchHit<R>>,
     },
     /// The message asked for with [`Command::Reveal`] is now loaded.
     Reveal(String),
@@ -378,7 +379,7 @@ pub enum Update {
     /// it was written in is not the one followed (any more): its text,
     /// for the front end to give back to the user.
     NotSent {
-        into: Conversation,
+        into: Conversation<R>,
         text: String,
     },
     /// An attachment asked for with [`Command::OpenMedia`] is on disk and
@@ -400,49 +401,49 @@ pub enum Update {
     /// A message read for [`Command::Forward`], for `Accounts` to hand to
     /// the account of `to` (a room key) as [`Command::SendForwarded`].
     ToForward {
-        to: String,
+        to: RoomKey,
         content: String,
         encrypted_file: bool,
     },
 }
 
-impl Command {
-    /// The room a command is about, where it names one: its key in the
-    /// UI, its id once `Accounts::send` has routed it.
-    pub fn room_id_mut(&mut self) -> Option<&mut String> {
+impl<R> Command<R> {
+    /// The room a command is about, where it names one: its key in a
+    /// front end, its id once `Accounts::send` has routed it.
+    pub fn room(&self) -> Option<&R> {
         match self {
-            Self::To { command, .. } => command.room_id_mut(),
+            Self::To { command, .. } => command.room(),
             Self::Send { into, .. }
             | Self::SendFile { into, .. }
             | Self::SendVoice { into, .. }
             | Self::PasteImage { into }
-            | Self::CreatePoll { into, .. } => Some(&mut into.room),
-            Self::Open(room_id)
-            | Self::SetFavourite { room_id, .. }
-            | Self::SetLowPriority { room_id, .. }
-            | Self::SetNotify { room_id, .. }
-            | Self::RoomDetails { room_id }
-            | Self::RoomAvatar { room_id }
-            | Self::SetRoomAvatar { room_id, .. }
-            | Self::Invite { room_id, .. }
-            | Self::Kick { room_id, .. }
-            | Self::Ban { room_id, .. }
-            | Self::SetRole { room_id, .. }
-            | Self::SetPermission { room_id, .. }
-            | Self::SetJoining { room_id, .. }
-            | Self::SetHistory { room_id, .. }
-            | Self::EnableEncryption { room_id }
-            | Self::Unban { room_id, .. }
-            | Self::EditHistory { room_id, .. }
-            | Self::SetRoomName { room_id, .. }
-            | Self::SetTopic { room_id, .. }
-            | Self::SendForwarded { room_id, .. }
-            | Self::Leave { room_id }
-            | Self::PreviewLink { room_id, .. }
-            | Self::MarkRead { room_id } => Some(room_id),
-            Self::Search { room_id, .. } => room_id.as_mut(),
+            | Self::CreatePoll { into, .. } => Some(&into.room),
+            Self::Open(room)
+            | Self::SetFavourite { room, .. }
+            | Self::SetLowPriority { room, .. }
+            | Self::SetNotify { room, .. }
+            | Self::RoomDetails { room }
+            | Self::RoomAvatar { room }
+            | Self::SetRoomAvatar { room, .. }
+            | Self::Invite { room, .. }
+            | Self::Kick { room, .. }
+            | Self::Ban { room, .. }
+            | Self::SetRole { room, .. }
+            | Self::SetPermission { room, .. }
+            | Self::SetJoining { room, .. }
+            | Self::SetHistory { room, .. }
+            | Self::EnableEncryption { room }
+            | Self::Unban { room, .. }
+            | Self::EditHistory { room, .. }
+            | Self::SetRoomName { room, .. }
+            | Self::SetTopic { room, .. }
+            | Self::SendForwarded { room, .. }
+            | Self::Leave { room }
+            | Self::PreviewLink { room, .. }
+            | Self::MarkRead { room } => Some(room),
+            Self::Search { room, .. } => room.as_ref(),
             // About the open room, an account as a whole, or the desktop.
-            // (Forward: to the open room's account; its room stays a key.)
+            // (Forward: to the open room's account; its target stays a key.)
             Self::Close
             | Self::Pause
             | Self::Resume
@@ -480,53 +481,330 @@ impl Command {
             | Self::ResetIdentity { .. } => None,
         }
     }
+
+    /// The same command, its room named another way: `Accounts::send`
+    /// gives the account the room's id for its key. ([`Command::Forward`]
+    /// keeps its target's key: it comes back to `Accounts`.)
+    pub fn map_room<S>(self, f: impl FnOnce(R) -> S) -> Command<S> {
+        match self {
+            Self::To { account, command } => Command::To {
+                account,
+                command: Box::new(command.map_room(f)),
+            },
+            Self::Open(x) => Command::Open(f(x)),
+            Self::Close => Command::Close,
+            Self::Pause => Command::Pause,
+            Self::Resume => Command::Resume,
+            Self::Typing(x) => Command::Typing(x),
+            Self::OpenThread { event_id } => Command::OpenThread { event_id },
+            Self::CloseThread => Command::CloseThread,
+            Self::Send {
+                into,
+                text,
+                emote,
+                mentions,
+            } => Command::Send {
+                into: into.map_room(f),
+                text,
+                emote,
+                mentions,
+            },
+            Self::Reply {
+                event_id,
+                text,
+                emote,
+                mentions,
+            } => Command::Reply {
+                event_id,
+                text,
+                emote,
+                mentions,
+            },
+            Self::Edit {
+                event_id,
+                text,
+                emote,
+                mentions,
+            } => Command::Edit {
+                event_id,
+                text,
+                emote,
+                mentions,
+            },
+            Self::SendFile {
+                into,
+                path,
+                caption,
+            } => Command::SendFile {
+                into: into.map_room(f),
+                path,
+                caption,
+            },
+            Self::SendVoice {
+                into,
+                path,
+                duration_ms,
+                waveform,
+            } => Command::SendVoice {
+                into: into.map_room(f),
+                path,
+                duration_ms,
+                waveform,
+            },
+            Self::PasteImage { into } => Command::PasteImage {
+                into: into.map_room(f),
+            },
+            Self::ClipboardPaste => Command::ClipboardPaste,
+            Self::Search { query, room } => Command::Search {
+                query,
+                room: room.map(f),
+            },
+            Self::Reveal { event_id } => Command::Reveal { event_id },
+            Self::VerifyStart => Command::VerifyStart,
+            Self::VerifyUser { user_id } => Command::VerifyUser { user_id },
+            Self::Verify(x) => Command::Verify(x),
+            Self::Delete { event_id } => Command::Delete { event_id },
+            Self::React { event_id, key } => Command::React { event_id, key },
+            Self::Paginate => Command::Paginate,
+            Self::CreatePoll {
+                into,
+                question,
+                answers,
+                multiple,
+                hidden,
+            } => Command::CreatePoll {
+                into: into.map_room(f),
+                question,
+                answers,
+                multiple,
+                hidden,
+            },
+            Self::Vote {
+                poll_event_id,
+                answers,
+                format,
+            } => Command::Vote {
+                poll_event_id,
+                answers,
+                format,
+            },
+            Self::EndPoll {
+                poll_event_id,
+                format,
+            } => Command::EndPoll {
+                poll_event_id,
+                format,
+            },
+            Self::TogglePin { event_id } => Command::TogglePin { event_id },
+            Self::Forward { event_id, to } => Command::Forward { event_id, to },
+            Self::SendForwarded {
+                room,
+                content,
+                encrypted_file,
+            } => Command::SendForwarded {
+                room: f(room),
+                content,
+                encrypted_file,
+            },
+            Self::PreviewLink { room, url } => Command::PreviewLink { room: f(room), url },
+            Self::StopAudio => Command::StopAudio,
+            Self::OpenLink(x) => Command::OpenLink(x),
+            Self::OpenMedia { event_id } => Command::OpenMedia { event_id },
+            Self::SetFavourite { room, value } => Command::SetFavourite {
+                room: f(room),
+                value,
+            },
+            Self::SetLowPriority { room, value } => Command::SetLowPriority {
+                room: f(room),
+                value,
+            },
+            Self::SetNotify { room, mode } => Command::SetNotify {
+                room: f(room),
+                mode,
+            },
+            Self::RoomDetails { room } => Command::RoomDetails { room: f(room) },
+            Self::RoomAvatar { room } => Command::RoomAvatar { room: f(room) },
+            Self::OwnAvatar => Command::OwnAvatar,
+            Self::SetOwnAvatar { data, mime } => Command::SetOwnAvatar { data, mime },
+            Self::SetRoomAvatar { room, data, mime } => Command::SetRoomAvatar {
+                room: f(room),
+                data,
+                mime,
+            },
+            Self::Invite { room, user_id } => Command::Invite {
+                room: f(room),
+                user_id,
+            },
+            Self::SetRole {
+                room,
+                user_id,
+                level,
+            } => Command::SetRole {
+                room: f(room),
+                user_id,
+                level,
+            },
+            Self::SetPermission {
+                room,
+                permission,
+                level,
+            } => Command::SetPermission {
+                room: f(room),
+                permission,
+                level,
+            },
+            Self::SetJoining { room, joining } => Command::SetJoining {
+                room: f(room),
+                joining,
+            },
+            Self::SetHistory { room, history } => Command::SetHistory {
+                room: f(room),
+                history,
+            },
+            Self::EnableEncryption { room } => Command::EnableEncryption { room: f(room) },
+            Self::Unban { room, user_id } => Command::Unban {
+                room: f(room),
+                user_id,
+            },
+            Self::EditHistory { room, event_id } => Command::EditHistory {
+                room: f(room),
+                event_id,
+            },
+            Self::Kick { room, user_id } => Command::Kick {
+                room: f(room),
+                user_id,
+            },
+            Self::Ban { room, user_id } => Command::Ban {
+                room: f(room),
+                user_id,
+            },
+            Self::SetRoomName { room, name } => Command::SetRoomName {
+                room: f(room),
+                name,
+            },
+            Self::SetTopic { room, topic } => Command::SetTopic {
+                room: f(room),
+                topic,
+            },
+            Self::Leave { room } => Command::Leave { room: f(room) },
+            Self::MarkRead { room } => Command::MarkRead { room: f(room) },
+            Self::StartDm { user_id } => Command::StartDm { user_id },
+            Self::CreateRoom { name } => Command::CreateRoom { name },
+            Self::Join { target } => Command::Join { target },
+            Self::Recover(x) => Command::Recover(x),
+            Self::SetSections { write, sections } => Command::SetSections { write, sections },
+            Self::SetPusher(x) => Command::SetPusher(x),
+            Self::RemovePusher { app_id, pushkey } => Command::RemovePusher { app_id, pushkey },
+            Self::Pushers => Command::Pushers,
+            Self::Backup { renew } => Command::Backup { renew },
+            Self::ResetIdentity { password } => Command::ResetIdentity { password },
+        }
+    }
 }
 
-impl Update {
-    /// Every room id the update carries, for `Accounts::deliver` to turn
-    /// into keys.
-    pub fn room_ids_mut(&mut self) -> Vec<&mut String> {
+impl<R> Update<R> {
+    /// The same update, every room it names named another way:
+    /// `Accounts::deliver` makes the backend's ids keys. (A
+    /// [`Update::ToForward`] carries a key already.)
+    pub fn map_rooms<S>(self, mut f: impl FnMut(R) -> S) -> Update<S> {
         match self {
-            Self::Rooms(rooms) => rooms.iter_mut().map(|room| &mut room.id).collect(),
-            Self::Timeline { room_id, .. }
-            | Self::Thread { room_id, .. }
-            | Self::ThreadFailed { room_id, .. }
-            | Self::GoTo(room_id)
-            | Self::Typing { room_id, .. }
-            | Self::Members { room_id, .. }
-            | Self::EditHistory { room_id, .. }
-            | Self::RoomAvatar { room_id, .. } => vec![room_id],
-            Self::NotSent { into, .. } => vec![&mut into.room],
-            Self::RoomDetails(details) => vec![&mut details.room_id],
-            Self::SearchResults { room_id, hits, .. } => room_id
-                .iter_mut()
-                .chain(hits.iter_mut().map(|hit| &mut hit.room_id))
-                .collect(),
-            Self::OwnName(_)
-            | Self::OwnAvatar { .. }
-            | Self::PastedImage(_)
-            | Self::PastedText(_)
-            | Self::LinkPreview { .. }
-            | Self::RecoveryKey(_)
-            | Self::Pushers { .. }
-            | Self::Preview { .. }
-            | Self::Sync(_)
-            | Self::Paused
-            | Self::Reveal(_)
-            | Self::MediaFile { .. }
-            | Self::MediaKept { .. }
-            | Self::Sections(_)
-            | Self::Verify(_)
-            | Self::Verified(_)
-            | Self::Notice(_)
-            // A key already.
-            | Self::ToForward { .. } => Vec::new(),
+            Self::OwnName(x) => Update::OwnName(x),
+            Self::PastedImage(x) => Update::PastedImage(x),
+            Self::PastedText(x) => Update::PastedText(x),
+            Self::Rooms(x) => {
+                Update::Rooms(x.into_iter().map(|one| one.map_room(&mut f)).collect())
+            }
+            Self::Timeline { room, items } => Update::Timeline {
+                room: f(room),
+                items,
+            },
+            Self::Thread { room, root, items } => Update::Thread {
+                room: f(room),
+                root,
+                items,
+            },
+            Self::ThreadFailed { room, root } => Update::ThreadFailed {
+                room: f(room),
+                root,
+            },
+            Self::LinkPreview {
+                url,
+                title,
+                description,
+            } => Update::LinkPreview {
+                url,
+                title,
+                description,
+            },
+            Self::RecoveryKey(x) => Update::RecoveryKey(x),
+            Self::Pushers { account, pushers } => Update::Pushers { account, pushers },
+            Self::RoomDetails(x) => Update::RoomDetails(x.map_room(f)),
+            Self::EditHistory {
+                room,
+                event_id,
+                versions,
+            } => Update::EditHistory {
+                room: f(room),
+                event_id,
+                versions,
+            },
+            Self::RoomAvatar { room, url, png } => Update::RoomAvatar {
+                room: f(room),
+                url,
+                png,
+            },
+            Self::OwnAvatar { user_id, png } => Update::OwnAvatar { user_id, png },
+            Self::GoTo(x) => Update::GoTo(f(x)),
+            Self::Typing { room, names } => Update::Typing {
+                room: f(room),
+                names,
+            },
+            Self::Members { room, members } => Update::Members {
+                room: f(room),
+                members,
+            },
+            Self::Preview { event_id, preview } => Update::Preview { event_id, preview },
+            Self::Sync(x) => Update::Sync(x),
+            Self::Paused => Update::Paused,
+            Self::SearchResults { query, room, hits } => Update::SearchResults {
+                query,
+                room: room.map(&mut f),
+                hits: hits.into_iter().map(|one| one.map_room(&mut f)).collect(),
+            },
+            Self::Reveal(x) => Update::Reveal(x),
+            Self::Sections(x) => Update::Sections(x),
+            Self::MediaFile { event_id, path } => Update::MediaFile { event_id, path },
+            Self::NotSent { into, text } => Update::NotSent {
+                into: into.map_room(f),
+                text,
+            },
+            Self::MediaKept {
+                event_id,
+                path,
+                name,
+            } => Update::MediaKept {
+                event_id,
+                path,
+                name,
+            },
+            Self::Verify(x) => Update::Verify(x),
+            Self::Verified(x) => Update::Verified(x),
+            Self::Notice(x) => Update::Notice(x),
+            Self::ToForward {
+                to,
+                content,
+                encrypted_file,
+            } => Update::ToForward {
+                to,
+                content,
+                encrypted_file,
+            },
         }
     }
 }
 
 #[derive(Debug)]
-pub enum Command {
+pub enum Command<R = RoomKey> {
     /// `command`, for this account (its place among the front end's
     /// accounts) where it names no room: the account the user's action
     /// was about (a dialog of one account, another account's room info).
@@ -534,9 +812,9 @@ pub enum Command {
     /// it: no account's backend gets it.
     To {
         account: usize,
-        command: Box<Command>,
+        command: Box<Command<R>>,
     },
-    Open(String),
+    Open(R),
     /// Stop following the open room (another account's room is shown).
     Close,
     /// The app went to the background (iOS): stop syncing, so that
@@ -569,7 +847,7 @@ pub enum Command {
     /// what one does: the front end read the message box
     /// ([`crate::composed::Composed`]); nothing here reads `/me` again.
     Send {
-        into: Conversation,
+        into: Conversation<R>,
         text: String,
         emote: bool,
         mentions: Vec<Member>,
@@ -588,7 +866,7 @@ pub enum Command {
     },
     /// Upload a local file into the conversation named.
     SendFile {
-        into: Conversation,
+        into: Conversation<R>,
         path: String,
         /// Text to show with it.
         caption: Option<String>,
@@ -596,7 +874,7 @@ pub enum Command {
     /// Upload a recorded voice message into the conversation named
     /// (MSC3245): its length and loudness over time (values 0 to 1).
     SendVoice {
-        into: Conversation,
+        into: Conversation<R>,
         path: String,
         duration_ms: u64,
         waveform: Vec<f32>,
@@ -604,14 +882,14 @@ pub enum Command {
     /// Send the picture that is on the system clipboard into the
     /// conversation named.
     PasteImage {
-        into: Conversation,
+        into: Conversation<R>,
     },
     /// Ctrl+V: hand the clipboard's picture (as a file) or text to the UI.
     ClipboardPaste,
     /// Search messages in one room (by id) or, with `None`, everywhere.
     Search {
         query: String,
-        room_id: Option<String>,
+        room: Option<R>,
     },
     /// Load history of the open room until this message is on hand.
     Reveal {
@@ -636,7 +914,7 @@ pub enum Command {
     Paginate,
     /// A new poll, in the conversation named.
     CreatePoll {
-        into: Conversation,
+        into: Conversation<R>,
         question: String,
         answers: Vec<String>,
         multiple: bool,
@@ -662,13 +940,13 @@ pub enum Command {
     /// the message and answers with [`Update::ToForward`].
     Forward {
         event_id: String,
-        room_id: String,
+        to: RoomKey,
     },
     /// Send what an account read for [`Command::Forward`]: `content` is the
     /// message's type as JSON; an encrypted file is not sent into an
     /// unencrypted room.
     SendForwarded {
-        room_id: String,
+        room: R,
         content: String,
         encrypted_file: bool,
     },
@@ -677,7 +955,7 @@ pub enum Command {
     /// account's homeserver is asked, and lets the backend refuse for a
     /// room it does not show or that is encrypted.
     PreviewLink {
-        room_id: String,
+        room: R,
         url: String,
     },
     /// Stop the audio that is playing.
@@ -689,25 +967,25 @@ pub enum Command {
         event_id: String,
     },
     SetFavourite {
-        room_id: String,
+        room: R,
         value: bool,
     },
     SetLowPriority {
-        room_id: String,
+        room: R,
         value: bool,
     },
     SetNotify {
-        room_id: String,
+        room: R,
         mode: Notify,
     },
     /// Ask for what the room info dialog shows.
     RoomDetails {
-        room_id: String,
+        room: R,
     },
     /// Fetch the room's picture as it is now ([`RoomEntry::avatar`]),
     /// answered with [`Update::RoomAvatar`]: for a list that shows them.
     RoomAvatar {
-        room_id: String,
+        room: R,
     },
     /// Fetch every account's own picture, answered with
     /// [`Update::OwnAvatar`] (`Accounts::send` hands it to all).
@@ -719,70 +997,70 @@ pub enum Command {
     },
     /// A new picture for the room.
     SetRoomAvatar {
-        room_id: String,
+        room: R,
         data: Vec<u8>,
         mime: String,
     },
     Invite {
-        room_id: String,
+        room: R,
         user_id: String,
     },
     /// Give a member another power level (a role).
     SetRole {
-        room_id: String,
+        room: R,
         user_id: String,
         level: i64,
     },
     /// Change the level a permission needs.
     SetPermission {
-        room_id: String,
+        room: R,
         permission: crate::room_settings::Permission,
         level: i64,
     },
     SetJoining {
-        room_id: String,
+        room: R,
         joining: crate::room_settings::Joining,
     },
     SetHistory {
-        room_id: String,
+        room: R,
         history: crate::room_settings::History,
     },
     /// Turn encryption on (it cannot be turned off).
     EnableEncryption {
-        room_id: String,
+        room: R,
     },
     Unban {
-        room_id: String,
+        room: R,
         user_id: String,
     },
     /// Every version of an edited message ([`Update::EditHistory`]).
     EditHistory {
-        room_id: String,
+        room: R,
         event_id: String,
     },
     Kick {
-        room_id: String,
+        room: R,
         user_id: String,
     },
     Ban {
-        room_id: String,
+        room: R,
         user_id: String,
     },
     SetRoomName {
-        room_id: String,
+        room: R,
         name: String,
     },
     SetTopic {
-        room_id: String,
+        room: R,
         topic: String,
     },
     Leave {
-        room_id: String,
+        room: R,
     },
     /// Read up to the newest message of a room that is not open (a swipe
     /// in the list, a notification's action).
     MarkRead {
-        room_id: String,
+        room: R,
     },
     /// Start (or find) the direct chat with someone.
     StartDm {
@@ -802,7 +1080,7 @@ pub enum Command {
     /// ([`crate::sections::Sync::to_send`] makes it).
     SetSections {
         write: u64,
-        sections: Vec<Section>,
+        sections: Vec<Section<String>>,
     },
     /// Have the homeserver send push notifications for this account to a
     /// phone ([`crate::push`]); or stop it.
@@ -825,9 +1103,10 @@ pub enum Command {
     },
 }
 
+/// An account's backend, which names rooms by their ids.
 pub struct Backend {
-    pub updates: mpsc::UnboundedReceiver<Update>,
-    pub commands: mpsc::UnboundedSender<Command>,
+    pub updates: mpsc::UnboundedReceiver<Update<String>>,
+    pub commands: mpsc::UnboundedSender<Command<String>>,
     pub user_id: String,
 }
 
@@ -1014,7 +1293,7 @@ async fn fetch_avatar(client: &Client, url: &MxcUri) -> Option<Vec<u8>> {
         .flatten()
 }
 
-async fn room_entry(room: &Room) -> RoomEntry {
+async fn room_entry(room: &Room) -> RoomEntry<String> {
     // One line, of a length a name has, wherever it shows (the room list,
     // notifications, the conversation's title).
     let name = crate::convert::as_a_name(&match room.cached_display_name() {
@@ -1059,8 +1338,8 @@ async fn room_entry(room: &Room) -> RoomEntry {
 
 async fn run(
     client: Client,
-    tx: mpsc::UnboundedSender<Update>,
-    mut rx: mpsc::UnboundedReceiver<Command>,
+    tx: mpsc::UnboundedSender<Update<String>>,
+    mut rx: mpsc::UnboundedReceiver<Command<String>>,
 ) -> Result<()> {
     let _ = tx.send(Update::Sync(SyncStatus::Connecting));
 
@@ -1508,7 +1787,7 @@ fn parse_user(typed: &str) -> Result<OwnedUserId> {
 /// Send fresh room details once the server had a moment to apply a change.
 fn refresh_details(
     room: Room,
-    tx: &mpsc::UnboundedSender<Update>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
     paused: &tokio::sync::watch::Receiver<bool>,
 ) {
     let (tx, mut paused) = (tx.clone(), paused.clone());
@@ -1525,7 +1804,7 @@ fn refresh_details(
     });
 }
 
-async fn room_details(room: &Room) -> RoomDetails {
+async fn room_details(room: &Room) -> RoomDetails<String> {
     let shown = RoomMemberships::JOIN | RoomMemberships::INVITE | RoomMemberships::BAN;
     // From the server when it answers, else what is known locally.
     let listed = match room.members(shown).await {
@@ -1576,7 +1855,7 @@ async fn room_details(room: &Room) -> RoomDetails {
         )
     });
     RoomDetails {
-        room_id: room.room_id().to_string(),
+        room: room.room_id().to_string(),
         name: room
             .cached_display_name()
             .map(|name| name.to_string())
@@ -1690,7 +1969,7 @@ async fn publish_rooms<R>(
     rooms: &Vector<R>,
     notifications: &NotificationSettings,
     listening: &mut HashSet<OwnedRoomId>,
-    tx: &mpsc::UnboundedSender<Update>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
 ) where
     R: std::ops::Deref<Target = Room> + Clone,
 {
@@ -1753,9 +2032,9 @@ struct Session {
     /// its pinned messages'.
     open: Option<OpenRoom>,
     verifying: Option<Verifying>,
-    tx: mpsc::UnboundedSender<Update>,
+    tx: mpsc::UnboundedSender<Update<String>>,
     /// Commands for [`account_lane`].
-    account: mpsc::UnboundedSender<Command>,
+    account: mpsc::UnboundedSender<Command<String>>,
     /// Events for [`beside_lane`].
     beside: mpsc::UnboundedSender<Beside>,
     /// The sections to keep in the account, for [`keep_sections`].
@@ -1788,7 +2067,7 @@ impl Session {
     /// ([`written_into`]).
     ///
     /// An error becomes a notice, whichever way.
-    async fn handle(&mut self, command: Command) -> Result<()> {
+    async fn handle(&mut self, command: Command<String>) -> Result<()> {
         let Self {
             client,
             sync,
@@ -1874,7 +2153,7 @@ impl Session {
                         Ok(root) => View::Thread(root),
                         Err(error) => {
                             let _ = tx.send(Update::ThreadFailed {
-                                room_id,
+                                room: room_id,
                                 root: event_id,
                             });
                             return Err(anyhow!(error).context("could not open the thread"));
@@ -1892,7 +2171,7 @@ impl Session {
                         // Back to the room rather than to nothing.
                         Err(error) => {
                             let _ = tx.send(Update::ThreadFailed {
-                                room_id: current.room_id.clone(),
+                                room: current.room_id.clone(),
                                 root: event_id,
                             });
                             *open = Some(
@@ -1978,7 +2257,10 @@ impl Session {
                     .await
                     .context("could not send the voice message")?;
             }
-            Command::Search { query, room_id } => {
+            Command::Search {
+                query,
+                room: room_id,
+            } => {
                 let client = client.clone();
                 let tx = tx.clone();
                 // It reads the store's events: not while paused.
@@ -1987,7 +2269,7 @@ impl Session {
                     let hits = crate::search::search(&client, &query, room.as_deref()).await;
                     let _ = tx.send(Update::SearchResults {
                         query,
-                        room_id,
+                        room: room_id,
                         hits,
                     });
                 });
@@ -2272,7 +2554,10 @@ impl Session {
                     let _ = nudge.send(Nudge::Republish);
                 });
             }
-            Command::Forward { event_id, room_id } => {
+            Command::Forward {
+                event_id,
+                to: room_id,
+            } => {
                 let timeline = timeline_of(open)?;
                 let item = timeline
                     .item_by_event_id(&EventId::parse(&event_id)?)
@@ -2298,7 +2583,7 @@ impl Session {
                     encrypted_file: holds_encrypted_file(msgtype),
                 });
             }
-            Command::PreviewLink { room_id, url } => {
+            Command::PreviewLink { room: room_id, url } => {
                 let shown = open.as_ref().map(|current| {
                     let plain = matches!(
                         current.room.encryption_state(),
@@ -2360,7 +2645,7 @@ impl Session {
                     let _ = tx.send(media::open_media(&client, &timeline, event_id).await);
                 });
             }
-            Command::RoomDetails { room_id } => {
+            Command::RoomDetails { room: room_id } => {
                 let room = room_of(client, &room_id)?;
                 let tx = tx.clone();
                 // Its people come from the store: not while paused.
@@ -2368,7 +2653,10 @@ impl Session {
                     let _ = tx.send(Update::RoomDetails(room_details(&room).await));
                 });
             }
-            Command::EditHistory { room_id, event_id } => {
+            Command::EditHistory {
+                room: room_id,
+                event_id,
+            } => {
                 let found = room_of(client, &room_id).and_then(|room| {
                     Ok((room, EventId::parse(&event_id).context("not a message")?))
                 });
@@ -2377,7 +2665,7 @@ impl Session {
                     Err(error) => {
                         // The dialog waits for an answer: an empty one.
                         let _ = tx.send(Update::EditHistory {
-                            room_id,
+                            room: room_id,
                             event_id,
                             versions: Vec::new(),
                         });
@@ -2397,13 +2685,13 @@ impl Session {
                         }
                     };
                     let _ = tx.send(Update::EditHistory {
-                        room_id,
+                        room: room_id,
                         event_id,
                         versions,
                     });
                 });
             }
-            Command::RoomAvatar { room_id } => {
+            Command::RoomAvatar { room: room_id } => {
                 let room = room_of(client, &room_id)?;
                 let Some(url) = avatar_of(&room).await else {
                     return Ok(());
@@ -2420,7 +2708,7 @@ impl Session {
                     }
                     if let Some(png) = fetch_avatar(&client, &url).await {
                         let _ = tx.send(Update::RoomAvatar {
-                            room_id,
+                            room: room_id,
                             url: url.to_string(),
                             png,
                         });
@@ -2443,7 +2731,7 @@ impl Session {
                     let _ = tx.send(Update::OwnAvatar { user_id, png });
                 });
             }
-            Command::MarkRead { room_id } => {
+            Command::MarkRead { room: room_id } => {
                 let room = room_of(client, &room_id)?;
                 spawn_resumed(paused.subscribe(), async move {
                     read_newest(&room).await;
@@ -2452,14 +2740,14 @@ impl Session {
             Command::SetSections { write, sections } => {
                 let _ = sections_to_keep.send(Some((write, sections)));
             }
-            Command::Leave { room_id } => {
+            Command::Leave { room: room_id } => {
                 if open
                     .as_ref()
                     .is_some_and(|current| current.room_id == room_id)
                 {
                     *open = None;
                 }
-                let _ = account.send(Command::Leave { room_id });
+                let _ = account.send(Command::Leave { room: room_id });
             }
             command @ (Command::SendForwarded { .. }
             | Command::SetFavourite { .. }
@@ -2500,8 +2788,8 @@ impl Session {
 /// reset waiting to be approved in the browser) holds up only these.
 async fn account_lane(
     client: Client,
-    mut commands: mpsc::UnboundedReceiver<Command>,
-    tx: mpsc::UnboundedSender<Update>,
+    mut commands: mpsc::UnboundedReceiver<Command<String>>,
+    tx: mpsc::UnboundedSender<Update<String>>,
     paused: tokio::sync::watch::Receiver<bool>,
 ) {
     while let Some(command) = commands.recv().await {
@@ -2513,13 +2801,13 @@ async fn account_lane(
 
 async fn account_command(
     client: &Client,
-    command: Command,
-    tx: &mpsc::UnboundedSender<Update>,
+    command: Command<String>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
     paused: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     match command {
         Command::SendForwarded {
-            room_id,
+            room: room_id,
             content,
             encrypted_file,
         } => {
@@ -2536,19 +2824,28 @@ async fn account_command(
                 .unwrap_or_default();
             let _ = tx.send(Update::Notice(format!("Forwarded to {name}.")));
         }
-        Command::SetFavourite { room_id, value } => {
+        Command::SetFavourite {
+            room: room_id,
+            value,
+        } => {
             let room = room_of(client, &room_id)?;
             room.set_is_favourite(value, None)
                 .await
                 .context("could not change the pin")?;
         }
-        Command::SetLowPriority { room_id, value } => {
+        Command::SetLowPriority {
+            room: room_id,
+            value,
+        } => {
             let room = room_of(client, &room_id)?;
             room.set_is_low_priority(value, None)
                 .await
                 .context("could not change the priority")?;
         }
-        Command::SetNotify { room_id, mode } => {
+        Command::SetNotify {
+            room: room_id,
+            mode,
+        } => {
             let room_id = RoomId::parse(&room_id)?;
             let settings = client.notification_settings().await;
             match mode_of(mode) {
@@ -2557,7 +2854,10 @@ async fn account_command(
             }
             .context("could not change the notifications")?;
         }
-        Command::Invite { room_id, user_id } => {
+        Command::Invite {
+            room: room_id,
+            user_id,
+        } => {
             let room = room_of(client, &room_id)?;
             let user = parse_user(&user_id)?;
             room.invite_user_by_id(&user)
@@ -2566,7 +2866,10 @@ async fn account_command(
             let _ = tx.send(Update::Notice(format!("Invited {user}.")));
             refresh_details(room, tx, paused);
         }
-        Command::Kick { room_id, user_id } => {
+        Command::Kick {
+            room: room_id,
+            user_id,
+        } => {
             let room = room_of(client, &room_id)?;
             let user = parse_user(&user_id)?;
             room.kick_user(&user, None)
@@ -2575,7 +2878,10 @@ async fn account_command(
             let _ = tx.send(Update::Notice(format!("Removed {user} from the room.")));
             refresh_details(room, tx, paused);
         }
-        Command::Unban { room_id, user_id } => {
+        Command::Unban {
+            room: room_id,
+            user_id,
+        } => {
             let room = room_of(client, &room_id)?;
             let user = parse_user(&user_id)?;
             room.unban_user(&user, None)
@@ -2587,7 +2893,7 @@ async fn account_command(
             refresh_details(room, tx, paused);
         }
         Command::SetRole {
-            room_id,
+            room: room_id,
             user_id,
             level,
         } => {
@@ -2600,7 +2906,7 @@ async fn account_command(
             refresh_details(room, tx, paused);
         }
         Command::SetPermission {
-            room_id,
+            room: room_id,
             permission,
             level,
         } => {
@@ -2610,7 +2916,10 @@ async fn account_command(
                 .context("could not change the permission")?;
             refresh_details(room, tx, paused);
         }
-        Command::SetJoining { room_id, joining } => {
+        Command::SetJoining {
+            room: room_id,
+            joining,
+        } => {
             use crate::room_settings::Joining;
             let room = room_of(client, &room_id)?;
             let rule = match joining {
@@ -2625,7 +2934,10 @@ async fn account_command(
                 .context("could not change who may join")?;
             refresh_details(room, tx, paused);
         }
-        Command::SetHistory { room_id, history } => {
+        Command::SetHistory {
+            room: room_id,
+            history,
+        } => {
             use crate::room_settings::History;
             let room = room_of(client, &room_id)?;
             let visibility = match history {
@@ -2640,7 +2952,7 @@ async fn account_command(
                 .context("could not change who reads the history")?;
             refresh_details(room, tx, paused);
         }
-        Command::EnableEncryption { room_id } => {
+        Command::EnableEncryption { room: room_id } => {
             let room = room_of(client, &room_id)?;
             room.enable_encryption()
                 .await
@@ -2648,7 +2960,10 @@ async fn account_command(
             let _ = tx.send(Update::Notice("The room is encrypted now.".to_owned()));
             refresh_details(room, tx, paused);
         }
-        Command::Ban { room_id, user_id } => {
+        Command::Ban {
+            room: room_id,
+            user_id,
+        } => {
             let room = room_of(client, &room_id)?;
             let user = parse_user(&user_id)?;
             room.ban_user(&user, None)
@@ -2657,14 +2972,20 @@ async fn account_command(
             let _ = tx.send(Update::Notice(format!("Banned {user}.")));
             refresh_details(room, tx, paused);
         }
-        Command::SetRoomName { room_id, name } => {
+        Command::SetRoomName {
+            room: room_id,
+            name,
+        } => {
             let room = room_of(client, &room_id)?;
             room.set_name(name)
                 .await
                 .context("could not rename the room")?;
             refresh_details(room, tx, paused);
         }
-        Command::SetTopic { room_id, topic } => {
+        Command::SetTopic {
+            room: room_id,
+            topic,
+        } => {
             let room = room_of(client, &room_id)?;
             room.set_room_topic(&topic)
                 .await
@@ -2688,7 +3009,7 @@ async fn account_command(
             }
         }
         Command::SetRoomAvatar {
-            room_id,
+            room: room_id,
             data,
             mime,
         } => {
@@ -2854,7 +3175,7 @@ async fn account_command(
                 "Encryption recovery set up; old messages will decrypt as they load.".to_owned(),
             ));
         }
-        Command::Leave { room_id } => {
+        Command::Leave { room: room_id } => {
             let room = room_of(client, &room_id)?;
             room.leave().await.context("could not leave the room")?;
             let _ = tx.send(Update::Notice("Left the room.".to_owned()));
@@ -2953,7 +3274,7 @@ fn spawn_verification(
     client: &Client,
     request: VerificationRequest,
     incoming: bool,
-    tx: &mpsc::UnboundedSender<Update>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
 ) -> Verifying {
     let (inputs_tx, inputs) = mpsc::unbounded_channel();
     let unanswered = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2977,7 +3298,7 @@ fn spawn_verification(
 /// there and then ([`unless_given_up`]).
 fn start_verification(
     client: &Client,
-    tx: &mpsc::UnboundedSender<Update>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
     ask: impl Future<Output = Result<VerificationRequest>> + Send + 'static,
 ) -> Verifying {
     let (inputs_tx, mut inputs) = mpsc::unbounded_channel();
@@ -3409,7 +3730,7 @@ type Beside = (Room, String, Value, &'static str);
 /// again, could arrive last.
 async fn beside_lane(
     mut events: mpsc::UnboundedReceiver<Beside>,
-    tx: mpsc::UnboundedSender<Update>,
+    tx: mpsc::UnboundedSender<Update<String>>,
 ) {
     while let Some((room, event_type, content, what)) = events.recv().await {
         if let Err(error) = room.send_raw(&event_type, content).await {
@@ -3427,7 +3748,7 @@ async fn beside_lane(
 /// text does ([`Update::NotSent`]).
 fn written_into<'a>(
     open: &'a Option<OpenRoom>,
-    into: &Conversation,
+    into: &Conversation<String>,
     what: impl FnOnce() -> String,
 ) -> Result<&'a Arc<Timeline>> {
     open.as_ref()
@@ -3457,7 +3778,7 @@ fn unsent_poll(question: &str, answers: &[String]) -> String {
 
 /// Whether what was written `into` a conversation goes into the one
 /// followed (`open_room`, `open_thread`).
-fn writes_into(open_room: &str, open_thread: &Option<String>, into: &Conversation) -> bool {
+fn writes_into(open_room: &str, open_thread: &Option<String>, into: &Conversation<String>) -> bool {
     open_room == into.room && *open_thread == into.thread
 }
 
@@ -3540,7 +3861,7 @@ async fn open_timeline(
     room: Room,
     view: View,
     own_user_id: Option<&UserId>,
-    tx: &mpsc::UnboundedSender<Update>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
     paused: tokio::sync::watch::Receiver<bool>,
 ) -> Result<OpenRoom> {
     let focus = match &view {
@@ -3595,7 +3916,7 @@ async fn timeline_loop(
     thread: Option<String>,
     timeline: Arc<Timeline>,
     own_user_id: Option<OwnedUserId>,
-    tx: mpsc::UnboundedSender<Update>,
+    tx: mpsc::UnboundedSender<Update<String>>,
     mut nudges: mpsc::UnboundedReceiver<Nudge>,
     mut paused: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -3635,7 +3956,10 @@ async fn timeline_loop(
                         name: member.name().to_owned(),
                     })
                     .collect();
-                let _ = tx.send(Update::Members { room_id, members });
+                let _ = tx.send(Update::Members {
+                    room: room_id,
+                    members,
+                });
             }
             let _ = members_loaded_tx.send(());
             if short {
@@ -3790,7 +4114,7 @@ async fn timeline_loop(
                     .iter()
                     .map(|user| convert::name_for(user.as_str(), &names))
                     .collect();
-                let _ = tx.send(Update::Typing { room_id: room_id.clone(), names });
+                let _ = tx.send(Update::Typing { room: room_id.clone(), names });
             }
             // The member list is in: names not found before may be now.
             Some(()) = members_loaded.recv() => missed.clear(),
@@ -4346,7 +4670,7 @@ async fn fetch_preview(
     source: PictureSource,
     event_id: String,
     downloads: Arc<tokio::sync::Semaphore>,
-    tx: mpsc::UnboundedSender<Update>,
+    tx: mpsc::UnboundedSender<Update<String>>,
     mut paused: tokio::sync::watch::Receiver<bool>,
 ) {
     let Ok(_permit) = downloads.acquire().await else {
@@ -4430,7 +4754,7 @@ async fn publish_timeline(
     names: &mut Names,
     missed: &mut HashSet<String>,
     stable_polls: &StablePolls,
-    tx: &mpsc::UnboundedSender<Update>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
 ) {
     // Poll voters and readers may never have written a message.
     let people = items
@@ -4468,12 +4792,12 @@ async fn publish_timeline(
     ));
     let _ = tx.send(match thread {
         Some(root) => Update::Thread {
-            room_id: room_id.to_owned(),
+            room: room_id.to_owned(),
             root: root.to_owned(),
             items: converted,
         },
         None => Update::Timeline {
-            room_id: room_id.to_owned(),
+            room: room_id.to_owned(),
             items: converted,
         },
     });
@@ -4817,7 +5141,7 @@ mod tests {
     fn what_was_written_for_another_conversation_than_the_one_followed_is_refused() {
         use super::{Command, Conversation, writes_into};
         let thread = Some("$root".to_owned());
-        let into = |thread: &Option<String>| Conversation::new("!a", thread.clone());
+        let into = |thread: &Option<String>| Conversation::new("!a".to_owned(), thread.clone());
         // The thread did not open, and the room is followed in its
         // place; or another room was opened meanwhile.
         assert!(!writes_into("!a", &None, &into(&thread)));
@@ -4838,7 +5162,7 @@ mod tests {
         );
         // Everything that writes into the conversation names it: these
         // are routed by their room, like `Send`.
-        let mut commands = vec![
+        let commands = vec![
             Command::Send {
                 into: into(&thread),
                 text: String::new(),
@@ -4867,9 +5191,12 @@ mod tests {
                 into: into(&thread),
             },
         ];
-        for command in &mut commands {
-            let room = command.room_id_mut().map(|room| room.clone());
-            assert_eq!(room.as_deref(), Some("!a"), "{command:?}");
+        for command in &commands {
+            assert_eq!(
+                command.room().map(String::as_str),
+                Some("!a"),
+                "{command:?}"
+            );
         }
     }
 

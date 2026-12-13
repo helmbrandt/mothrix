@@ -20,11 +20,11 @@ pub struct EditHistory {
 impl App {
     /// Ask for the versions of the message `event_id` in the open room.
     pub(super) fn open_edit_history(&mut self, event_id: String, commands: &mut Vec<Command>) {
-        let Some(room_id) = self.state.open_room.clone() else {
+        let Some(room) = self.state.open_room.clone() else {
             return;
         };
         commands.push(Command::EditHistory {
-            room_id,
+            room,
             event_id: event_id.clone(),
         });
         self.overlays.open(EditHistory {
@@ -89,7 +89,7 @@ mod tests {
             ..Item::default()
         };
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![item("$1", false), item("$2", true)],
         });
         // Not edited: no history.
@@ -99,12 +99,12 @@ mod tests {
         app.selected = Some("$2".into());
         let commands = app.on_event(key(KeyCode::Char('h')));
         assert!(
-            matches!(&commands[..], [Command::EditHistory { room_id, event_id }]
-                if room_id == "!a" && event_id == "$2"),
+            matches!(&commands[..], [Command::EditHistory { room, event_id }]
+                if room == "!a" && event_id == "$2"),
             "{commands:?}"
         );
         app.tell(Update::EditHistory {
-            room_id: "!a".into(),
+            room: "!a".into(),
             event_id: "$2".into(),
             versions: vec![Version {
                 ts_ms: 1,

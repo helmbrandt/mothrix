@@ -13,7 +13,7 @@ _Avoid_: user (for the signed-in one), session
 The name an account's files are kept under; `default` for the first one.
 
 **Room key**:
-How the front ends know a room: its room id, with `profile/` in front for every profile but `default`. Never the same thing as a room id.
+How the front ends know a room: its room id, with `profile/` in front for every profile but `default`. Never the same thing as a room id. In code a `RoomKey`.
 _Avoid_: room id (for the key)
 
 **Open room**:

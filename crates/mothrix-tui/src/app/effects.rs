@@ -16,16 +16,16 @@ pub enum Effect {
     /// Escape sequences (picture uploads and removals) to write to the
     /// terminal before the next frame.
     Terminal(String),
-    /// Tell the desktop about new messages in a room (its key).
+    /// Tell the desktop about new messages in a room.
     Notify {
-        room: String,
+        room: RoomKey,
         title: String,
         /// What it says: who wrote and the newest message, or only that
         /// there is one (see `ClientState::set_rooms`).
         body: String,
     },
-    /// A room (its key) was opened: its notifications are read.
-    RoomOpened(String),
+    /// A room was opened: its notifications are read.
+    RoomOpened(RoomKey),
     /// Put text on the clipboard.
     Copy(String),
     /// Ask LanguageTool about the text in the message box (typing
@@ -84,7 +84,7 @@ impl App {
     }
 
     /// Open a room because its notification was clicked.
-    pub fn open_from_notification(&mut self, room: String) {
+    pub fn open_from_notification(&mut self, room: RoomKey) {
         self.open_later(room);
     }
 }
@@ -206,7 +206,10 @@ mod tests {
             room("!b", "Dev", 2),
         ]));
         app.open_from_notification("!b".into());
-        assert_eq!(app.state.open_room.as_deref(), Some("!b"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!b")
+        );
         assert_eq!(app.focus, Focus::Composer);
         assert!(
             app.take_effects()
@@ -215,14 +218,17 @@ mod tests {
         );
         // A room that is gone by now is left alone.
         app.open_from_notification("!gone".into());
-        assert_eq!(app.state.open_room.as_deref(), Some("!b"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!b")
+        );
     }
 
     #[test]
     fn opening_a_room_reads_its_notifications_once() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
         app.tell(Update::Rooms(vec![room("!a", "Lunch", 1)]));
-        let opened = |app: &mut App| -> Vec<String> {
+        let opened = |app: &mut App| -> Vec<RoomKey> {
             app.take_effects()
                 .into_iter()
                 .filter_map(|effect| match effect {

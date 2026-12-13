@@ -12,7 +12,7 @@ use crate::{
 /// The menu a right-click on a room opens.
 #[derive(Clone, Debug, Default)]
 pub struct RoomMenu {
-    pub room_id: String,
+    pub room: RoomKey,
     /// Where the click was.
     pub x: u16,
     pub y: u16,
@@ -71,7 +71,7 @@ pub enum SectionEdit {
 /// The dialog for putting a room into one of the user's own sections.
 #[derive(Clone, Debug, Default)]
 pub struct SectionPicker {
-    pub room_id: String,
+    pub room: RoomKey,
     /// The row the cursor was put on; where it is now is
     /// [`App::section_picker_cursor`].
     pub cursor: usize,
@@ -121,12 +121,7 @@ impl App {
             .state
             .sections
             .iter()
-            .map(|section| {
-                (
-                    section.name.clone(),
-                    section.rooms.contains(&picker.room_id),
-                )
-            })
+            .map(|section| (section.name.clone(), section.rooms.contains(&picker.room)))
             .collect();
         let in_one = rows.iter().any(|(_, current)| *current);
         rows.push(("New section…".to_owned(), false));
@@ -141,11 +136,11 @@ impl App {
 
     /// Ask which section the room under the sidebar cursor should go in.
     pub(super) fn open_section_picker(&mut self) {
-        let Some(room_id) = self.room_under_cursor() else {
+        let Some(key) = self.room_under_cursor() else {
             return;
         };
         self.overlays.open(SectionPicker {
-            room_id,
+            room: key,
             ..SectionPicker::default()
         });
         self.put_section_picker_cursor(0);
@@ -153,8 +148,8 @@ impl App {
 
     /// Put a room into the section `name` (made if new), or into none.
     /// Returns whether it went; if not, the notice says why.
-    pub fn assign_section(&mut self, room_id: &str, name: Option<&str>) -> bool {
-        match self.state.put_into_section(room_id, name) {
+    pub fn assign_section(&mut self, key: &RoomKey, name: Option<&str>) -> bool {
+        match self.state.put_into_section(key, name) {
             Ok(notice) => {
                 // Own sections live in the mixed list: it is on now.
                 if let Some(notice) = notice {
@@ -176,7 +171,7 @@ impl App {
         let room = self
             .overlays
             .get::<RoomMenu>()
-            .and_then(|menu| self.state.rooms.iter().find(|room| room.id == menu.room_id));
+            .and_then(|menu| self.state.rooms.iter().find(|room| room.id == menu.room));
         let Some(room) = room else {
             return Vec::new();
         };
@@ -215,24 +210,24 @@ impl App {
             return;
         };
         match item {
-            RoomMenuItem::Open => self.open(menu.room_id, commands),
-            RoomMenuItem::Pin => self.toggle_pin(&menu.room_id, commands),
+            RoomMenuItem::Open => self.open(menu.room, commands),
+            RoomMenuItem::Pin => self.toggle_pin(&menu.room, commands),
             RoomMenuItem::Section => {
-                self.cursor = Cursor::Room(menu.room_id);
+                self.cursor = Cursor::Room(menu.room);
                 self.open_section_picker();
             }
-            RoomMenuItem::Priority => self.toggle_low_priority(&menu.room_id, commands),
+            RoomMenuItem::Priority => self.toggle_low_priority(&menu.room, commands),
             RoomMenuItem::Notify => {
                 if let Some(room) = self
                     .state
                     .rooms
                     .iter_mut()
-                    .find(|room| room.id == menu.room_id)
+                    .find(|room| room.id == menu.room)
                 {
                     // Shown at once; the server's word follows.
                     room.notify = room.notify.next();
                     commands.push(Command::SetNotify {
-                        room_id: menu.room_id.clone(),
+                        room: menu.room.clone(),
                         mode: room.notify,
                     });
                     self.notice = Some(format!("Notifications: {}.", room.notify.label()));
@@ -240,9 +235,9 @@ impl App {
                 // Stays open, to go on to the next choice.
                 self.overlays.open(menu);
             }
-            RoomMenuItem::Info => self.show_room_info(menu.room_id, commands),
+            RoomMenuItem::Info => self.show_room_info(menu.room, commands),
             RoomMenuItem::Leave => {
-                self.open_room_info(menu.room_id, commands);
+                self.open_room_info(menu.room, commands);
                 if let Some(info) = self.overlays.get_mut::<RoomInfo>() {
                     info.mode =
                         super::roominfo::InfoMode::Confirm(super::roominfo::InfoConfirm::Leave);
@@ -299,10 +294,10 @@ impl App {
         let Some(picker) = self.overlays.get_mut::<SectionPicker>() else {
             return;
         };
-        let room_id = picker.room_id.clone();
+        let room = picker.room.clone();
         match row {
             SectionRow::Section(name) => {
-                self.assign_section(&room_id, Some(&name));
+                self.assign_section(&room, Some(&name));
                 self.overlays.close::<SectionPicker>();
             }
             SectionRow::New => {
@@ -311,7 +306,7 @@ impl App {
             }
             SectionRow::Manage => self.open_section_manager(0),
             SectionRow::Out => {
-                self.assign_section(&room_id, None);
+                self.assign_section(&room, None);
                 self.overlays.close::<SectionPicker>();
             }
         }
@@ -535,12 +530,12 @@ impl App {
                 KeyCode::Esc => picker.naming = None,
                 KeyCode::Enter => {
                     let typed = input.text().trim().to_owned();
-                    let room_id = picker.room_id.clone();
+                    let room = picker.room.clone();
                     if typed.is_empty() {
                         picker.naming = None;
                     } else {
                         // Naming a section that exists puts the room there.
-                        if self.assign_section(&room_id, Some(&typed)) {
+                        if self.assign_section(&room, Some(&typed)) {
                             self.overlays.close::<SectionPicker>();
                         }
                     }
@@ -599,24 +594,19 @@ impl App {
         search.waiting = true;
         search.hits.clear();
         search.selected = 0;
-        let room_id = if search.all_chats { None } else { open_room };
-        commands.push(Command::Search { query, room_id });
+        let room = if search.all_chats { None } else { open_room };
+        commands.push(Command::Search { query, room });
     }
 
-    pub(super) fn open_hit(
-        &mut self,
-        room_id: String,
-        event_id: String,
-        commands: &mut Vec<Command>,
-    ) {
+    pub(super) fn open_hit(&mut self, key: RoomKey, event_id: String, commands: &mut Vec<Command>) {
         if self.overlays.take::<Search>().is_none() {
             return;
         }
         // The open room again: out of its thread, where the message is
         // not. Looked for only where the hit's room opened.
         let left = self.state.conversation();
-        let (opening, reveal) = self.state.open_hit(&room_id, &event_id);
-        self.opened(room_id, left, opening, true, commands);
+        let (opening, reveal) = self.state.open_hit(&key, &event_id);
+        self.opened(key, left, opening, true, commands);
         let Some(reveal) = reveal else { return };
         self.pending_reveal = Some(event_id);
         self.notice = Some("Loading that message…".to_owned());
@@ -655,8 +645,8 @@ impl App {
                 // Enter searches; on unchanged results it opens the chosen one.
                 if search.searched.as_ref() == Some(&current) && !search.waiting && count > 0 {
                     if let Some(hit) = search.hits.get(search.selected) {
-                        let (room_id, event_id) = (hit.room_id.clone(), hit.event_id.clone());
-                        self.open_hit(room_id, event_id, commands);
+                        let (room, event_id) = (hit.room.clone(), hit.event_id.clone());
+                        self.open_hit(room, event_id, commands);
                     }
                 } else {
                     self.run_search(commands);
@@ -952,15 +942,15 @@ mod tests {
             ..Item::default()
         };
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![message("$1", "first"), message("$2", "second")],
         });
         app
     }
 
-    fn hit(room_id: &str, event_id: &str, text: &str) -> SearchHit {
+    fn hit(room: &str, event_id: &str, text: &str) -> SearchHit {
         SearchHit {
-            room_id: room_id.into(),
+            room: room.into(),
             room_name: "Room".into(),
             event_id: event_id.into(),
             sender: "Amy".into(),
@@ -1032,7 +1022,7 @@ mod tests {
         let mut commands = Vec::new();
         app.enter_thread("$1".into(), &mut commands);
         app.tell(Update::Thread {
-            room_id: "!a".into(),
+            room: "!a".into(),
             root: "$1".into(),
             items: Vec::new(),
         });
@@ -1046,7 +1036,7 @@ mod tests {
         assert_eq!(app.state.open_thread, None);
         // The room's conversation comes back, and the message is selected.
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![Item {
                 key: "$2".into(),
                 event_id: "$2".into(),
@@ -1064,12 +1054,12 @@ mod tests {
         let mut commands = Vec::new();
         app.enter_thread("$1".into(), &mut commands);
         app.tell(Update::ThreadFailed {
-            room_id: "!a".into(),
+            room: "!a".into(),
             root: "$1".into(),
         });
         assert_eq!(app.state.open_thread, None);
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![Item::default()],
         });
         assert_eq!(app.state.items.len(), 1);
@@ -1082,7 +1072,10 @@ mod tests {
         let mut commands = Vec::new();
         app.open_hit("!gone".into(), "$5".into(), &mut commands);
         assert!(commands.is_empty(), "{commands:?}");
-        assert_eq!(app.state.open_room.as_deref(), Some("!a"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         assert_eq!(app.pending_reveal, None);
     }
 
@@ -1100,7 +1093,7 @@ mod tests {
         let mut items = app.state.items.clone();
         items.extend([reply("$3", "$1"), reply("$4", "$0")]);
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items,
         });
 
@@ -1125,7 +1118,7 @@ mod tests {
             },
         );
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items,
         });
         app.tell(Update::Reveal("$0".into()));
@@ -1151,11 +1144,11 @@ mod tests {
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(
             &commands[..],
-            [Command::Search { query, room_id: Some(room) }] if query == "pizza" && room == "!a"
+            [Command::Search { query, room: Some(room) }] if query == "pizza" && room == "!a"
         ));
         app.tell(Update::SearchResults {
             query: "pizza".into(),
-            room_id: Some("!a".into()),
+            room: Some("!a".into()),
             hits: vec![hit("!a", "$9", "pizza one"), hit("!a", "$1", "pizza two")],
         });
 
@@ -1176,11 +1169,11 @@ mod tests {
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(
             &commands[..],
-            [Command::Search { room_id: None, .. }]
+            [Command::Search { room: None, .. }]
         ));
         app.tell(Update::SearchResults {
             query: "deploy".into(),
-            room_id: None,
+            room: None,
             hits: vec![hit("!b", "$77", "deploy now")],
         });
 
@@ -1195,7 +1188,7 @@ mod tests {
         app.tell(Update::Reveal("$77".into()));
         assert!(app.selected.is_none());
         app.tell(Update::Timeline {
-            room_id: "!b".into(),
+            room: "!b".into(),
             items: vec![Item {
                 key: "k".into(),
                 event_id: "$77".into(),
@@ -1214,7 +1207,7 @@ mod tests {
         app.on_event(key(KeyCode::Enter));
         app.tell(Update::SearchResults {
             query: "old".into(),
-            room_id: Some("!a".into()),
+            room: Some("!a".into()),
             hits: vec![hit("!a", "$1", "old")],
         });
         assert!(
@@ -1241,7 +1234,7 @@ mod tests {
         // The room's answer comes late.
         app.tell(Update::SearchResults {
             query: "lunch".into(),
-            room_id: Some("!a".into()),
+            room: Some("!a".into()),
             hits: vec![hit("!a", "$1", "lunch")],
         });
         assert!(
@@ -1310,7 +1303,7 @@ mod tests {
         assert!(!app.spelling_rows().is_empty());
         app.state.open_thread = Some("$1".into());
         app.tell(Update::ThreadFailed {
-            room_id: "!a".into(),
+            room: "!a".into(),
             root: "$1".into(),
         });
         assert_eq!(app.composer.text(), "");
@@ -1482,8 +1475,8 @@ mod tests {
             id: "!c".into(),
             ..RoomEntry::default()
         });
-        app.assign_section("!a", Some("Family"));
-        app.assign_section("!c", Some("Work"));
+        app.assign_section(&RoomKey::from("!a"), Some("Family"));
+        app.assign_section(&RoomKey::from("!c"), Some("Work"));
         app.focus = Focus::Sidebar;
         app.cursor = Cursor::Room("!b".into());
         app.on_event(key(KeyCode::Char('g')));
@@ -1498,7 +1491,7 @@ mod tests {
         app.on_event(key(KeyCode::Enter));
         assert!(
             app.state.sections[0].name == "Work"
-                && app.state.sections[0].rooms.contains(&"!b".to_owned()),
+                && app.state.sections[0].rooms.contains(&RoomKey::from("!b")),
             "{:?}",
             app.state.sections
         );
@@ -1567,8 +1560,8 @@ mod tests {
         let mut app = chat();
         app.focus = Focus::Sidebar;
         app.state.prefs.mixed_list = true;
-        assert!(app.assign_section("!b", Some("Work")));
-        assert!(app.assign_section("!a", Some("Work")));
+        assert!(app.assign_section(&RoomKey::from("!b"), Some("Work")));
+        assert!(app.assign_section(&RoomKey::from("!a"), Some("Work")));
         app.state.config_dirty = false;
         let rooms = |app: &App| -> Vec<SidebarRow> { app.sidebar_rows()[1..].to_vec() };
         let (a, b) = (SidebarRow::Room { index: 0 }, SidebarRow::Room { index: 1 });
@@ -1588,7 +1581,7 @@ mod tests {
         app.on_event(key(KeyCode::Char('>')));
         assert_eq!(app.state.sections[0].rooms, ["!a", "!b"]);
         assert_eq!(rooms(&app), [a.clone(), b.clone()]);
-        assert_eq!(app.cursor.room(), Some("!b"));
+        assert_eq!(app.cursor.room().map(RoomKey::as_str), Some("!b"));
         app.on_event(key(KeyCode::Char('>')));
         assert_eq!(app.state.sections[0].rooms, ["!a", "!b"]);
         app.on_event(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
@@ -1597,7 +1590,7 @@ mod tests {
         assert_eq!(app.state.sections[0].rooms, ["!b", "!a"]);
 
         // A room of no own section has no place to move to.
-        assert!(app.assign_section("!a", None));
+        assert!(app.assign_section(&RoomKey::from("!a"), None));
         app.cursor = Cursor::Room("!a".into());
         app.notice = None;
         app.on_event(key(KeyCode::Char('<')));
@@ -1612,7 +1605,7 @@ mod tests {
     #[test]
     fn own_sections_are_not_used_outside_the_mixed_list() {
         let mut app = chat();
-        app.assign_section("!b", Some("Work"));
+        app.assign_section(&RoomKey::from("!b"), Some("Work"));
         app.toggle_mixed_list();
         assert_eq!(
             app.sidebar_rows()[0],
@@ -1643,17 +1636,17 @@ mod tests {
     #[test]
     fn the_section_manager_survives_sections_going_from_elsewhere() {
         let mut app = chat();
-        app.assign_section("!a", Some("Work"));
-        app.assign_section("!b", Some("Family"));
+        app.assign_section(&RoomKey::from("!a"), Some("Work"));
+        app.assign_section(&RoomKey::from("!b"), Some("Family"));
         app.open_section_manager(1);
         // Another device took the second one, then the first.
-        app.assign_section("!b", None);
+        app.assign_section(&RoomKey::from("!b"), None);
         app.on_event(key(KeyCode::Down));
         app.on_event(key(KeyCode::Up));
         app.on_event(key(KeyCode::Char('r')));
         app.on_event(key(KeyCode::Enter));
         assert!(app.overlays.is_open::<SectionManager>());
-        app.assign_section("!a", None);
+        app.assign_section(&RoomKey::from("!a"), None);
         app.on_event(key(KeyCode::Down));
         assert!(!app.overlays.is_open::<SectionManager>());
     }
@@ -1662,8 +1655,8 @@ mod tests {
     fn sections_can_be_renamed_reordered_and_removed() {
         let mut app = chat();
         app.state.prefs.mixed_list = true;
-        app.assign_section("!a", Some("Work"));
-        app.assign_section("!b", Some("Family"));
+        app.assign_section(&RoomKey::from("!a"), Some("Work"));
+        app.assign_section(&RoomKey::from("!b"), Some("Family"));
         app.state.folded.toggle("Work");
         app.focus = Focus::Sidebar;
         app.on_event(key(KeyCode::Char('G')));

@@ -98,7 +98,7 @@ pub async fn run(
     client: Client,
     request: VerificationRequest,
     incoming: bool,
-    tx: mpsc::UnboundedSender<Update>,
+    tx: mpsc::UnboundedSender<Update<String>>,
     mut inputs: Inputs,
     unanswered: Arc<AtomicBool>,
 ) {
@@ -111,7 +111,7 @@ pub async fn run(
     let _ = tx.send(Update::Verify(Some(outcome)));
 }
 
-fn show(tx: &mpsc::UnboundedSender<Update>, state: VerifyState) {
+fn show(tx: &mpsc::UnboundedSender<Update<String>>, state: VerifyState) {
     // Its name only: the state itself holds the emoji, and the name of
     // the other device.
     tracing::debug!(state = shown_step(&state), "verification progress");
@@ -151,7 +151,7 @@ async fn drive(
     client: &Client,
     request: &VerificationRequest,
     incoming: bool,
-    tx: &mpsc::UnboundedSender<Update>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
     inputs: &mut Inputs,
     unanswered: &AtomicBool,
 ) -> Result<Option<VerifyState>> {
@@ -249,7 +249,7 @@ async fn compare(
     client: &Client,
     request: &VerificationRequest,
     sas: SasVerification,
-    tx: &mpsc::UnboundedSender<Update>,
+    tx: &mpsc::UnboundedSender<Update<String>>,
     inputs: &mut Inputs,
 ) -> Result<Option<VerifyState>> {
     let mut changes = Box::pin(sas.changes());

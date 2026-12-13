@@ -284,7 +284,11 @@ fn way_to_open(name: &str, audio: bool, sound: bool, hand_over: bool) -> Opened 
 /// Download the attachment of a message of `timeline` and open it
 /// ([`Command::OpenMedia`](super::Command::OpenMedia)); what the user is
 /// told of it.
-pub(super) async fn open_media(client: &Client, timeline: &Timeline, event_id: String) -> Update {
+pub(super) async fn open_media(
+    client: &Client,
+    timeline: &Timeline,
+    event_id: String,
+) -> Update<String> {
     match download_and_open(client, timeline, &event_id).await {
         Ok((path, Opened::Handed)) => Update::MediaFile {
             event_id,

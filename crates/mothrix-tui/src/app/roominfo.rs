@@ -7,6 +7,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::{App, RoomMenu};
+use crate::room_key::RoomKey;
 use crate::{
     input::Input,
     matrix::Command,
@@ -42,7 +43,7 @@ pub enum InfoMode {
 
 #[derive(Clone, Debug)]
 pub struct RoomInfo {
-    pub room_id: String,
+    pub room: RoomKey,
     /// `None` until the backend answered.
     pub details: Option<RoomDetails>,
     /// The member the cursor is on.
@@ -82,7 +83,7 @@ impl RoomInfo {
 
     /// New details, if they are of this room.
     fn take(&mut self, details: &RoomDetails) {
-        if self.room_id != details.room_id {
+        if self.room != details.room {
             return;
         }
         // The cursor stays on the person it was on: the list comes
@@ -163,15 +164,15 @@ impl App {
     }
 
     /// Open the dialog for a room and ask the backend about it.
-    pub(crate) fn open_room_info(&mut self, room_id: String, commands: &mut Vec<Command>) {
+    pub(crate) fn open_room_info(&mut self, room: RoomKey, commands: &mut Vec<Command>) {
         self.overlays.close::<RoomMenu>();
         self.overlays.open(RoomInfo {
-            room_id: room_id.clone(),
+            room: room.clone(),
             details: None,
             cursor: 0,
             mode: InfoMode::List,
         });
-        commands.push(Command::RoomDetails { room_id });
+        commands.push(Command::RoomDetails { room });
     }
 
     pub(super) fn on_room_details(&mut self, details: RoomDetails) {
@@ -185,12 +186,12 @@ impl App {
     }
 
     /// Who we are in a room: its account's user.
-    pub(crate) fn own_user_in(&self, room_id: &str) -> String {
+    pub(crate) fn own_user_in(&self, key: &RoomKey) -> String {
         let owner = self
             .state
             .rooms
             .iter()
-            .find(|room| room.id == room_id)
+            .find(|room| room.id == *key)
             .map_or_else(|| self.active_account(), |room| room.account);
         self.state.accounts[owner].user_id.clone()
     }
@@ -202,7 +203,7 @@ impl App {
             self.state
                 .rooms
                 .iter()
-                .find(|room| room.id == info.room_id)
+                .find(|room| room.id == info.room)
                 .map(|room| room.account)
         });
         let owner = owner.unwrap_or_else(|| self.active_account());
@@ -275,7 +276,7 @@ impl App {
             InfoAction::Unban => {
                 if let Some(member) = &selected {
                     commands.push(Command::Unban {
-                        room_id: info.room_id.clone(),
+                        room: info.room.clone(),
                         user_id: member.user_id.clone(),
                     });
                 }
@@ -296,8 +297,8 @@ impl App {
                 }
             }
             InfoAction::Settings => {
-                let room_id = info.room_id.clone();
-                self.open_room_settings(room_id, details.settings.clone());
+                let key = info.room.clone();
+                self.open_room_settings(key, details.settings.clone());
             }
             InfoAction::Kick | InfoAction::Ban => {
                 let (act, confirm) = if action == InfoAction::Kick {
@@ -309,10 +310,10 @@ impl App {
                 if member::question(act, name).is_some() {
                     info.mode = InfoMode::Confirm(confirm);
                 } else if let Some(member) = other {
-                    let (room_id, user_id) = (info.room_id.clone(), member.user_id.clone());
+                    let (key, user_id) = (info.room.clone(), member.user_id.clone());
                     commands.push(match act {
-                        Act::Remove => Command::Kick { room_id, user_id },
-                        _ => Command::Ban { room_id, user_id },
+                        Act::Remove => Command::Kick { room: key, user_id },
+                        _ => Command::Ban { room: key, user_id },
                     });
                 }
             }
@@ -334,13 +335,13 @@ impl App {
                 }
             }
             InfoAction::Confirm => {
-                let room_id = info.room_id.clone();
+                let key = info.room.clone();
                 match &info.mode {
                     InfoMode::List => {}
                     InfoMode::Role(level) => {
                         if let Some(member) = selected.filter(|member| member.level != *level) {
                             commands.push(Command::SetRole {
-                                room_id,
+                                room: key,
                                 user_id: member.user_id,
                                 level: *level,
                             });
@@ -352,15 +353,15 @@ impl App {
                         let command = match what {
                             _ if typed.is_empty() && *what != InfoInput::Topic => None,
                             InfoInput::Invite => Some(Command::Invite {
-                                room_id,
+                                room: key,
                                 user_id: typed,
                             }),
                             InfoInput::Name => Some(Command::SetRoomName {
-                                room_id,
+                                room: key,
                                 name: typed,
                             }),
                             InfoInput::Topic => Some(Command::SetTopic {
-                                room_id,
+                                room: key,
                                 topic: typed,
                             }),
                         };
@@ -372,14 +373,14 @@ impl App {
                         match (what, user_id) {
                             (InfoConfirm::Leave, _) => {
                                 self.close_room_info();
-                                commands.extend(self.forget_room(&room_id));
+                                commands.extend(self.forget_room(&key));
                                 return;
                             }
                             (InfoConfirm::Kick, Some(user_id)) => {
-                                commands.push(Command::Kick { room_id, user_id });
+                                commands.push(Command::Kick { room: key, user_id });
                             }
                             (InfoConfirm::Ban, Some(user_id)) => {
-                                commands.push(Command::Ban { room_id, user_id });
+                                commands.push(Command::Ban { room: key, user_id });
                             }
                             _ => {}
                         }
@@ -397,8 +398,8 @@ impl App {
     /// Leave a room ([`crate::client_state::ClientState::leave`]: closed
     /// if open, its drafts gone): nothing of it stays on screen, nor in
     /// the message box. Returns what the account is to do.
-    pub(crate) fn forget_room(&mut self, room_id: &str) -> Vec<Command> {
-        let left = self.state.leave(room_id);
+    pub(crate) fn forget_room(&mut self, key: &RoomKey) -> Vec<Command> {
+        let left = self.state.leave(key);
         if left.closed {
             self.clear_selection();
             self.focus = super::Focus::Sidebar;
@@ -409,11 +410,11 @@ impl App {
             self.composer_mentions.clear();
             self.state_dirty = true;
         }
-        if self.cursor.room() == Some(room_id) {
+        if self.cursor.room() == Some(key) {
             self.cursor = super::Cursor::Nowhere;
         }
         self.draft_extras
-            .retain(|conversation, _| conversation.room != room_id);
+            .retain(|conversation, _| conversation.room != *key);
         left.commands()
     }
 
@@ -524,7 +525,7 @@ mod tests {
 
     fn details(moderator: bool) -> RoomDetails {
         RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             name: "Lunch Club".into(),
             members: vec![
                 member("@me:x", "Me", if moderator { "admin" } else { "" }),
@@ -552,7 +553,7 @@ mod tests {
         }]));
         let mut commands = Vec::new();
         app.open_room_info("!a".into(), &mut commands);
-        assert!(matches!(&commands[..], [Command::RoomDetails { room_id }] if room_id == "!a"));
+        assert!(matches!(&commands[..], [Command::RoomDetails { room }] if room == "!a"));
         app.tell(Update::RoomDetails(details(moderator)));
         app
     }
@@ -603,8 +604,8 @@ mod tests {
         type_text(&mut app, "@ben:x");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
-            matches!(&commands[..], [Command::Invite { room_id, user_id }]
-                if room_id == "!a" && user_id == "@ben:x"),
+            matches!(&commands[..], [Command::Invite { room, user_id }]
+                if room == "!a" && user_id == "@ben:x"),
             "{commands:?}"
         );
     }
@@ -711,7 +712,7 @@ mod tests {
         app.state.open_room = Some("!a".into());
         app.on_event(key(KeyCode::Char('L')));
         let commands = app.on_event(key(KeyCode::Char('y')));
-        assert!(matches!(&commands[..], [Command::Leave { room_id }] if room_id == "!a"));
+        assert!(matches!(&commands[..], [Command::Leave { room }] if room == "!a"));
         assert!(!app.overlays.is_open::<RoomInfo>());
         assert_eq!(app.state.open_room, None);
     }
@@ -719,7 +720,9 @@ mod tests {
     #[test]
     fn a_room_left_takes_its_drafts_along_and_its_text_from_the_box() {
         let mut app = open(false);
-        app.state.drafts.keep("!a", Some("$root"), "to the thread");
+        app.state
+            .drafts
+            .keep(&RoomKey::from("!a"), Some("$root"), "to the thread");
         app.state.open_room = Some("!a".into());
         app.composer.set("to the room");
         app.on_event(key(KeyCode::Char('L')));

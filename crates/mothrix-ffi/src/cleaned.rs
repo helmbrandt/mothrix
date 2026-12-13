@@ -162,11 +162,11 @@ words!(RoomMember { name; user_id, invited, banned, level });
 // The alias is an address, but one people choose and read.
 words!(RoomDetails {
     name, topic, alias, members;
-    room_id, encrypted, can_invite, can_kick, can_ban, can_rename, can_set_topic,
+    room, encrypted, can_invite, can_kick, can_ban, can_rename, can_set_topic,
     can_set_avatar, settings,
 });
 words!(Version { body; ts_ms });
-words!(SearchHit { room_name, sender, text; room_id, event_id, ts_ms });
+words!(SearchHit { room_name, sender, text; room, event_id, ts_ms });
 // A reaction's key is any text its sender chose.
 words!(Reaction { key, senders; count, mine });
 words!(PollAnswer { text, voters; id, self_voted, is_winner });

@@ -63,13 +63,13 @@ pub struct SidebarLine {
 pub enum Cursor {
     #[default]
     Nowhere,
-    Room(String),
+    Room(RoomKey),
     Header(String),
 }
 
 impl Cursor {
     /// The room it is on; none while it is on a header.
-    pub fn room(&self) -> Option<&str> {
+    pub fn room(&self) -> Option<&RoomKey> {
         match self {
             Self::Room(room) => Some(room),
             Self::Nowhere | Self::Header(_) => None,
@@ -237,8 +237,8 @@ impl App {
     /// The room a key of the room list is about: the one under the
     /// cursor. On a header (or with no room listed) there is none, and
     /// the user is told.
-    pub(super) fn room_under_cursor(&mut self) -> Option<String> {
-        let room = self.cursor.room().map(str::to_owned);
+    pub(super) fn room_under_cursor(&mut self) -> Option<RoomKey> {
+        let room = self.cursor.room().cloned();
         if room.is_none() {
             self.notice = Some("Move to a room first (↑ ↓).".to_owned());
         }
@@ -398,7 +398,7 @@ impl App {
 
     /// The rooms listed, in order: what is found for the filter
     /// ([`ClientState::find_rooms`]); Enter opens the first.
-    pub(super) fn visible_room_ids(&self) -> Vec<String> {
+    pub(super) fn visible_rooms(&self) -> Vec<RoomKey> {
         self.state
             .find_rooms(self.filter.text())
             .into_iter()
@@ -711,7 +711,7 @@ mod tests {
             room("!x", "Lunch Club", 0),
             room("work/!a", "Standup", 1),
         ]));
-        assert_eq!(app.cursor.room(), Some("!x"));
+        assert_eq!(app.cursor.room().map(RoomKey::as_str), Some("!x"));
     }
 
     #[test]

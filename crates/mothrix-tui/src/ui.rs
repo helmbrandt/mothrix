@@ -33,6 +33,7 @@ use crate::{
     matrix::SyncStatus,
     model::{Item, ItemKind, Poll, VerifyState},
     pictures::{Drawn, Placement},
+    room_key::RoomKey,
     theme::Theme,
     verify::VerifyInput,
 };
@@ -546,7 +547,7 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
             }
             SidebarRow::Room { index } => {
                 let room = &app.state.rooms[*index];
-                let is_open = app.state.open_room.as_deref() == Some(room.id.as_str());
+                let is_open = app.state.open_room.as_ref() == Some(&room.id);
                 let is_cursor = focused && app.cursor.is_on(&line);
                 let marker = if is_open {
                     "▌"
@@ -2788,7 +2789,7 @@ fn draw_forward(frame: &mut Frame, app: &mut App, area: Rect, forward: Forward) 
     let theme = app.theme;
     // With several accounts, whose each room is.
     let several = app.state.accounts.len() > 1;
-    let targets: Vec<(String, bool, String)> = app
+    let targets: Vec<(String, bool, RoomKey)> = app
         .forward_targets()
         .iter()
         .map(|room| {
@@ -2821,7 +2822,7 @@ fn draw_forward(frame: &mut Frame, app: &mut App, area: Rect, forward: Forward) 
     let rows = inner.height.saturating_sub(4) as usize;
     let cursor = app.forward_cursor();
     let first = cursor.unwrap_or(0).saturating_sub(rows.saturating_sub(1));
-    for (offset, (index, (name, is_dm, room_id))) in targets
+    for (offset, (index, (name, is_dm, key))) in targets
         .iter()
         .enumerate()
         .skip(first)
@@ -2849,7 +2850,7 @@ fn draw_forward(frame: &mut Frame, app: &mut App, area: Rect, forward: Forward) 
         );
         app.hits.push(Hit {
             rect: row,
-            action: HitAction::ForwardTo(room_id.clone()),
+            action: HitAction::ForwardTo(key.clone()),
         });
     }
     if targets.is_empty() {
@@ -2983,7 +2984,7 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
         line_at(0),
     );
     let address = if details.alias.is_empty() {
-        &details.room_id
+        details.room.as_str()
     } else {
         &details.alias
     };
@@ -3027,11 +3028,11 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
     // What concerns the person under the cursor, then the room: the
     // buttons below, on as many rows as they take.
     // What core's rule offers for them (`member::offered`).
-    let own = app.own_user_in(&info.room_id);
+    let own = app.own_user_in(&info.room);
     let can = info
         .selected()
         .map(|member| {
-            let features = app.state.room_features(&info.room_id);
+            let features = app.state.room_features(&info.room);
             crate::member::offered(details, member, &own, features)
         })
         .unwrap_or_default();
@@ -3213,7 +3214,7 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
                 ])),
                 note,
             );
-            let me = app.own_user_in(&info.room_id);
+            let me = app.own_user_in(&info.room);
             let own = info.selected().is_some_and(|member| member.user_id == me);
             if let Some(why) = details.settings.final_role(*level, own) {
                 put(
@@ -3500,7 +3501,7 @@ fn draw_sections(frame: &mut Frame, app: &mut App, area: Rect, picker: SectionPi
         .state
         .rooms
         .iter()
-        .find(|room| room.id == picker.room_id)
+        .find(|room| room.id == picker.room)
         .map(|room| room.name.clone())
         .unwrap_or_default();
     let title = format!("Section for {}", fit(&room, 30));
@@ -4012,7 +4013,7 @@ fn draw_search(frame: &mut Frame, app: &mut App, area: Rect, search: Search) {
             app.hits.push(Hit {
                 rect: row,
                 action: HitAction::SearchHit {
-                    room_id: hit.room_id.clone(),
+                    room: hit.room.clone(),
                     event_id: hit.event_id.clone(),
                 },
             });
@@ -4407,7 +4408,7 @@ mod tests {
         app.keeps_layout = true;
         app.state.open_room = Some("!lunch".into());
         let timeline = |texts: &[&str]| Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: texts
                 .iter()
                 .enumerate()
@@ -4500,7 +4501,7 @@ mod tests {
             ("This week's menu".into(), "Soup, noodles, cake".into()),
         );
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![message("m1", "Amy", "see https://food.example/menu", 1_000)],
         });
         let screen = render_to_text(&mut app, 100, 24);
@@ -4541,7 +4542,7 @@ mod tests {
         let mut app = sample();
         app.state.open_room = Some("!lunch".into());
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![message("m1", "Amy", "pick the green curry today", 1_000)],
         });
         let screen = render_to_text(&mut app, 100, 24);
@@ -4629,7 +4630,7 @@ mod tests {
         let mut app = sample();
         app.state.open_room = Some("!lunch".into());
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![message(
                 "m1",
                 "Amy",
@@ -4661,7 +4662,7 @@ mod tests {
         let mut root = message("root", "Amy", "Where do we eat?", 1_000);
         root.thread = Some((2, Some(("Ben".into(), "The noodle place".into()))));
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![root],
         });
         let screen = render_to_text(&mut app, 100, 24);
@@ -4677,11 +4678,11 @@ mod tests {
         );
         // The room's conversation no longer belongs on screen; the thread does.
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![message("other", "Amy", "not in the thread", 2_000)],
         });
         app.tell(Update::Thread {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             root: "$root".into(),
             items: vec![
                 message("root", "Amy", "Where do we eat?", 1_000),
@@ -4711,7 +4712,7 @@ mod tests {
         answer.reply = Some(("Amy".into(), "Where do we eat?".into()));
         answer.reply_to = "$older".into();
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![message("root", "Amy", "Something else", 1_000), answer],
         });
         let screen = render_to_text(&mut app, 100, 24);
@@ -4789,7 +4790,7 @@ mod tests {
     fn the_section_dialog_scrolls_to_the_row_its_keys_act_on() {
         let mut app = sample();
         for n in 0..30 {
-            app.assign_section("!dev", Some(&format!("Section {n:02}")));
+            app.assign_section(&RoomKey::from("!dev"), Some(&format!("Section {n:02}")));
         }
         app.open_section_manager(0);
         // Up from the first wraps to the last: it is drawn.
@@ -4806,7 +4807,7 @@ mod tests {
     fn a_section_marked_in_its_dialog_stays_in_the_unread_view() {
         let mut app = sample();
         app.state.prefs.mixed_list = true;
-        app.assign_section("!dev", Some("Work"));
+        app.assign_section(&RoomKey::from("!dev"), Some("Work"));
         app.open_section_manager(0);
         let screen = render_to_text(&mut app, 100, 24);
         assert!(screen.contains("○ in unread"), "{screen}");
@@ -4828,8 +4829,8 @@ mod tests {
     fn a_subsection_is_in_the_unread_view_with_its_parent_and_moves_among_its_siblings() {
         let mut app = sample();
         app.state.prefs.mixed_list = true;
-        app.assign_section("!dev", Some("Work"));
-        app.assign_section("!lunch", Some("Work/Clients"));
+        app.assign_section(&RoomKey::from("!dev"), Some("Work"));
+        app.assign_section(&RoomKey::from("!lunch"), Some("Work/Clients"));
         app.state.keep_section_unread("Work", true);
         app.open_section_manager(1);
         let screen = render_to_text(&mut app, 100, 24);
@@ -4949,7 +4950,7 @@ mod tests {
             ..Default::default()
         }];
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![
                 message("1", "Amy", "Hi all, quick poll about lunch", 1_000),
                 message("2", "Amy", "second message, same group", 1_500),
@@ -5061,15 +5062,15 @@ mod tests {
     fn the_room_info_beside_the_conversation_and_the_borders_by_mouse() {
         use crate::model::RoomDetails;
         let mut app = sample();
-        let room_id = app.state.rooms[0].id.clone();
-        app.state.open_room = Some(room_id.clone());
+        let key = app.state.rooms[0].id.clone();
+        app.state.open_room = Some(key.clone());
         let name = app.open_room_entry().unwrap().name.clone();
         let screen = render_to_text(&mut app, 160, 30);
         // A click on the room's name opens its info beside the conversation.
         click(&mut app, &format!(" {name} "), &screen);
         assert!(app.state.prefs.info_panel && app.focus == Focus::Panel);
         app.tell(Update::RoomDetails(RoomDetails {
-            room_id: room_id.clone(),
+            room: key.clone(),
             name: "Lunch".into(),
             topic: "Where we eat".into(),
             ..RoomDetails::default()
@@ -5126,10 +5127,10 @@ mod tests {
         use crate::model::{RoomDetails, RoomMember};
         use crate::room_settings::{Level, Permission, RoomSettings};
         let mut app = sample();
-        let room_id = app.state.rooms[0].id.clone();
+        let room = app.state.rooms[0].id.clone();
         let mut commands = Vec::new();
-        app.open_room_info(room_id.clone(), &mut commands);
-        let me = app.own_user_in(&room_id);
+        app.open_room_info(room.clone(), &mut commands);
+        let me = app.own_user_in(&room);
         let member = |id: &str, name: &str, level: i64, banned: bool| RoomMember {
             user_id: id.into(),
             name: name.into(),
@@ -5138,7 +5139,7 @@ mod tests {
             ..RoomMember::default()
         };
         app.tell(Update::RoomDetails(RoomDetails {
-            room_id: room_id.clone(),
+            room: room.clone(),
             name: "Lunch".into(),
             members: vec![
                 member(&me, "Me", 100, false),
@@ -5313,7 +5314,7 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         }));
         assert!(
-            matches!(&commands[..], [Command::Forward { room_id, .. }] if room_id == "!dev"),
+            matches!(&commands[..], [Command::Forward { to, .. }] if *to == "!dev"),
             "{commands:?}"
         );
     }
@@ -5341,7 +5342,7 @@ mod tests {
         assert!(screen.contains("Move to section…"), "{screen}");
         let commands = click(&mut app, "Pin to top", &screen);
         assert!(
-            matches!(&commands[..], [Command::SetFavourite { room_id, value: true }] if room_id == "!dev"),
+            matches!(&commands[..], [Command::SetFavourite { room, value: true }] if room == "!dev"),
             "{commands:?}"
         );
         let screen = render_to_text(&mut app, 100, 24);
@@ -5576,7 +5577,7 @@ mod tests {
         let mut items = app.state.items.clone();
         items.push(item);
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items,
         });
 
@@ -5721,7 +5722,7 @@ mod tests {
             })
             .collect();
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items,
         });
         render_to_text(&mut app, 100, 20);
@@ -5740,7 +5741,7 @@ mod tests {
         picture.kind = ItemKind::Media;
         picture.image = true;
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![picture],
         });
         let before = render_to_text(&mut app, 100, 24);
@@ -5777,7 +5778,7 @@ mod tests {
         open_lunch(&mut app);
         app.focus = Focus::Composer;
         app.tell(Update::Members {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             members: vec![
                 crate::model::Member {
                     user_id: "@amy:example.org".into(),
@@ -5837,7 +5838,10 @@ mod tests {
 
         // A click on the sidebar behind the dialog does nothing.
         assert!(click(&mut app, "Dev Chat", &screen).is_empty());
-        assert_eq!(app.state.open_room.as_deref(), Some("!lunch"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!lunch")
+        );
 
         let commands = click(&mut app, "Enter They match", &screen);
         assert!(
@@ -5855,7 +5859,7 @@ mod tests {
         picture.kind = ItemKind::Media;
         picture.image = true;
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![picture],
         });
         app.tell(Update::Preview {
@@ -6035,7 +6039,7 @@ mod tests {
         app.state.rooms[0].name = "Lunch\tClub".into();
         open_lunch(&mut app);
         app.tell(Update::Timeline {
-            room_id: "!lunch".into(),
+            room: "!lunch".into(),
             items: vec![message(
                 "1",
                 "Amy",

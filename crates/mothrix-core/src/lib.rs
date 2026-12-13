@@ -33,6 +33,7 @@ pub mod pref_rows;
 pub mod prefs;
 pub mod preview;
 pub mod push;
+pub mod room_key;
 pub mod room_list;
 pub mod room_settings;
 pub mod room_watch;

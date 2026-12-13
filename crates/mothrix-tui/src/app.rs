@@ -17,6 +17,7 @@ use crate::{
     input::Input,
     matrix::{Command, SyncStatus},
     model::{Conversation, Item, ItemKind, Member, PollFormat, RoomEntry, VerifyState},
+    room_key::RoomKey,
     theme::{self, Theme},
     verify::VerifyInput,
 };
@@ -228,7 +229,7 @@ pub enum BarAction {
 /// What a click on a screen region does. Regions are rebuilt on every draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HitAction {
-    OpenRoom(String),
+    OpenRoom(RoomKey),
     FocusComposer,
     FocusTimeline,
     OpenThread(String),
@@ -307,8 +308,8 @@ pub enum HitAction {
     FocusPanel,
     /// Begin dragging this border.
     Border(Border),
-    /// Forward the chosen message to this room (its key).
-    ForwardTo(String),
+    /// Forward the chosen message to this room.
+    ForwardTo(RoomKey),
     /// Change this setting.
     Setting(Setting),
     OpenSearch,
@@ -316,7 +317,7 @@ pub enum HitAction {
     SearchScope(bool),
     /// Open this search result.
     SearchHit {
-        room_id: String,
+        room: RoomKey,
         event_id: String,
     },
     CloseDialogs,
@@ -336,10 +337,10 @@ pub struct Hit {
 pub struct Forward {
     pub event_id: String,
     pub filter: Input,
-    /// The room the cursor is on (its key), not its row: the list is in
-    /// the order of the newest messages, and one arriving anywhere moves
-    /// the rows before Enter lands.
-    pub on: Option<String>,
+    /// The room the cursor is on, not its row: the list is in the order
+    /// of the newest messages, and one arriving anywhere moves the rows
+    /// before Enter lands.
+    pub on: Option<RoomKey>,
 }
 
 /// A message being written, set aside while an earlier one is edited:
@@ -396,9 +397,9 @@ pub struct App {
     typing_told: String,
     /// The room that was told so (its key: the account it belongs to can
     /// have moved in the list since).
-    typing_room: String,
+    typing_room: RoomKey,
     /// The room to open again once it is listed (the one open last time).
-    reopen: Option<String>,
+    reopen: Option<RoomKey>,
     /// Drafts or the open room changed; the main loop saves them (the
     /// drafts, which `state` holds, also with its `drafts_dirty`).
     pub state_dirty: bool,
@@ -513,7 +514,7 @@ impl App {
             keymap: crate::keys::Keymap::default(),
             key_config: std::collections::BTreeMap::new(),
             typing_told: String::new(),
-            typing_room: String::new(),
+            typing_room: RoomKey::default(),
             reopen: None,
             state_dirty: false,
             cursor: Cursor::Nowhere,
@@ -559,8 +560,8 @@ impl App {
     }
 
     pub fn open_room_entry(&self) -> Option<&RoomEntry> {
-        let id = self.state.open_room.as_deref()?;
-        self.state.rooms.iter().find(|room| room.id == id)
+        let open = self.state.open_room.as_ref()?;
+        self.state.rooms.iter().find(|room| room.id == *open)
     }
 
     pub fn selected_item(&self) -> Option<&Item> {
@@ -610,18 +611,18 @@ impl App {
     }
 
     /// Open a room because the user said so (a key, a click).
-    fn open(&mut self, room_id: String, commands: &mut Vec<Command>) {
+    fn open(&mut self, room: RoomKey, commands: &mut Vec<Command>) {
         let left = self.state.conversation();
-        let opening = self.state.open(&room_id);
-        self.opened(room_id, left, opening, true, commands);
+        let opening = self.state.open(&room);
+        self.opened(room, left, opening, true, commands);
     }
 
-    /// What follows from opening `room_id` here, from the conversation
+    /// What follows from opening `room` here, from the conversation
     /// shown before (`left`); `by_user`: with a key or click, not by
     /// itself.
     fn opened(
         &mut self,
-        room_id: String,
+        room: RoomKey,
         left: Option<Conversation>,
         opening: Opening,
         by_user: bool,
@@ -659,7 +660,7 @@ impl App {
             Opening::Invitation { name } => {
                 // The room open last time is not waited for any longer:
                 // every room list of the start would show it again.
-                let last_time = self.reopen.as_deref() == Some(room_id.as_str());
+                let last_time = self.reopen.as_ref() == Some(&room);
                 if last_time {
                     self.reopen = None;
                 }
@@ -675,13 +676,13 @@ impl App {
                         "{name} is an invitation: Enter or a click again joins it; its menu (right click, m) has \"Leave\" to turn it down."
                     ));
                 }
-                self.cursor = Cursor::Room(room_id);
+                self.cursor = Cursor::Room(room);
                 return;
             }
             Opening::Opened { .. } => {}
             // Clicking the room again leads out of a thread.
             Opening::Again { left_thread } => {
-                self.went_to_room(&room_id);
+                self.went_to_room(&room);
                 if left_thread {
                     self.changed_conversation(left);
                     self.reset_conversation();
@@ -689,8 +690,8 @@ impl App {
                 return;
             }
         }
-        self.went_to_room(&room_id);
-        self.effects.push(Effect::RoomOpened(room_id.clone()));
+        self.went_to_room(&room);
+        self.effects.push(Effect::RoomOpened(room.clone()));
         // Pictures of the room we are leaving are no longer needed.
         self.drop_pictures();
         self.viewport.follow_newest();
@@ -744,8 +745,8 @@ impl App {
     }
 
     /// The cursor and the keys go to the room just opened (or again).
-    fn went_to_room(&mut self, room_id: &str) {
-        self.cursor = Cursor::Room(room_id.to_owned());
+    fn went_to_room(&mut self, room: &RoomKey) {
+        self.cursor = Cursor::Room(room.clone());
         self.focus = Focus::Composer;
         self.filtering = false;
         self.filter.clear();
@@ -817,7 +818,7 @@ impl App {
     }
 
     /// The open room and the drafts, for the next start.
-    pub fn session_state(&mut self) -> (Option<String>, crate::drafts::Drafts) {
+    pub fn session_state(&mut self) -> (Option<RoomKey>, crate::drafts::Drafts) {
         if let Some(shown) = self.state.conversation() {
             self.keep_draft(&shown);
         }
@@ -826,7 +827,7 @@ impl App {
 
     /// Pick up where the last run stopped: its drafts, and its open room
     /// as soon as that is listed.
-    pub fn restore_session(&mut self, last_room: Option<String>, drafts: crate::drafts::Drafts) {
+    pub fn restore_session(&mut self, last_room: Option<RoomKey>, drafts: crate::drafts::Drafts) {
         self.state.drafts = drafts;
         self.reopen = last_room.filter(|id| !id.is_empty());
     }
@@ -841,7 +842,7 @@ impl App {
     /// right away or some lists later. It opens, but not under the hands
     /// of someone who went on writing or opened a dialog meanwhile: the
     /// rest of the sentence would go into the new room.
-    fn show_asked_for(&mut self, room: String) {
+    fn show_asked_for(&mut self, room: RoomKey) {
         if !self.busy() {
             return self.show_by_itself(room);
         }
@@ -857,7 +858,7 @@ impl App {
 
     /// Open a room the user asked for outside a key press or click in
     /// the terminal (a click on its notification).
-    pub(crate) fn open_later(&mut self, room: String) {
+    pub(crate) fn open_later(&mut self, room: RoomKey) {
         let mut commands = Vec::new();
         self.open(room, &mut commands);
         self.effects
@@ -867,7 +868,7 @@ impl App {
     /// Open a room nobody pressed a key for just now (the one open last
     /// time, one a command asked for that is listed at last): an
     /// invitation is never joined this way ([`ClientState::show`]).
-    fn show_by_itself(&mut self, room: String) {
+    fn show_by_itself(&mut self, room: RoomKey) {
         let left = self.state.conversation();
         let opening = self.state.show(&room);
         let mut commands = Vec::new();
@@ -909,11 +910,11 @@ impl App {
         self.state.forward_targets(forward.filter.text())
     }
 
-    fn forward_to(&mut self, room_id: String, commands: &mut Vec<Command>) {
+    fn forward_to(&mut self, key: RoomKey, commands: &mut Vec<Command>) {
         if let Some(forward) = self.overlays.take::<Forward>() {
             commands.push(Command::Forward {
                 event_id: forward.event_id,
-                room_id,
+                to: key,
             });
             self.clear_selection();
             self.focus = Focus::Composer;
@@ -923,8 +924,10 @@ impl App {
     /// The row of the forward dialog the cursor is on: where its room is
     /// listed now. None when that room is no longer offered.
     pub fn forward_cursor(&self) -> Option<usize> {
-        let on = self.overlays.get::<Forward>()?.on.as_deref()?;
-        self.forward_targets().iter().position(|room| room.id == on)
+        let on = self.overlays.get::<Forward>()?.on.as_ref()?;
+        self.forward_targets()
+            .iter()
+            .position(|room| room.id == *on)
     }
 
     /// Put the forward dialog's cursor on this row of what it lists now.
@@ -945,8 +948,8 @@ impl App {
             // The room the cursor was put on, wherever it is listed now;
             // if it went, nothing is forwarded to another in its row.
             KeyCode::Enter => {
-                if let Some(room_id) = forward.on.clone().filter(|_| cursor.is_some()) {
-                    self.forward_to(room_id, commands);
+                if let Some(to) = forward.on.clone().filter(|_| cursor.is_some()) {
+                    self.forward_to(to, commands);
                 }
             }
             KeyCode::Up => self.forward_choose(cursor.map_or(0, |row| row.saturating_sub(1))),
@@ -977,13 +980,13 @@ impl App {
             .filter_map(crate::message::preview_link)
             .collect();
         // Of the open room: its account's homeserver is the one to ask.
-        let Some(room_id) = self.state.open_room.clone() else {
+        let Some(room) = self.state.open_room.clone() else {
             return;
         };
         for url in wanted {
             if self.state.link_previews_asked.insert(url.clone()) {
                 self.send_later(Command::PreviewLink {
-                    room_id: room_id.clone(),
+                    room: room.clone(),
                     url,
                 });
             }
@@ -1054,23 +1057,23 @@ impl App {
         }
     }
 
-    fn toggle_pin(&mut self, room_id: &str, commands: &mut Vec<Command>) {
-        let pinned = self.state.rooms.iter().find(|room| room.id == room_id);
+    fn toggle_pin(&mut self, key: &RoomKey, commands: &mut Vec<Command>) {
+        let pinned = self.state.rooms.iter().find(|room| room.id == *key);
         let value = !pinned.is_some_and(|room| room.favourite);
-        if self.state.set_favourite(room_id, value) {
+        if self.state.set_favourite(key, value) {
             commands.push(Command::SetFavourite {
-                room_id: room_id.to_owned(),
+                room: key.to_owned(),
                 value,
             });
         }
     }
 
-    fn toggle_low_priority(&mut self, room_id: &str, commands: &mut Vec<Command>) {
-        let low = self.state.rooms.iter().find(|room| room.id == room_id);
+    fn toggle_low_priority(&mut self, key: &RoomKey, commands: &mut Vec<Command>) {
+        let low = self.state.rooms.iter().find(|room| room.id == *key);
         let value = !low.is_some_and(|room| room.low_priority);
-        if self.state.set_low_priority(room_id, value) {
+        if self.state.set_low_priority(key, value) {
             commands.push(Command::SetLowPriority {
-                room_id: room_id.to_owned(),
+                room: key.to_owned(),
                 value,
             });
         }
@@ -1817,15 +1820,15 @@ impl App {
             KeyCode::Up => self.move_cursor(-1),
             KeyCode::Down => self.move_cursor(1),
             KeyCode::Enter => {
-                let ids = self.visible_room_ids();
+                let listed = self.visible_rooms();
                 let target = self
                     .cursor
                     .room()
-                    .map(str::to_owned)
-                    .filter(|id| ids.contains(id))
-                    .or_else(|| ids.first().cloned());
-                if let Some(room_id) = target {
-                    self.open(room_id, commands);
+                    .cloned()
+                    .filter(|room| listed.contains(room))
+                    .or_else(|| listed.first().cloned());
+                if let Some(target) = target {
+                    self.open(target, commands);
                 }
             }
             KeyCode::Esc => {
@@ -1861,13 +1864,13 @@ impl App {
             Act::PreviousSection => self.jump_section(-1),
             Act::NextSection => self.jump_section(1),
             Act::Pin => {
-                if let Some(room_id) = self.room_under_cursor() {
-                    self.toggle_pin(&room_id, commands);
+                if let Some(key) = self.room_under_cursor() {
+                    self.toggle_pin(&key, commands);
                 }
             }
             Act::LowPriority => {
-                if let Some(room_id) = self.room_under_cursor() {
-                    self.toggle_low_priority(&room_id, commands);
+                if let Some(key) = self.room_under_cursor() {
+                    self.toggle_low_priority(&key, commands);
                 }
             }
             Act::Sort => self.next_sort(),
@@ -1879,7 +1882,7 @@ impl App {
             Act::Notifications => {
                 let cursor = self.room_under_cursor();
                 if cursor
-                    .as_deref()
+                    .as_ref()
                     .is_some_and(|room| !self.state.room_features(room).room_notify)
                 {
                     self.notice = Some(crate::features::NOT_ON_ISERV.to_owned());
@@ -1891,15 +1894,15 @@ impl App {
                 {
                     room.notify = room.notify.next();
                     commands.push(Command::SetNotify {
-                        room_id: room.id.clone(),
+                        room: room.id.clone(),
                         mode: room.notify,
                     });
                     self.notice = Some(format!("{}: {}.", room.name, room.notify.label()));
                 }
             }
             Act::Info => {
-                if let Some(room_id) = self.room_under_cursor() {
-                    self.show_room_info(room_id, commands);
+                if let Some(key) = self.room_under_cursor() {
+                    self.show_room_info(key, commands);
                 }
             }
             Act::ToSection => self.open_section_picker(),
@@ -2092,12 +2095,12 @@ impl App {
                 self.no_room(text);
             }
             "info" => {
-                let room_id = self.state.open_room.clone().unwrap_or_default();
-                self.show_room_info(room_id, commands);
+                let open = self.state.open_room.clone().unwrap_or_default();
+                self.show_room_info(open, commands);
             }
             "leave" => {
-                let room_id = self.state.open_room.clone().unwrap_or_default();
-                self.open_room_info(room_id, commands);
+                let open = self.state.open_room.clone().unwrap_or_default();
+                self.open_room_info(open, commands);
                 if let Some(info) = self.overlays.get_mut::<RoomInfo>() {
                     info.mode = InfoMode::Confirm(InfoConfirm::Leave);
                 }
@@ -2119,7 +2122,7 @@ impl App {
                 );
             }
             "invite" => commands.push(Command::Invite {
-                room_id: self.state.open_room.clone().unwrap_or_default(),
+                room: self.state.open_room.clone().unwrap_or_default(),
                 user_id: self.user_id_for(argument),
             }),
             "dm" => commands.push(Command::StartDm {
@@ -2260,9 +2263,9 @@ impl App {
     /// message box when that is empty, else into the draft of its room
     /// (its own conversation, where it is seen when the room opens) when
     /// that room is not shown and has none, else at least on the screen.
-    fn not_sent(&mut self, room_id: String, text: String) {
+    fn not_sent(&mut self, key: RoomKey, text: String) {
         const WHY: &str = "Not sent: that conversation is no longer open.";
-        let shown = self.state.open_room.as_deref() == Some(room_id.as_str());
+        let shown = self.state.open_room.as_ref() == Some(&key);
         if self.composer.is_empty()
             && self.compose == Compose::Message
             && (shown || self.state.open_room.is_none())
@@ -2270,8 +2273,8 @@ impl App {
             self.composer.set(&text);
             self.focus = Focus::Composer;
             self.notice = Some(format!("{WHY} Your text is back in the message box."));
-        } else if !shown && self.state.drafts.get(&room_id, None).is_none() {
-            self.state.drafts.keep(&room_id, None, &text);
+        } else if !shown && self.state.drafts.get(&key, None).is_none() {
+            self.state.drafts.keep(&key, None, &text);
             self.state_dirty = true;
             self.notice = Some(format!("{WHY} Your text is kept as that room's draft."));
         } else {
@@ -2413,9 +2416,9 @@ impl App {
             // Right-click a room for its menu.
             MouseEventKind::Down(MouseButton::Right) => {
                 match hit_at(&self.hits) {
-                    Some(HitAction::OpenRoom(room_id)) => {
+                    Some(HitAction::OpenRoom(room)) => {
                         self.overlays.open(dialogs::RoomMenu {
-                            room_id,
+                            room,
                             x: position.x,
                             y: position.y,
                             cursor: 0,
@@ -2436,7 +2439,7 @@ impl App {
 
     pub fn on_hit(&mut self, action: HitAction, commands: &mut Vec<Command>) {
         match action {
-            HitAction::OpenRoom(room_id) => self.open(room_id, commands),
+            HitAction::OpenRoom(room) => self.open(room, commands),
             HitAction::FocusComposer => self.focus = Focus::Composer,
             HitAction::FocusTimeline => self.focus = Focus::Timeline,
             HitAction::OpenThread(event_id) => self.enter_thread(event_id, commands),
@@ -2533,7 +2536,7 @@ impl App {
                 crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
                 commands,
             ),
-            HitAction::ForwardTo(room_id) => self.forward_to(room_id, commands),
+            HitAction::ForwardTo(room) => self.forward_to(room, commands),
             HitAction::Setting(setting) => {
                 if let Some(settings) = self.overlays.get_mut::<SettingsDialog>() {
                     settings.cursor = setting.index();
@@ -2542,9 +2545,7 @@ impl App {
             }
             HitAction::OpenSearch => self.open_search(""),
             HitAction::SearchScope(all_chats) => self.set_search_scope(all_chats),
-            HitAction::SearchHit { room_id, event_id } => {
-                self.open_hit(room_id, event_id, commands)
-            }
+            HitAction::SearchHit { room, event_id } => self.open_hit(room, event_id, commands),
             HitAction::CloseDialogs => self.overlays.click_outside(),
             HitAction::React { event_id, key } => commands.push(Command::React { event_id, key }),
             HitAction::AskEndPoll(event_id) => {
@@ -2752,7 +2753,7 @@ mod tests {
         let mut app = app();
         app.on_event(key(KeyCode::Enter));
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![
                 message("$1", "first", false),
                 message("$2", "mine", true),
@@ -2858,7 +2859,7 @@ mod tests {
         app.on_event(key(KeyCode::Char('a')));
         assert_eq!(row_names(&app), ["ROOMS", "Standup", "PEOPLE", "Boss"]);
         // The cursor moved along to a room that is listed.
-        assert_eq!(app.cursor.room(), Some("work/!a"));
+        assert_eq!(app.cursor.room().map(RoomKey::as_str), Some("work/!a"));
         assert_eq!(app.active_account(), 1);
         app.on_event(Event::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)));
         assert_eq!(app.state.account_filter, None);
@@ -3126,8 +3127,8 @@ mod tests {
         });
         items.push(message("$new1", "first new", false));
         items.push(message("$new2", "second new", false));
-        let room_id = app.state.open_room.clone().unwrap();
-        app.tell(Update::Timeline { room_id, items });
+        let room = app.state.open_room.clone().unwrap();
+        app.tell(Update::Timeline { room, items });
         app.focus = Focus::Timeline;
         app.on_event(key(KeyCode::Char('u')));
         assert_eq!(app.selected.as_deref(), Some("$new1"));
@@ -3210,7 +3211,10 @@ mod tests {
         let mut commands = Vec::new();
         app.open("!party".into(), &mut commands);
         assert!(commands.is_empty(), "{commands:?}");
-        assert_eq!(app.state.open_room.as_deref(), Some("!a"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         assert!(
             app.notice
                 .as_deref()
@@ -3221,7 +3225,10 @@ mod tests {
             matches!(&commands[..], [Command::Open { .. }, ..]),
             "{commands:?}"
         );
-        assert_eq!(app.state.open_room.as_deref(), Some("!party"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!party")
+        );
     }
 
     #[test]
@@ -3260,7 +3267,7 @@ mod tests {
         );
         // Nothing was asked that one Enter would answer: the first asks.
         app.focus = Focus::Sidebar;
-        assert_eq!(app.cursor.room(), Some("!party"));
+        assert_eq!(app.cursor.room().map(RoomKey::as_str), Some("!party"));
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
         assert_eq!(app.state.open_room, None);
         let commands = app.on_event(key(KeyCode::Enter));
@@ -3295,9 +3302,12 @@ mod tests {
         app.on_event(key(KeyCode::Down));
         assert!(app.state.invitation_asked().is_none());
         app.on_event(key(KeyCode::Up));
-        assert_eq!(app.cursor.room(), Some("!party"));
+        assert_eq!(app.cursor.room().map(RoomKey::as_str), Some("!party"));
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
-        assert_eq!(app.state.open_room.as_deref(), Some("!a"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         // Enter right again joins.
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
@@ -3316,7 +3326,7 @@ mod tests {
             seen.push(app.state.open_room.clone().unwrap_or_default());
         }
         assert!(seen.iter().all(|room| room != "!party"), "{seen:?}");
-        assert!(seen.contains(&"!b".to_owned()), "{seen:?}");
+        assert!(seen.contains(&RoomKey::from("!b")), "{seen:?}");
         assert!(app.state.invitation_asked().is_none());
     }
 
@@ -3325,7 +3335,10 @@ mod tests {
         let mut app = chat();
         type_text(&mut app, "still writing here");
         app.tell(Update::GoTo("!b".into()));
-        assert_eq!(app.state.open_room.as_deref(), Some("!a"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         assert!(
             app.notice
                 .as_deref()
@@ -3334,7 +3347,10 @@ mod tests {
         // With nothing being written it opens.
         app.composer.clear();
         app.tell(Update::GoTo("!b".into()));
-        assert_eq!(app.state.open_room.as_deref(), Some("!b"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!b")
+        );
     }
 
     #[test]
@@ -3346,9 +3362,12 @@ mod tests {
         let mut rooms = app.state.rooms.clone();
         rooms.push(room("!new", "Book Club", false));
         app.tell(Update::Rooms(rooms.clone()));
-        assert_eq!(app.state.open_room.as_deref(), Some("!a"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         assert_eq!(app.composer.text(), "still writing here");
-        assert_eq!(app.cursor.room(), Some("!new"));
+        assert_eq!(app.cursor.room().map(RoomKey::as_str), Some("!new"));
         assert_eq!(
             app.notice.as_deref(),
             Some("Book Club is there: marked in the list.")
@@ -3363,7 +3382,10 @@ mod tests {
         assert_eq!(app.composer.text(), "/the");
         app.composer.clear();
         app.tell(Update::Rooms(rooms));
-        assert_eq!(app.state.open_room.as_deref(), Some("!new"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!new")
+        );
     }
 
     #[test]
@@ -3511,7 +3533,7 @@ mod tests {
                 .any(|offer| offer.action == BarAction::Thread)
         );
         app.overlays.open(RoomMenu {
-            room_id: "!a".into(),
+            room: "!a".into(),
             ..RoomMenu::default()
         });
         let rows = app.room_menu_rows();
@@ -3567,8 +3589,8 @@ mod tests {
         type_text(&mut app, "dev");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
-            matches!(&commands[..], [Command::Forward { event_id, room_id }]
-                if *event_id == selected && room_id == "!c"),
+            matches!(&commands[..], [Command::Forward { event_id, to }]
+                if *event_id == selected && *to == "!c"),
             "{commands:?}"
         );
         assert!(!app.overlays.is_open::<Forward>());
@@ -3589,7 +3611,7 @@ mod tests {
         assert_eq!(app.forward_cursor(), Some(0));
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
-            matches!(&commands[..], [Command::Forward { room_id, .. }] if *room_id == on),
+            matches!(&commands[..], [Command::Forward { to, .. }] if *to == on),
             "{commands:?}"
         );
         // The room chosen went: Enter forwards to no other in its row.
@@ -3640,33 +3662,33 @@ mod tests {
     #[test]
     fn link_previews_are_asked_for_once_and_only_when_switched_on() {
         let mut app = chat();
-        let room_id = app.state.open_room.clone().unwrap();
+        let key = app.state.open_room.clone().unwrap();
         let items = vec![message(
             "$l",
             "look: https://example.org/a and https://b.example",
             false,
         )];
         app.tell(Update::Timeline {
-            room_id: room_id.clone(),
+            room: key.clone(),
             items: items.clone(),
         });
         assert!(app.take_commands().is_empty());
 
         app.state.prefs.link_previews = true;
         app.tell(Update::Timeline {
-            room_id: room_id.clone(),
+            room: key.clone(),
             items: items.clone(),
         });
         let asked = app.take_commands();
         assert!(
             matches!(
                 &asked[..],
-                [Command::PreviewLink { room_id: room, url }]
-                    if url == "https://example.org/a" && *room == room_id
+                [Command::PreviewLink { room, url }]
+                    if url == "https://example.org/a" && *room == key
             ),
             "{asked:?}"
         );
-        app.tell(Update::Timeline { room_id, items });
+        app.tell(Update::Timeline { room: key, items });
         assert!(app.take_commands().is_empty());
     }
 
@@ -3811,7 +3833,7 @@ mod tests {
         // folded rooms), up from one the room above it.
         app.on_event(key(KeyCode::Down));
         assert_eq!(app.cursor.header().map(str::to_owned), None);
-        assert_eq!(app.cursor.room(), Some("!b"));
+        assert_eq!(app.cursor.room().map(RoomKey::as_str), Some("!b"));
         // From a room, K is its own section's header.
         press(&mut app, 'K');
         assert_eq!(app.cursor.header().map(str::to_owned), Some(people.clone()));
@@ -3819,7 +3841,7 @@ mod tests {
         press(&mut app, 'z');
         press(&mut app, 'J');
         app.on_event(key(KeyCode::Up));
-        assert_eq!(app.cursor.room(), Some("!c"));
+        assert_eq!(app.cursor.room().map(RoomKey::as_str), Some("!c"));
 
         // Opening a room takes the cursor to it.
         press(&mut app, 'K');
@@ -3853,10 +3875,10 @@ mod tests {
         // down from there is the first room listed.
         assert!(app.cursor.on_header());
         app.on_event(key(KeyCode::Down));
-        assert_eq!(app.cursor.room(), Some(app.state.rooms[1].id.as_str()));
+        assert_eq!(app.cursor.room(), Some(&app.state.rooms[1].id));
         // Moving skips the folded rooms.
         app.on_event(key(KeyCode::Up));
-        assert_eq!(app.cursor.room(), Some(app.state.rooms[1].id.as_str()));
+        assert_eq!(app.cursor.room(), Some(&app.state.rooms[1].id));
 
         // A filter finds rooms in folded sections too.
         let name = app.state.rooms[0].name.clone();
@@ -3886,7 +3908,7 @@ mod tests {
             ..Item::default()
         };
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![code],
         });
         // Folded from two lines on, which the drawing finds out.
@@ -4034,7 +4056,7 @@ mod tests {
         app.on_event(key(KeyCode::Down)); // cursor on Dev Chat
         let commands = app.on_event(key(KeyCode::Char('p')));
         assert!(
-            matches!(&commands[..], [Command::SetFavourite { room_id, value: true }] if room_id == "!c")
+            matches!(&commands[..], [Command::SetFavourite { room, value: true }] if room == "!c")
         );
         assert_eq!(
             app.sidebar_rows(),
@@ -4094,7 +4116,7 @@ mod tests {
         app.on_event(key(KeyCode::Down));
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
-            matches!(&commands[..], [Command::SetFavourite { room_id, value: true }] if room_id == "!b")
+            matches!(&commands[..], [Command::SetFavourite { room, value: true }] if *room == "!b")
         );
         assert!(!app.overlays.is_open::<RoomMenu>());
 
@@ -4107,7 +4129,7 @@ mod tests {
         assert_eq!(
             app.overlays
                 .get::<SectionPicker>()
-                .map(|picker| picker.room_id.as_str()),
+                .map(|picker| picker.room.as_str()),
             Some("!b")
         );
     }
@@ -4142,7 +4164,10 @@ mod tests {
         app.on_event(key(KeyCode::Down));
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(&commands[..], [Command::Open(id)] if id == "!c"));
-        assert_eq!(app.state.open_room.as_deref(), Some("!c"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!c")
+        );
         assert_eq!(app.focus, Focus::Composer);
     }
 
@@ -4424,7 +4449,7 @@ mod tests {
 
     fn with_members(mut app: App) -> App {
         app.tell(Update::Members {
-            room_id: "!a".into(),
+            room: "!a".into(),
             members: vec![
                 Member {
                     user_id: "@amy:x".into(),
@@ -4638,7 +4663,7 @@ mod tests {
         type_text(&mut app, "/paste");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
-            matches!(&commands[..], [Command::PasteImage { into }] if *into == Conversation::new("!a", None))
+            matches!(&commands[..], [Command::PasteImage { into }] if *into == Conversation::new(RoomKey::from("!a"), None))
         );
     }
 
@@ -4801,9 +4826,9 @@ mod tests {
         // The state is saved while the edit goes on (any time): the
         // draft is what was set aside, and it stays set aside.
         let (_, drafts) = app.session_state();
-        assert_eq!(drafts.get("!a", None), Some("yes @Amy "));
+        assert_eq!(drafts.get(&RoomKey::from("!a"), None), Some("yes @Amy "));
         let (_, drafts) = app.session_state();
-        assert_eq!(drafts.get("!a", None), Some("yes @Amy "));
+        assert_eq!(drafts.get(&RoomKey::from("!a"), None), Some("yes @Amy "));
         app.composer.set("mine, corrected");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
@@ -4910,8 +4935,11 @@ mod tests {
         app.enter_thread("$1".into(), &mut Vec::new());
         assert_eq!(app.composer.text(), "to the thread");
         let (_, drafts) = app.session_state();
-        assert_eq!(drafts.get("!a", Some("$1")), Some("to the thread"));
-        assert_eq!(drafts.get("!a", None), Some("to the room"));
+        assert_eq!(
+            drafts.get(&RoomKey::from("!a"), Some("$1")),
+            Some("to the thread")
+        );
+        assert_eq!(drafts.get(&RoomKey::from("!a"), None), Some("to the room"));
         let mut next = app_with_draft();
         next.restore_session(None, drafts);
         next.open("!a".into(), &mut Vec::new());
@@ -4920,7 +4948,7 @@ mod tests {
         // A recovery key is no draft, in a thread either.
         next.composer.set("/recover EsTc");
         let (_, drafts) = next.session_state();
-        assert_eq!(drafts.get("!a", Some("$1")), None);
+        assert_eq!(drafts.get(&RoomKey::from("!a"), Some("$1")), None);
 
         // A thread that does not open: the room's draft is back, with
         // what was typed for the thread after it.
@@ -4929,12 +4957,12 @@ mod tests {
         app.enter_thread("$1".into(), &mut Vec::new());
         type_text(&mut app, "for the thread");
         app.tell(Update::ThreadFailed {
-            room_id: "!a".into(),
+            room: "!a".into(),
             root: "$1".into(),
         });
         assert_eq!(app.composer.text(), "to the room\nfor the thread");
         let (_, drafts) = app.session_state();
-        assert_eq!(drafts.get("!a", Some("$1")), None);
+        assert_eq!(drafts.get(&RoomKey::from("!a"), Some("$1")), None);
     }
 
     #[test]
@@ -4955,7 +4983,7 @@ mod tests {
                 | [Command::PasteImage { into }, ..]
                 | [Command::CreatePoll { into, .. }, ..]
                 | [Command::Send { into, .. }, ..] => {
-                    *into == Conversation::new("!a", Some("$1".into()))
+                    *into == Conversation::new(RoomKey::from("!a"), Some("$1".into()))
                 }
                 _ => false,
             };
@@ -4965,11 +4993,11 @@ mod tests {
         // account refuses what was written for the thread. The text is
         // back in the box.
         app.tell(Update::ThreadFailed {
-            room_id: "!a".into(),
+            room: "!a".into(),
             root: "$1".into(),
         });
         let refused = || Update::NotSent {
-            into: Conversation::new("!a", Some("$1".into())),
+            into: Conversation::new("!a".into(), Some("$1".into())),
             text: "hello".into(),
         };
         app.tell(refused());
@@ -4989,7 +5017,10 @@ mod tests {
         app.open("!b".into(), &mut Vec::new());
         app.tell(refused());
         assert_eq!(app.composer.text(), "");
-        assert_eq!(app.state.drafts.get("!a", None), Some("hello"));
+        assert_eq!(
+            app.state.drafts.get(&RoomKey::from("!a"), None),
+            Some("hello")
+        );
     }
 
     #[test]
@@ -5023,7 +5054,10 @@ mod tests {
         type_text(&mut app, "for a");
         app.open("!b".into(), &mut Vec::new());
         assert_eq!(app.composer.text(), "");
-        assert_eq!(app.state.drafts.get("!a", None), Some("for a"));
+        assert_eq!(
+            app.state.drafts.get(&RoomKey::from("!a"), None),
+            Some("for a")
+        );
 
         // A room that has a draft keeps it, with what was typed after it.
         let mut app = app_with_draft();

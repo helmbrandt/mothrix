@@ -10,6 +10,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::App;
+use crate::room_key::RoomKey;
 use crate::{
     features::Features,
     matrix::Command,
@@ -19,7 +20,7 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub struct RoomSettingsDialog {
-    pub room_id: String,
+    pub room: RoomKey,
     settings: RoomSettings,
     /// What its account's server offers (no encryption row in IServ mode).
     features: Features,
@@ -32,9 +33,9 @@ pub struct RoomSettingsDialog {
 }
 
 impl RoomSettingsDialog {
-    pub fn new(room_id: String, settings: RoomSettings, features: Features) -> Self {
+    pub fn new(key: RoomKey, settings: RoomSettings, features: Features) -> Self {
         Self {
-            room_id,
+            room: key,
             rows: settings.rows(features),
             settings,
             features,
@@ -97,7 +98,7 @@ impl RoomSettingsDialog {
         let row = self.row();
         let choice = row.choices.get(self.chosen?)?;
         self.settings
-            .change(&self.room_id, &row.key, &choice.value, self.features)
+            .change(&self.room, &row.key, &choice.value, self.features)
     }
 
     /// What the line under the rows says about the row under the cursor:
@@ -124,9 +125,9 @@ impl RoomSettingsDialog {
 impl App {
     /// The room's settings, over the room info they were asked from: a
     /// dialog over the dialog, the panel's second page in the panel.
-    pub(super) fn open_room_settings(&mut self, room_id: String, settings: RoomSettings) {
-        let features = self.state.room_features(&room_id);
-        let dialog = RoomSettingsDialog::new(room_id, settings, features);
+    pub(super) fn open_room_settings(&mut self, room: RoomKey, settings: RoomSettings) {
+        let features = self.state.room_features(&room);
+        let dialog = RoomSettingsDialog::new(room, settings, features);
         match &mut self.panel {
             Some(panel) if !self.overlays.is_open::<super::RoomInfo>() => {
                 panel.settings = Some(dialog);
@@ -164,7 +165,7 @@ impl App {
             .into_iter()
             .flatten()
         {
-            if dialog.room_id == details.room_id {
+            if dialog.room == details.room {
                 dialog.set_settings(details.settings.clone());
             }
         }
@@ -276,7 +277,7 @@ mod tests {
         let mut commands = Vec::new();
         app.open_room_info("!a".into(), &mut commands);
         app.tell(Update::RoomDetails(RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             members: vec![
                 member("@me:x", "Me", own, false),
                 member("@amy:x", "Amy", 0, false),
@@ -434,7 +435,7 @@ mod tests {
         // New details while it is chosen: still chosen, and back where the
         // room is now, nothing to set.
         let mut details = RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             settings: settings(ADMIN),
             ..RoomDetails::default()
         };

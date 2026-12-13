@@ -10,6 +10,7 @@
 use crate::client_state::ClientState;
 use crate::model::RoomEntry;
 use crate::prefs::SortMode;
+use crate::room_key::RoomKey;
 use crate::sidebar::{Row, Sidebar, Target};
 
 /// What came of moving a room among the rooms of its section
@@ -46,7 +47,7 @@ impl ClientState {
             filter,
             unread_only: self.unread_only,
             account_filter: self.account_filter,
-            open_room: self.open_room.as_deref(),
+            open_room: self.open_room.as_ref(),
         }
     }
 
@@ -109,7 +110,7 @@ impl ClientState {
     /// the mixed list on, and the notice returned says so.
     pub fn put_into_section(
         &mut self,
-        room: &str,
+        room: &RoomKey,
         name: Option<&str>,
     ) -> Result<Option<&'static str>, String> {
         let before = self.section_names();
@@ -128,8 +129,8 @@ impl ClientState {
 
     /// Move a room one place up or down among the rooms drawn beside it
     /// in its section, which has to be one of the user's own.
-    pub fn move_in_section(&mut self, room: &str, down: bool) -> Moved {
-        let Some(entry) = self.rooms.iter().find(|entry| entry.id == room) else {
+    pub fn move_in_section(&mut self, room: &RoomKey, down: bool) -> Moved {
+        let Some(entry) = self.rooms.iter().find(|entry| entry.id == *room) else {
             return Moved::NotListed;
         };
         let sidebar = self.sidebar("");
@@ -199,32 +200,32 @@ impl ClientState {
     /// not listed. Invitations are passed over: opening one asks, and a
     /// second open soon after joins it, so two presses of "next room"
     /// would join a stranger's room. None where no room is listed.
-    pub fn neighbour(&self, filter: &str, by: isize) -> Option<String> {
-        let rooms: Vec<&str> = self
+    pub fn neighbour(&self, filter: &str, by: isize) -> Option<RoomKey> {
+        let rooms: Vec<&RoomKey> = self
             .find_rooms(filter)
             .into_iter()
             .filter(|room| !room.is_invite)
-            .map(|room| room.id.as_str())
+            .map(|room| &room.id)
             .collect();
         if rooms.is_empty() {
             return None;
         }
         let open = self
             .open_room
-            .as_deref()
+            .as_ref()
             .and_then(|open| rooms.iter().position(|room| *room == open));
         let next = match open {
             Some(at) => (at as isize + by).rem_euclid(rooms.len() as isize) as usize,
             None => 0,
         };
-        Some(rooms[next].to_owned())
+        Some(rooms[next].clone())
     }
 
     /// Pin a room or take its pin away, shown at once; the account's
     /// next list says what the server made of it. Returns whether such a
     /// room is listed (and the server is to be told).
-    pub fn set_favourite(&mut self, room: &str, value: bool) -> bool {
-        match self.rooms.iter_mut().find(|entry| entry.id == room) {
+    pub fn set_favourite(&mut self, room: &RoomKey, value: bool) -> bool {
+        match self.rooms.iter_mut().find(|entry| entry.id == *room) {
             Some(entry) => {
                 entry.favourite = value;
                 true
@@ -234,8 +235,8 @@ impl ClientState {
     }
 
     /// The same for low priority.
-    pub fn set_low_priority(&mut self, room: &str, value: bool) -> bool {
-        match self.rooms.iter_mut().find(|entry| entry.id == room) {
+    pub fn set_low_priority(&mut self, room: &RoomKey, value: bool) -> bool {
+        match self.rooms.iter_mut().find(|entry| entry.id == *room) {
             Some(entry) => {
                 entry.low_priority = value;
                 true
@@ -287,7 +288,7 @@ mod tests {
         state
     }
 
-    fn team(state: &ClientState) -> Vec<String> {
+    fn team(state: &ClientState) -> Vec<RoomKey> {
         state.sections.iter().next().unwrap().rooms.clone()
     }
 
@@ -430,25 +431,34 @@ mod tests {
             "{shown:?}"
         );
         assert_eq!(
-            state.room_features("school/!s"),
+            state.room_features(&RoomKey::from("school/!s")),
             crate::features::Features::ISERV
         );
-        assert_eq!(state.room_features("!a"), crate::features::Features::ALL);
+        assert_eq!(
+            state.room_features(&RoomKey::from("!a")),
+            crate::features::Features::ALL
+        );
     }
 
     #[test]
     fn a_section_that_goes_with_its_last_room_takes_its_fold_and_unread_pick_along() {
         let mut state = state();
-        state.put_into_section("!x", Some("Solo")).unwrap();
+        state
+            .put_into_section(&RoomKey::from("!x"), Some("Solo"))
+            .unwrap();
         state.keep_section_unread("Solo", true);
         assert!(state.fold("Solo"));
         // Its only room moves out: it goes, and so does what was kept of it.
-        state.put_into_section("!x", Some("Team")).unwrap();
+        state
+            .put_into_section(&RoomKey::from("!x"), Some("Team"))
+            .unwrap();
         assert!(state.prefs.unread_sections.is_empty());
         assert!(state.folded.is_empty());
         // Team keeps its own.
         assert!(state.fold("Team"));
-        state.put_into_section("!x", Some("Solo")).unwrap();
+        state
+            .put_into_section(&RoomKey::from("!x"), Some("Solo"))
+            .unwrap();
         assert_eq!(state.folded.keys(), ["Team"]);
         // A new section of the old name starts unfolded, out of the
         // unread view.
@@ -488,18 +498,39 @@ mod tests {
             .collect();
         assert_eq!(own, [true, true, true, false]);
 
-        assert_eq!(state.move_in_section("!a", true), Moved::Done);
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!a"), true),
+            Moved::Done
+        );
         assert_eq!(team(&state), ["!b", "!a", "!c"]);
         assert!(state.config_dirty);
-        assert_eq!(state.move_in_section("!b", false), Moved::Stays);
-        assert_eq!(state.move_in_section("!c", true), Moved::Stays);
-        assert_eq!(state.move_in_section("!c", false), Moved::Done);
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!b"), false),
+            Moved::Stays
+        );
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!c"), true),
+            Moved::Stays
+        );
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!c"), false),
+            Moved::Done
+        );
         assert_eq!(team(&state), ["!b", "!c", "!a"]);
 
-        assert_eq!(state.move_in_section("!x", true), Moved::NotOwn);
-        assert_eq!(state.move_in_section("!gone", true), Moved::NotListed);
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!x"), true),
+            Moved::NotOwn
+        );
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!gone"), true),
+            Moved::NotListed
+        );
         state.unread_only = true;
-        assert_eq!(state.move_in_section("!a", false), Moved::UnreadView);
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!a"), false),
+            Moved::UnreadView
+        );
         assert_eq!(team(&state), ["!b", "!c", "!a"]);
     }
 
@@ -507,10 +538,16 @@ mod tests {
     fn the_first_move_only_turns_the_own_order_on() {
         let mut state = state();
         state.prefs.sort = SortMode::Recent;
-        assert_eq!(state.move_in_section("!a", true), Moved::OrderTurnedOn);
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!a"), true),
+            Moved::OrderTurnedOn
+        );
         assert_eq!(state.prefs.sort, SortMode::Own);
         assert_eq!(team(&state), ["!a", "!b", "!c"]);
-        assert_eq!(state.move_in_section("!a", true), Moved::Done);
+        assert_eq!(
+            state.move_in_section(&RoomKey::from("!a"), true),
+            Moved::Done
+        );
     }
 
     #[test]
@@ -519,13 +556,22 @@ mod tests {
         state.prefs.mixed_list = false;
         // Taking a room out of its section, or a name that is none,
         // leaves the list as it is.
-        assert_eq!(state.put_into_section("!a", None), Ok(None));
-        assert!(state.put_into_section("!a", Some("a/b/c")).is_err());
+        assert_eq!(state.put_into_section(&RoomKey::from("!a"), None), Ok(None));
+        assert!(
+            state
+                .put_into_section(&RoomKey::from("!a"), Some("a/b/c"))
+                .is_err()
+        );
         assert!(!state.prefs.mixed_list);
-        let notice = state.put_into_section("!x", Some("Team")).unwrap();
+        let notice = state
+            .put_into_section(&RoomKey::from("!x"), Some("Team"))
+            .unwrap();
         assert!(notice.is_some_and(|notice| notice.contains("mixed list")));
         assert!(state.prefs.mixed_list);
-        assert_eq!(state.put_into_section("!a", Some("Team")), Ok(None));
+        assert_eq!(
+            state.put_into_section(&RoomKey::from("!a"), Some("Team")),
+            Ok(None)
+        );
     }
 
     #[test]
@@ -541,11 +587,11 @@ mod tests {
     #[test]
     fn a_pin_shows_at_once() {
         let mut state = state();
-        assert!(state.set_favourite("!a", true));
+        assert!(state.set_favourite(&RoomKey::from("!a"), true));
         assert!(state.rooms[0].favourite);
-        assert!(state.set_low_priority("!a", true));
+        assert!(state.set_low_priority(&RoomKey::from("!a"), true));
         assert!(state.rooms[0].low_priority);
-        assert!(!state.set_favourite("!gone", true));
+        assert!(!state.set_favourite(&RoomKey::from("!gone"), true));
     }
 
     #[test]
@@ -568,7 +614,7 @@ mod tests {
         invited.is_space = true;
         invited.is_invite = true;
         state.rooms.extend([space, invited]);
-        let found = |state: &ClientState, query: &str| -> Vec<String> {
+        let found = |state: &ClientState, query: &str| -> Vec<RoomKey> {
             state
                 .find_rooms(query)
                 .into_iter()
@@ -604,21 +650,42 @@ mod tests {
         // Listed: Team (!a, !b, !c), then !x, which is an invitation.
         state.rooms[3].is_invite = true;
         // Nothing open: the first.
-        assert_eq!(state.neighbour("", 1).as_deref(), Some("!a"));
+        assert_eq!(
+            state.neighbour("", 1).as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         state.open_room = Some("!b".into());
-        assert_eq!(state.neighbour("", 1).as_deref(), Some("!c"));
-        assert_eq!(state.neighbour("", -1).as_deref(), Some("!a"));
+        assert_eq!(
+            state.neighbour("", 1).as_ref().map(RoomKey::as_str),
+            Some("!c")
+        );
+        assert_eq!(
+            state.neighbour("", -1).as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         // Past the end: round to the first, never onto the invitation.
         state.open_room = Some("!c".into());
-        assert_eq!(state.neighbour("", 1).as_deref(), Some("!a"));
+        assert_eq!(
+            state.neighbour("", 1).as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         state.open_room = Some("!a".into());
-        assert_eq!(state.neighbour("", -1).as_deref(), Some("!c"));
+        assert_eq!(
+            state.neighbour("", -1).as_ref().map(RoomKey::as_str),
+            Some("!c")
+        );
         // The invitation open (asked about): the first room.
         state.open_room = Some("!x".into());
-        assert_eq!(state.neighbour("", 1).as_deref(), Some("!a"));
+        assert_eq!(
+            state.neighbour("", 1).as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         // Among what the filter leaves.
         state.open_room = Some("!a".into());
-        assert_eq!(state.neighbour("c", 1).as_deref(), Some("!c"));
+        assert_eq!(
+            state.neighbour("c", 1).as_ref().map(RoomKey::as_str),
+            Some("!c")
+        );
         // Only invitations: none.
         for room in &mut state.rooms {
             room.is_invite = true;

@@ -23,6 +23,7 @@ use mothrix_core::{
     config::Config,
     folders,
     matrix::{self, Command, account::Paths},
+    room_key::RoomKey,
 };
 use tokio::sync::mpsc;
 use view::{Action, Effect, View};
@@ -277,7 +278,8 @@ impl Mothrix {
 
     /// A notification about this room (its key) was tapped.
     pub fn open_from_notification(&self, room: String) {
-        self.requests.ask(Request::Clicked(room));
+        self.requests
+            .ask(Request::Clicked(RoomKey::from(room.as_str())));
     }
 }
 
@@ -318,7 +320,7 @@ impl NotificationContent {
                 shown(&found.sender)
             },
             body: shown(&found.body),
-            room: format!("{}{room_id}", accounts::prefix_for(profile)),
+            room: RoomKey::of(&accounts::prefix_for(profile), room_id).to_string(),
             thread_root: found.thread_root,
             noisy: found.noisy,
             invitation: found.invitation,
@@ -378,6 +380,7 @@ pub fn respond(
     text: Option<String>,
     thread: Option<String>,
 ) -> Result<(), MothrixError> {
+    let room = RoomKey::from(room.as_str());
     // The app is running in this process (in the background, say): its
     // accounts answer. A client of our own on their store would encrypt
     // with keys the running one has moved on from.
@@ -410,7 +413,7 @@ pub fn respond(
 /// Have the app's running accounts do a notification's action. `None`:
 /// no app is running in this process (or it went before it answered).
 fn through_the_app(
-    room: &str,
+    room: &RoomKey,
     text: &Option<String>,
     thread: &Option<String>,
 ) -> Option<anyhow::Result<()>> {
@@ -418,7 +421,7 @@ fn through_the_app(
     let (done, answer) = tokio::sync::oneshot::channel();
     running
         .send(Request::Respond {
-            room: room.to_owned(),
+            room: room.clone(),
             text: text.clone(),
             thread: thread.clone(),
             done,
@@ -473,6 +476,7 @@ pub fn share(
     files: Vec<String>,
 ) -> Result<(), MothrixError> {
     let _alone = one_client();
+    let room = RoomKey::from(room.as_str());
     let runtime = start(Path::new(&folder), "share")?;
     let done: anyhow::Result<()> = runtime.block_on(within(SHARING, async {
         let (profile, room_id) =
@@ -567,7 +571,7 @@ enum Request {
     /// `done` hears once they all have.
     Pause(std::sync::mpsc::Sender<()>),
     /// A notification about this room was tapped.
-    Clicked(String),
+    Clicked(RoomKey),
     /// News from a sign-in under way.
     SignIn(mothrix_core::accounts::SignInEvent),
     /// An account that did not start was removed from the phone, or
@@ -589,7 +593,7 @@ enum Request {
     /// A notification's action in a room (its key), while the app runs;
     /// `done` hears how it went.
     Respond {
-        room: String,
+        room: RoomKey,
         text: Option<String>,
         /// The thread the message answered is in, if any.
         thread: Option<String>,

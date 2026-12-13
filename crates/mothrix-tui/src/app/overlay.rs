@@ -372,7 +372,10 @@ mod tests {
             KeyCode::Enter,
             KeyModifiers::NONE,
         )));
-        assert_eq!(app.state.open_room.as_deref(), Some("!a"));
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         app
     }
 
@@ -390,7 +393,7 @@ mod tests {
             }
             .into(),
             RoomInfo {
-                room_id: "!a".into(),
+                room: "!a".into(),
                 details: None,
                 cursor: 0,
                 mode: InfoMode::List,
@@ -405,7 +408,7 @@ mod tests {
             RecoveryKey("EsTc abcd".into()).into(),
             ResetPrompt::default().into(),
             RoomMenu {
-                room_id: "!a".into(),
+                room: "!a".into(),
                 x: 5,
                 y: 3,
                 cursor: 0,
@@ -413,7 +416,7 @@ mod tests {
             .into(),
             SectionManager::default().into(),
             SectionPicker {
-                room_id: "!a".into(),
+                room: "!a".into(),
                 cursor: 0,
                 on: None,
                 naming: Some(Input::default()),
@@ -567,7 +570,7 @@ mod tests {
     fn a_room_menu_closes_when_its_room_goes_away() {
         let mut app = app();
         app.overlays.open(RoomMenu {
-            room_id: "!a".into(),
+            room: "!a".into(),
             ..RoomMenu::default()
         });
         app.tell(Update::Rooms(Vec::new()));

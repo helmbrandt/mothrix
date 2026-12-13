@@ -18,11 +18,13 @@
 
 use std::collections::HashMap;
 
+use crate::room_key::RoomKey;
+
 use base64::Engine;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 /// Where clicks on toasts send the key of their room.
-pub type Clicks = tokio::sync::mpsc::UnboundedSender<String>;
+pub type Clicks = tokio::sync::mpsc::UnboundedSender<RoomKey>;
 
 /// Shows notifications and remembers which room each kitty one is about.
 pub struct Notifier {
@@ -31,8 +33,8 @@ pub struct Notifier {
     /// kitty has the moth already (it keeps it while it runs).
     icon_sent: bool,
     next_id: u32,
-    /// Notifications on screen, by id: the room key each is about.
-    shown: HashMap<u32, String>,
+    /// Notifications on screen, by id: the room each is about.
+    shown: HashMap<u32, RoomKey>,
 }
 
 impl Notifier {
@@ -56,14 +58,14 @@ impl Notifier {
     /// Tell about new messages in `room` (a key), called `title`: `body`
     /// is what it says of them. Returns escape sequences for the
     /// terminal, where it shows the notification.
-    pub fn show(&mut self, room: &str, title: &str, body: &str) -> Option<String> {
+    pub fn show(&mut self, room: &RoomKey, title: &str, body: &str) -> Option<String> {
         if !self.kitty {
             spawn_desktop_notification(room, title, body, &self.clicks);
             return None;
         }
         let id = self.next_id;
         self.next_id += 1;
-        self.shown.insert(id, room.to_owned());
+        self.shown.insert(id, room.clone());
         let mut out = String::new();
         if !self.icon_sent {
             self.icon_sent = true;
@@ -74,12 +76,12 @@ impl Notifier {
     }
 
     /// The room a click on notification `id` is about.
-    pub fn clicked(&mut self, id: u32) -> Option<String> {
+    pub fn clicked(&mut self, id: u32) -> Option<RoomKey> {
         self.shown.remove(&id)
     }
 
     /// The room was opened: take its notifications off the screen.
-    pub fn opened(&mut self, room: &str) -> Option<String> {
+    pub fn opened(&mut self, room: &RoomKey) -> Option<String> {
         let ids: Vec<u32> = self
             .shown
             .iter()
@@ -154,8 +156,8 @@ fn icon_file() -> Option<std::path::PathBuf> {
 /// A toast on Windows: a click opens `room` and brings the terminal to
 /// the front.
 #[cfg(windows)]
-fn spawn_desktop_notification(room: &str, title: &str, body: &str, clicks: &Clicks) {
-    let (room, title, clicks) = (room.to_owned(), title.to_owned(), clicks.clone());
+fn spawn_desktop_notification(room: &RoomKey, title: &str, body: &str, clicks: &Clicks) {
+    let (room, title, clicks) = (room.clone(), title.to_owned(), clicks.clone());
     let body = body.to_owned();
     std::thread::spawn(move || {
         mothrix_core::toast::show(&title, &body, move || {
@@ -239,7 +241,7 @@ fn notify_send(title: &str, body: &str) -> std::process::Command {
 /// `notify-send` or `osascript`. Best effort: without them, or over SSH,
 /// this does nothing; a click does nothing special.
 #[cfg(not(windows))]
-fn spawn_desktop_notification(_room: &str, title: &str, body: &str, _clicks: &Clicks) {
+fn spawn_desktop_notification(_room: &RoomKey, title: &str, body: &str, _clicks: &Clicks) {
     let mut command = if cfg!(target_os = "macos") {
         osascript(title, body)
     } else {
@@ -455,7 +457,7 @@ mod tests {
     fn notifications_carry_the_room_and_close_when_it_is_opened() {
         let mut notifier = Notifier::with_kitty(true, tokio::sync::mpsc::unbounded_channel().0);
         let sequence = notifier
-            .show("work/!a", "Stand;up\x1b", "Amy: at;9\x1b")
+            .show(&RoomKey::from("work/!a"), "Stand;up\x1b", "Amy: at;9\x1b")
             .unwrap();
         // Title and text travel in base64: no stray terminator or
         // separator.
@@ -466,16 +468,21 @@ mod tests {
         assert_eq!(sequence.matches("\x1b\\").count(), pieces + 2);
 
         // The moth went with the first; the next only names it.
-        let second = notifier.show("!b", "Lunch", "New message").unwrap();
+        let second = notifier
+            .show(&RoomKey::from("!b"), "Lunch", "New message")
+            .unwrap();
         assert!(!second.contains("p=icon"));
         assert!(second.contains(&format!("g={ICON_KEY}:")));
-        assert_eq!(notifier.clicked(2).as_deref(), Some("!b"));
+        assert_eq!(
+            notifier.clicked(2).as_ref().map(RoomKey::as_str),
+            Some("!b")
+        );
         assert_eq!(notifier.clicked(2), None);
         assert_eq!(
-            notifier.opened("work/!a").as_deref(),
+            notifier.opened(&RoomKey::from("work/!a")).as_deref(),
             Some("\x1b]99;i=1:p=close;\x1b\\")
         );
-        assert_eq!(notifier.opened("work/!a"), None);
+        assert_eq!(notifier.opened(&RoomKey::from("work/!a")), None);
     }
 
     #[test]

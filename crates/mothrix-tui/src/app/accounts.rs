@@ -368,6 +368,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::accounts::FrontEnd as _;
+    use crate::room_key::RoomKey;
     use crossterm::event::Event;
 
     use super::*;
@@ -418,8 +419,12 @@ mod tests {
         app.on_event(key(KeyCode::Char('i')));
         assert!(app.state.accounts[1].iserv && !app.state.accounts[0].iserv);
         assert!(app.state.config_dirty);
-        assert!(!app.state.room_features("work/!b").encryption);
-        assert!(app.state.room_features("!a").encryption);
+        assert!(
+            !app.state
+                .room_features(&RoomKey::from("work/!b"))
+                .encryption
+        );
+        assert!(app.state.room_features(&RoomKey::from("!a")).encryption);
         app.on_event(key(KeyCode::Char('i')));
         assert!(!app.state.accounts[1].iserv);
     }

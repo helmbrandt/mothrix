@@ -310,7 +310,7 @@ mod tests {
             ..Item::default()
         };
         app.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![message("$1", "first"), message("$2", "second")],
         });
         app

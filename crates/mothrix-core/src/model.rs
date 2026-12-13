@@ -3,12 +3,15 @@
 //! Plain data the UI renders. Nothing in here knows about matrix-sdk, which
 //! keeps the UI testable without a homeserver.
 
+use crate::room_key::RoomKey;
+
+/// A room as a room list shows it. Named by its key in a front end (and
+/// the client state), by its id (`RoomEntry<String>`) in the backend,
+/// until `Accounts::deliver` makes it a key ([`RoomEntry::map_room`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub struct RoomEntry {
-    /// The room id from the backend; in the client state, the room key
-    /// made from it (`profile/` in front for every profile but
-    /// `default`, see `accounts`).
-    pub id: String,
+pub struct RoomEntry<R = RoomKey> {
+    /// Its key, or its id in the backend.
+    pub id: R,
     /// Index of the account the room belongs to.
     pub account: usize,
     pub name: String,
@@ -42,7 +45,47 @@ pub struct RoomEntry {
     pub avatar: Option<String>,
 }
 
-impl RoomEntry {
+impl<R> RoomEntry<R> {
+    /// The same room, named another way: its id made its key.
+    pub fn map_room<S>(self, f: impl FnOnce(R) -> S) -> RoomEntry<S> {
+        let RoomEntry {
+            id,
+            account,
+            name,
+            topic,
+            is_dm,
+            is_space,
+            space,
+            is_invite,
+            notify,
+            favourite,
+            low_priority,
+            unread,
+            mentions,
+            marked_unread,
+            latest,
+            avatar,
+        } = self;
+        RoomEntry {
+            id: f(id),
+            account,
+            name,
+            topic,
+            is_dm,
+            is_space,
+            space,
+            is_invite,
+            notify,
+            favourite,
+            low_priority,
+            unread,
+            mentions,
+            marked_unread,
+            latest,
+            avatar,
+        }
+    }
+
     /// Its newest message in one line with who wrote it, as every front
     /// end says it outside the conversation: "You: …" for one's own,
     /// "Amy: …" for somebody else's, the words alone in a direct chat
@@ -107,20 +150,25 @@ impl Notify {
 
 /// A conversation something is written into: a room and the thread in
 /// it (its first message; none for the room's own conversation). The
-/// room is its key in a front end, and its id once
-/// `accounts::Accounts::send` routed a command that names it
-/// (`matrix::Command::room_id_mut`).
+/// room is its key in a front end, and its id (`Conversation<String>`)
+/// once `accounts::Accounts::send` routed a command that names it
+/// (`matrix::Command::map_room`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Conversation {
-    pub room: String,
+pub struct Conversation<R = RoomKey> {
+    pub room: R,
     pub thread: Option<String>,
 }
 
-impl Conversation {
-    pub fn new(room: impl Into<String>, thread: Option<String>) -> Self {
-        Self {
-            room: room.into(),
-            thread,
+impl<R> Conversation<R> {
+    pub fn new(room: R, thread: Option<String>) -> Self {
+        Self { room, thread }
+    }
+
+    /// The same conversation, its room named another way.
+    pub fn map_room<S>(self, f: impl FnOnce(R) -> S) -> Conversation<S> {
+        Conversation {
+            room: f(self.room),
+            thread: self.thread,
         }
     }
 }
@@ -171,9 +219,11 @@ impl Role {
 }
 
 /// What the room info dialog shows, and what we may do in the room.
+/// Its room is named by its key in a front end, by its id in the backend.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub struct RoomDetails {
-    pub room_id: String,
+pub struct RoomDetails<R = RoomKey> {
+    #[serde(rename = "room_id")]
+    pub room: R,
     pub name: String,
     pub topic: String,
     /// The room's public address, like `#lunch:example.org`; may be empty.
@@ -188,6 +238,42 @@ pub struct RoomDetails {
     pub can_set_avatar: bool,
     /// Who may join, who reads the history, the permissions.
     pub settings: crate::room_settings::RoomSettings,
+}
+
+impl<R> RoomDetails<R> {
+    /// The same details, the room named another way.
+    pub fn map_room<S>(self, f: impl FnOnce(R) -> S) -> RoomDetails<S> {
+        let RoomDetails {
+            room,
+            name,
+            topic,
+            alias,
+            encrypted,
+            members,
+            can_invite,
+            can_kick,
+            can_ban,
+            can_rename,
+            can_set_topic,
+            can_set_avatar,
+            settings,
+        } = self;
+        RoomDetails {
+            room: f(room),
+            name,
+            topic,
+            alias,
+            encrypted,
+            members,
+            can_invite,
+            can_kick,
+            can_ban,
+            can_rename,
+            can_set_topic,
+            can_set_avatar,
+            settings,
+        }
+    }
 }
 
 /// One version of an edited message: the first as it was sent, then each
@@ -375,19 +461,22 @@ pub struct GrammarMatch {
     pub spelling: bool,
 }
 
-/// A sidebar section the user made, holding rooms of their choice.
+/// A sidebar section the user made, holding rooms of their choice: by
+/// their keys in the front ends and the config, by their ids
+/// (`Section<String>`) in what one account stores ([`crate::sections`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Section {
+pub struct Section<R = RoomKey> {
     pub name: String,
-    /// Room ids.
-    #[serde(default)]
-    pub rooms: Vec<String>,
+    #[serde(default = "Vec::new")]
+    pub rooms: Vec<R>,
 }
 
-/// A message found by search.
+/// A message found by search; its room named by its key in a front end,
+/// by its id in the backend.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub struct SearchHit {
-    pub room_id: String,
+pub struct SearchHit<R = RoomKey> {
+    #[serde(rename = "room_id")]
+    pub room: R,
     pub room_name: String,
     pub event_id: String,
     /// Display name of the sender.
@@ -396,13 +485,35 @@ pub struct SearchHit {
     pub text: String,
 }
 
+impl<R> SearchHit<R> {
+    /// The same hit, its room named another way.
+    pub fn map_room<S>(self, f: impl FnOnce(R) -> S) -> SearchHit<S> {
+        let SearchHit {
+            room,
+            room_name,
+            event_id,
+            sender,
+            ts_ms,
+            text,
+        } = self;
+        SearchHit {
+            room: f(room),
+            room_name,
+            event_id,
+            sender,
+            ts_ms,
+            text,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Latest, Notify, RoomEntry};
 
     #[test]
     fn the_newest_message_says_who_wrote_it_but_in_a_direct_chat() {
-        let room = |own, is_dm| RoomEntry {
+        let room = |own, is_dm| RoomEntry::<String> {
             is_dm,
             latest: Some(Latest {
                 sender: "Amy".into(),
@@ -415,7 +526,7 @@ mod tests {
         assert_eq!(room(false, false).latest_line().unwrap(), "Amy: Lunch?");
         assert_eq!(room(false, true).latest_line().unwrap(), "Lunch?");
         assert_eq!(room(true, true).latest_line().unwrap(), "You: Lunch?");
-        assert_eq!(RoomEntry::default().latest_line(), None);
+        assert_eq!(RoomEntry::<String>::default().latest_line(), None);
     }
 
     #[test]

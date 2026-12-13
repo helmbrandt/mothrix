@@ -12,6 +12,7 @@ use crate::{
     app::App,
     matrix::{self, Command, Update},
     model::{Conversation, Item, RoomEntry, SearchHit, VerifyState},
+    room_key::RoomKey,
     theme,
     verify::VerifyInput,
 };
@@ -19,8 +20,8 @@ use crate::{
 /// The other ends of a stand-in backend: what it was sent, and a way to
 /// send updates as if from the server.
 struct Fake {
-    commands: mpsc::UnboundedReceiver<Command>,
-    updates: mpsc::UnboundedSender<Update>,
+    commands: mpsc::UnboundedReceiver<Command<String>>,
+    updates: mpsc::UnboundedSender<Update<String>>,
 }
 
 impl Fake {
@@ -72,7 +73,8 @@ async fn pump(accounts: &mut Accounts, app: &mut App) {
     }
 }
 
-fn room(id: &str, name: &str) -> RoomEntry {
+/// A room as a backend lists it (by its id), or as the app holds it.
+fn room<R: for<'a> From<&'a str> + Default>(id: &str, name: &str) -> RoomEntry<R> {
     RoomEntry {
         id: id.into(),
         name: name.into(),
@@ -102,7 +104,7 @@ async fn rooms_of_each_account_arrive_under_their_keys() {
     app.state.open_room = Some("work/!a".into());
     work.updates
         .send(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![Item::default()],
         })
         .unwrap();
@@ -157,14 +159,11 @@ async fn commands_go_to_the_account_of_their_room() {
     accounts.send(
         &app,
         Command::SetFavourite {
-            room_id: "work/!b".into(),
+            room: "work/!b".into(),
             value: true,
         },
     );
-    assert_eq!(
-        work.sent(),
-        [r#"SetFavourite { room_id: "!b", value: true }"#]
-    );
+    assert_eq!(work.sent(), [r#"SetFavourite { room: "!b", value: true }"#]);
     assert!(home.sent().is_empty());
 }
 
@@ -175,13 +174,13 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
         &app,
         Command::Search {
             query: "lunch".into(),
-            room_id: None,
+            room: None,
         },
     );
     assert_eq!(home.sent().len(), 1);
     assert_eq!(work.sent().len(), 1);
-    let hit = |room_id: &str, ts_ms| SearchHit {
-        room_id: room_id.into(),
+    let hit = |room: &str, ts_ms| SearchHit {
+        room: room.into(),
         room_name: "Room".into(),
         ts_ms,
         ..SearchHit::default()
@@ -189,14 +188,14 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     home.updates
         .send(Update::SearchResults {
             query: "lunch".into(),
-            room_id: None,
+            room: None,
             hits: vec![hit("!a", 1)],
         })
         .unwrap();
     work.updates
         .send(Update::SearchResults {
             query: "lunch".into(),
-            room_id: None,
+            room: None,
             hits: vec![hit("!b", 2)],
         })
         .unwrap();
@@ -204,7 +203,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     work.updates
         .send(Update::SearchResults {
             query: "old".into(),
-            room_id: None,
+            room: None,
             hits: vec![hit("!c", 3)],
         })
         .unwrap();
@@ -213,7 +212,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     home.updates
         .send(Update::SearchResults {
             query: "lunch".into(),
-            room_id: Some("!a".into()),
+            room: Some("!a".into()),
             hits: vec![hit("!d", 4)],
         })
         .unwrap();
@@ -229,15 +228,15 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
             search
                 .hits
                 .iter()
-                .map(|hit| (hit.room_id.clone(), hit.room_name.clone()))
+                .map(|hit| (hit.room.clone(), hit.room_name.clone()))
                 .collect()
         })
         .unwrap_or_default();
     assert_eq!(
         hits,
         [
-            ("work/!b".to_owned(), "work › Room".to_owned()),
-            ("!a".to_owned(), "default › Room".to_owned()),
+            (RoomKey::from("work/!b"), "work › Room".to_owned()),
+            (RoomKey::from("!a"), "default › Room".to_owned()),
         ]
     );
 }
@@ -259,21 +258,33 @@ fn room_keys_carry_the_profile_except_for_the_default_one() {
         .map(|profile| prefix_for(profile))
         .collect();
     assert_eq!(prefixes, ["", "work/", "school/"]);
-    assert_eq!(split(&prefixes, "!a:x.org"), Some((0, "!a:x.org")));
-    assert_eq!(split(&prefixes, "work/!a:x.org"), Some((1, "!a:x.org")));
-    assert_eq!(split(&prefixes, "school/!b:y.org"), Some((2, "!b:y.org")));
+    assert_eq!(
+        split(&prefixes, &RoomKey::from("!a:x.org")),
+        Some((0, "!a:x.org"))
+    );
+    assert_eq!(
+        split(&prefixes, &RoomKey::from("work/!a:x.org")),
+        Some((1, "!a:x.org"))
+    );
+    assert_eq!(
+        split(&prefixes, &RoomKey::from("school/!b:y.org")),
+        Some((2, "!b:y.org"))
+    );
     // A profile that is not running, and what is no room's key.
-    assert_eq!(split(&prefixes, "gone/!a:x.org"), None);
-    assert_eq!(split(&prefixes, ""), None);
+    assert_eq!(split(&prefixes, &RoomKey::from("gone/!a:x.org")), None);
+    assert_eq!(split(&prefixes, &RoomKey::from("")), None);
 }
 
 #[test]
 fn a_key_of_an_account_that_is_not_running_is_nobody_else_s() {
     let prefixes = vec![prefix_for("work")];
-    assert_eq!(split(&prefixes, "work/!a:x.org"), Some((0, "!a:x.org")));
+    assert_eq!(
+        split(&prefixes, &RoomKey::from("work/!a:x.org")),
+        Some((0, "!a:x.org"))
+    );
     // The default account's room (it did not start, or was signed out):
     // not the only running account's, though that may be in the room too.
-    assert_eq!(split(&prefixes, "!a:x.org"), None);
+    assert_eq!(split(&prefixes, &RoomKey::from("!a:x.org")), None);
 }
 
 #[tokio::test]
@@ -282,31 +293,26 @@ async fn a_command_for_a_room_of_an_account_that_is_gone_goes_to_no_other() {
     // is still there when "default" is signed out.
     let (mut accounts, mut app, _home, mut work) = two_accounts();
     accounts.remove(&mut app, 0);
-    assert!(accounts.client_of("!r").is_none());
+    assert!(accounts.client_of(&RoomKey::from("!r")).is_none());
     accounts.send(
         &app,
         Command::Send {
-            into: Conversation::new("!r", None),
+            into: Conversation::new(RoomKey::from("!r"), None),
             text: "on my way".into(),
             emote: false,
             mentions: Vec::new(),
         },
     );
-    accounts.send(
-        &app,
-        Command::MarkRead {
-            room_id: "!r".into(),
-        },
-    );
+    accounts.send(&app, Command::MarkRead { room: "!r".into() });
     assert!(work.sent().is_empty());
     // Its own rooms still reach it.
     accounts.send(
         &app,
         Command::MarkRead {
-            room_id: "work/!r".into(),
+            room: "work/!r".into(),
         },
     );
-    assert_eq!(work.sent(), [r#"MarkRead { room_id: "!r" }"#]);
+    assert_eq!(work.sent(), [r#"MarkRead { room: "!r" }"#]);
     // And the user is told.
     pump(&mut accounts, &mut app).await;
     assert!(
@@ -319,32 +325,45 @@ async fn a_command_for_a_room_of_an_account_that_is_gone_goes_to_no_other() {
 #[tokio::test]
 async fn a_signed_out_account_s_rooms_and_folds_do_not_wait_for_the_next_of_its_name() {
     let (mut accounts, mut app, _home, mut work) = two_accounts();
-    let section = |name: &str, rooms: &[&str]| crate::model::Section {
-        name: name.into(),
-        rooms: rooms.iter().map(|room| (*room).into()).collect(),
-    };
+    fn section<R: for<'a> From<&'a str>>(name: &str, rooms: &[&str]) -> crate::model::Section<R> {
+        crate::model::Section {
+            name: name.into(),
+            rooms: rooms.iter().map(|room| (*room).into()).collect(),
+        }
+    }
     work.updates
         .send(Update::Sections(
             crate::sections::Said::Sections(vec![section("Clients", &["!c"])]).into(),
         ))
         .unwrap();
     pump(&mut accounts, &mut app).await;
-    app.state.sections.assign("!a", Some("Clients")).unwrap();
+    app.state
+        .sections
+        .assign(&RoomKey::from("!a"), Some("Clients"))
+        .unwrap();
     app.state.folded =
         crate::sidebar::Folds::new(["work:Clients", "@work", "Clients"].map(str::to_owned));
     accounts.sync_sections(&mut app);
     work.sent();
     app.state.config_dirty = false;
-    app.state.drafts.keep("work/!c", Some("$t"), "work's");
-    app.state.drafts.keep("!a", None, "mine");
+    app.state
+        .drafts
+        .keep(&RoomKey::from("work/!c"), Some("$t"), "work's");
+    app.state.drafts.keep(&RoomKey::from("!a"), None, "mine");
 
     assert_eq!(accounts.sign_out(&mut app, 1).as_deref(), Some("work"));
     assert_eq!(app.state.sections[..], [section("Clients", &["!a"])]);
     assert_eq!(app.state.folded.keys(), ["Clients"]);
     assert!(app.state.config_dirty);
     // Its drafts go too, and only its.
-    assert_eq!(app.state.drafts.get("work/!c", Some("$t")), None);
-    assert_eq!(app.state.drafts.get("!a", None), Some("mine"));
+    assert_eq!(
+        app.state.drafts.get(&RoomKey::from("work/!c"), Some("$t")),
+        None
+    );
+    assert_eq!(
+        app.state.drafts.get(&RoomKey::from("!a"), None),
+        Some("mine")
+    );
     assert!(app.state.drafts_dirty);
 
     // Another account signs in as "work". What the config file still
@@ -456,7 +475,10 @@ async fn sections_come_from_each_account_and_changes_here_go_back_to_it() {
 
     // A room of work moved here into "Mine": only work hears of it, as ids.
     // (An emptied section goes.)
-    app.state.sections.assign("work/!c", Some("Mine")).unwrap();
+    app.state
+        .sections
+        .assign(&RoomKey::from("work/!c"), Some("Mine"))
+        .unwrap();
     assert_eq!(app.state.sections.len(), 1);
     accounts.sync_sections(&mut app);
     let sent = work.sent();
@@ -478,13 +500,13 @@ async fn a_message_is_read_where_it_is_shown_and_sent_by_the_target_s_account() 
         &app,
         Command::Forward {
             event_id: "$1".into(),
-            room_id: "!b".into(),
+            to: "!b".into(),
         },
     );
     assert!(home.sent().is_empty());
     let sent = work.sent();
     assert!(
-        sent.len() == 1 && sent[0].contains("Forward") && sent[0].contains(r#"room_id: "!b""#),
+        sent.len() == 1 && sent[0].contains("Forward") && sent[0].contains(r#"to: RoomKey("!b")"#),
         "{sent:?}"
     );
     work.updates
@@ -500,7 +522,7 @@ async fn a_message_is_read_where_it_is_shown_and_sent_by_the_target_s_account() 
     assert!(
         sent.len() == 1
             && sent[0].starts_with("SendForwarded")
-            && sent[0].contains(r#"room_id: "!b""#),
+            && sent[0].contains(r#"room: "!b""#),
         "{sent:?}"
     );
     assert!(work.sent().is_empty());
@@ -510,10 +532,10 @@ async fn a_message_is_read_where_it_is_shown_and_sent_by_the_target_s_account() 
         &app,
         Command::Forward {
             event_id: "$1".into(),
-            room_id: "work/!c".into(),
+            to: "work/!c".into(),
         },
     );
-    assert!(work.sent()[0].contains(r#"room_id: "work/!c""#));
+    assert!(work.sent()[0].contains(r#"to: RoomKey("work/!c")"#));
     work.updates
         .send(Update::ToForward {
             to: "work/!c".into(),
@@ -525,7 +547,7 @@ async fn a_message_is_read_where_it_is_shown_and_sent_by_the_target_s_account() 
     let sent = work.sent();
     assert!(
         sent.len() == 1
-            && sent[0].contains(r#"room_id: "!c""#)
+            && sent[0].contains(r#"room: "!c""#)
             && sent[0].contains("encrypted_file: true"),
         "{sent:?}"
     );
@@ -566,7 +588,10 @@ async fn swapped_accounts_take_their_rooms_commands_and_sections_along() {
         .send(Update::Sections(crate::sections::Said::Nothing.into()))
         .unwrap();
     pump(&mut accounts, &mut app).await;
-    app.state.sections.assign("!a", Some("Mine")).unwrap();
+    app.state
+        .sections
+        .assign(&RoomKey::from("!a"), Some("Mine"))
+        .unwrap();
     accounts.sync_sections(&mut app);
     let sent = home.sent();
     assert!(sent.len() == 1 && sent[0].contains("Mine"), "{sent:?}");
@@ -633,7 +658,7 @@ async fn a_link_s_preview_is_asked_of_its_room_s_account() {
     app.state.account_filter = Some(1);
     home.updates
         .send(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![Item {
                 event_id: "$1".into(),
                 body: "see https://example.org/a".into(),
@@ -651,7 +676,7 @@ async fn a_link_s_preview_is_asked_of_its_room_s_account() {
         asked
             .iter()
             .any(|command| command
-                == r#"PreviewLink { room_id: "!a", url: "https://example.org/a" }"#),
+                == r#"PreviewLink { room: "!a", url: "https://example.org/a" }"#),
         "{asked:?}"
     );
 }
@@ -712,7 +737,10 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
     work.updates.send(unreadable()).unwrap();
     pump(&mut accounts, &mut app).await;
     assert_eq!(app.notice, None);
-    app.state.sections.assign("work/!b", Some("Team")).unwrap();
+    app.state
+        .sections
+        .assign(&RoomKey::from("work/!b"), Some("Team"))
+        .unwrap();
     accounts.sync_sections(&mut app);
     assert!(work.sent().is_empty());
 
@@ -721,7 +749,7 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
     accounts.send(
         &app,
         Command::SendFile {
-            into: Conversation::new("work/!b", Some("$root".into())),
+            into: Conversation::new(RoomKey::from("work/!b"), Some("$root".into())),
             path: "/tmp/a.png".into(),
             caption: None,
         },
@@ -735,11 +763,11 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
     // And a refused message comes back under the room's key.
     work.updates
         .send(Update::NotSent {
-            into: Conversation::new("!b", None),
+            into: Conversation::new("!b".to_owned(), None),
             text: "hello".into(),
         })
         .unwrap();
     pump(&mut accounts, &mut app).await;
-    assert_eq!(app.state.drafts.get("work/!b", None), None);
+    assert_eq!(app.state.drafts.get(&RoomKey::from("work/!b"), None), None);
     assert_eq!(app.composer.text(), "hello");
 }

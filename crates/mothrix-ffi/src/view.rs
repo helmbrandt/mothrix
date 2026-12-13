@@ -35,6 +35,7 @@ use mothrix_core::{
     },
     pref_rows::{self, FrontEnd, PrefRow},
     prefs::Prefs,
+    room_key::RoomKey,
     room_list::Moved,
     room_settings::{RoleChoice, RoomSettings, Row as SettingsRow},
     sections::{OwnSections, SectionRow},
@@ -63,7 +64,7 @@ pub enum Event {
     /// order. `body` is what a notification says of it: who wrote and
     /// the newest message, or only that there is one.
     Notify {
-        room: String,
+        room: RoomKey,
         title: Cleaned<String>,
         body: Cleaned<String>,
     },
@@ -85,14 +86,14 @@ pub enum Event {
     /// message box (Rust keeps the drafts, the screens only tell it the
     /// box's text: [`Action::Draft`]).
     Opened {
-        room: Option<String>,
+        room: Option<RoomKey>,
         thread: Option<String>,
         pinned: bool,
         draft: String,
     },
     /// The conversation shown, oldest first.
     Timeline {
-        room: String,
+        room: RoomKey,
         thread: Option<String>,
         items: Vec<Message>,
     },
@@ -117,7 +118,7 @@ pub enum Event {
     /// Who is writing in the open room right now, as the conversation
     /// says it ([`message::typing_line`]); empty when nobody is.
     Typing {
-        room: String,
+        room: RoomKey,
         line: Cleaned<String>,
     },
     /// Something to tell the user, like an error of the server (which
@@ -182,7 +183,7 @@ pub enum Event {
     /// A message was not sent, since its conversation (`room`, `thread`)
     /// was not the open one any more: its text, to give back.
     NotSent {
-        room: String,
+        room: RoomKey,
         thread: Option<String>,
         text: String,
     },
@@ -237,7 +238,7 @@ pub enum Event {
     ForwardTargets {
         asked: u64,
         query: String,
-        rooms: Vec<String>,
+        rooms: Vec<RoomKey>,
     },
     /// The emoji found for what was typed into the emoji page's search
     /// (answering `find_emoji`, for its `query`, with its `asked`), the
@@ -253,7 +254,7 @@ pub enum Event {
     FoundRooms {
         asked: u64,
         query: String,
-        rooms: Vec<String>,
+        rooms: Vec<RoomKey>,
     },
     /// What each release brought (answering `changelog`, with its
     /// `asked`), newest first: the CHANGELOG.md this was built with.
@@ -575,7 +576,7 @@ pub struct Snapshot {
     pub accounts: Cleaned<Vec<AccountShown>>,
     pub rooms: Cleaned<Vec<RoomShown>>,
     pub lines: Cleaned<Vec<Line>>,
-    pub open_room: Option<String>,
+    pub open_room: Option<RoomKey>,
     pub thread: Option<String>,
     /// The thread shown is the room's pinned messages.
     pub pinned: bool,
@@ -643,7 +644,7 @@ fn units_at(text: &str, at: usize) -> usize {
 pub enum Action {
     // The conversation.
     Open {
-        room: String,
+        room: RoomKey,
     },
     /// The room below the open one in the room list (above: not `down`),
     /// going round at the ends and passing over invitations
@@ -654,7 +655,7 @@ pub enum Action {
     /// "Join" in the app's own question about an invitation: opens (and
     /// so joins) it without asking again.
     AcceptInvitation {
-        room: String,
+        room: RoomKey,
     },
     /// The message box's text, as typed (read by
     /// [`Composed`]: a command line is carried out or refused, never
@@ -712,7 +713,7 @@ pub enum Action {
     /// account).
     Forward {
         event_id: String,
-        room: String,
+        room: RoomKey,
     },
     /// The rooms to forward to, narrowed by what was typed (`query`):
     /// answered with `forward_targets`.
@@ -780,25 +781,25 @@ pub enum Action {
         account: Option<usize>,
     },
     Favourite {
-        room: String,
+        room: RoomKey,
         value: bool,
     },
     LowPriority {
-        room: String,
+        room: RoomKey,
         value: bool,
     },
     Notify {
-        room: String,
+        room: RoomKey,
         mode: Notify,
     },
     /// One place up or down among the rooms of its own section.
     MoveInSection {
-        room: String,
+        room: RoomKey,
         down: bool,
     },
     /// Into one of the user's own sections (made if new), or out of them.
     MoveToSection {
-        room: String,
+        room: RoomKey,
         section: Option<String>,
     },
     /// One of the user's own sections, with its subsections.
@@ -819,11 +820,11 @@ pub enum Action {
         keep: bool,
     },
     Leave {
-        room: String,
+        room: RoomKey,
     },
     /// Read up to the newest message of a room, without opening it.
     MarkRead {
-        room: String,
+        room: RoomKey,
     },
 
     // Rooms and people.
@@ -831,43 +832,43 @@ pub enum Action {
     RoomDetails {
         #[serde(default)]
         asked: u64,
-        room: String,
+        room: RoomKey,
     },
     Invite {
-        room: String,
+        room: RoomKey,
         user_id: String,
     },
     Kick {
-        room: String,
+        room: RoomKey,
         user_id: String,
     },
     Ban {
-        room: String,
+        room: RoomKey,
         user_id: String,
     },
     Unban {
-        room: String,
+        room: RoomKey,
         user_id: String,
     },
     /// Give a member another role: one of their `roles` in [`Admin`].
     SetRole {
-        room: String,
+        room: RoomKey,
         user_id: String,
         level: i64,
     },
     /// Give a row of the room's settings another value: one of its
     /// `choices` in [`Admin`].
     SetRoomSetting {
-        room: String,
+        room: RoomKey,
         key: String,
         value: String,
     },
     RenameRoom {
-        room: String,
+        room: RoomKey,
         name: String,
     },
     SetTopic {
-        room: String,
+        room: RoomKey,
         topic: String,
     },
     /// A new picture (`data`: a PNG or JPEG, base64) for a room, or
@@ -876,7 +877,7 @@ pub enum Action {
         #[serde(default)]
         account: usize,
         #[serde(default)]
-        room: Option<String>,
+        room: Option<RoomKey>,
         #[serde(default)]
         data: String,
         /// Instead of `data`: a picture file on this computer (the
@@ -988,7 +989,7 @@ pub enum Action {
     },
     /// Show a message found: its room, scrolled to it.
     ShowHit {
-        room: String,
+        room: RoomKey,
         event_id: String,
     },
     /// Bring a message of the open room into the conversation (paging back
@@ -1069,7 +1070,7 @@ pub enum Action {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Place {
     #[serde(rename = "in_room")]
-    pub room: Option<String>,
+    pub room: Option<RoomKey>,
     #[serde(rename = "in_thread")]
     pub thread: Option<String>,
 }
@@ -1182,9 +1183,9 @@ pub enum Answer {
 pub enum Effect {
     /// Write what is shown into the config file (see [`View::shown`]).
     SaveConfig,
-    /// Tell the desktop about new messages in a room (its key).
+    /// Tell the desktop about new messages in a room.
     Notify {
-        room: String,
+        room: RoomKey,
         title: String,
         body: String,
     },
@@ -1265,7 +1266,7 @@ struct Told {
     rooms: Vec<RoomEntry>,
     /// The room list's lines, as they were before they were cleaned.
     lines: Vec<Line>,
-    opened: (Option<String>, Option<String>),
+    opened: (Option<RoomKey>, Option<String>),
     settings: Option<Settings>,
     /// What the settings were made of: the same again, they are not
     /// made again.
@@ -1304,9 +1305,9 @@ impl SettingsOf {
 #[derive(Default)]
 struct Asked {
     /// What was looked for, and in which room (its key; none: everywhere).
-    search: Option<(u64, String, Option<String>)>,
-    /// Whose details (a room key).
-    details: Option<(u64, String)>,
+    search: Option<(u64, String, Option<RoomKey>)>,
+    /// Whose details.
+    details: Option<(u64, RoomKey)>,
     /// Whose versions (an event id of the open room).
     history: Option<(u64, String)>,
     /// Whose file (an event id).
@@ -1333,7 +1334,7 @@ pub struct View {
     /// The rooms' pictures by room key (`data:` addresses), and which
     /// picture (`mxc://`) was asked for each.
     avatars: HashMap<String, String>,
-    avatars_asked: HashMap<String, String>,
+    avatars_asked: HashMap<RoomKey, String>,
     /// The accounts (user ids) whose own picture was asked for.
     own_asked: HashSet<String>,
     verify: Option<VerifyState>,
@@ -1368,13 +1369,13 @@ pub struct View {
     typing: bool,
     /// The rooms left here and not opened since: listed until the server
     /// says otherwise, but no draft is kept for them any more.
-    left: HashSet<String>,
+    left: HashSet<RoomKey>,
     shortcuts: Vec<Shortcut>,
     /// Which screens these are: their preferences' rows differ.
     front_end: FrontEnd,
     /// The settings of the rooms whose details came, by room key: what
     /// a change of them is checked against.
-    room_settings: HashMap<String, RoomSettings>,
+    room_settings: HashMap<RoomKey, RoomSettings>,
 }
 
 /// What may be done in a room beyond talking, as its info shows it.
@@ -1475,10 +1476,10 @@ impl View {
             .state
             .rooms
             .iter()
-            .find(|room| room.id == details.room_id)
+            .find(|room| room.id == details.room)
             .and_then(|room| self.state.accounts.get(room.account))
             .map_or("", |account| account.user_id.as_str());
-        let features = self.state.room_features(&details.room_id);
+        let features = self.state.room_features(&details.room);
         let members: Vec<MemberOffers> = details
             .members
             .iter()
@@ -1857,13 +1858,13 @@ impl View {
     /// Keep `text` as the draft of `room` (and `thread`); none where it
     /// may not be kept (nothing written, a secret). Kept on disk where
     /// it changed.
-    fn keep_draft(&mut self, room: Option<&str>, thread: Option<&str>, text: &str) {
+    fn keep_draft(&mut self, room: Option<&RoomKey>, thread: Option<&str>, text: &str) {
         let Some(room) = room else { return };
         // Told late (a box closing after its room was left or its account
         // signed out): nothing is kept for a room that is gone, which
         // nothing would ever take away. Emptied, it may go.
         let gone =
-            self.left.contains(room) || !self.state.rooms.iter().any(|entry| entry.id == room);
+            self.left.contains(room) || !self.state.rooms.iter().any(|entry| entry.id == *room);
         if gone && !text.is_empty() {
             return;
         }
@@ -2098,7 +2099,7 @@ impl View {
                 if let Composed::Message { text, emote } = Composed::of(&text) {
                     let room = self.state.open_room.clone();
                     let thread = self.state.open_thread.clone();
-                    self.keep_draft(room.as_deref(), thread.as_deref(), "");
+                    self.keep_draft(room.as_ref(), thread.as_deref(), "");
                     return vec![Command::Reply {
                         event_id,
                         mentions: message::mentions_kept(&text, mentions),
@@ -2132,7 +2133,7 @@ impl View {
             // A draft belongs to the conversation it was written in, open
             // or not.
             Action::Draft { text } => {
-                self.keep_draft(place.room.as_deref(), place.thread.as_deref(), &text);
+                self.keep_draft(place.room.as_ref(), place.thread.as_deref(), &text);
             }
             Action::Check { asked, text } => {
                 self.checked_for = asked;
@@ -2146,9 +2147,12 @@ impl View {
                 self.tell_checked(false);
             }
             Action::EditHistory { asked, event_id } => {
-                if let Some(room_id) = self.state.open_room.clone() {
+                if let Some(open) = self.state.open_room.clone() {
                     self.asked.history = Some((asked, event_id.clone()));
-                    return vec![Command::EditHistory { room_id, event_id }];
+                    return vec![Command::EditHistory {
+                        room: open,
+                        event_id,
+                    }];
                 }
             }
             Action::Format {
@@ -2186,13 +2190,13 @@ impl View {
             } => {
                 let query = text.trim().to_owned();
                 if !query.is_empty() && (everywhere || self.state.open_room.is_some()) {
-                    let room_id = if everywhere {
+                    let room = if everywhere {
                         None
                     } else {
                         self.state.open_room.clone()
                     };
-                    self.asked.search = Some((asked, query.clone(), room_id.clone()));
-                    return vec![Command::Search { query, room_id }];
+                    self.asked.search = Some((asked, query.clone(), room.clone()));
+                    return vec![Command::Search { query, room }];
                 }
             }
             Action::Reveal { event_id } if self.state.open_room.is_some() => {
@@ -2280,19 +2284,16 @@ impl View {
                     self.notice("Only messages and files can be forwarded.");
                     return Vec::new();
                 }
-                return vec![Command::Forward {
-                    event_id,
-                    room_id: room,
-                }];
+                return vec![Command::Forward { event_id, to: room }];
             }
             Action::Forward { .. } => {}
             Action::PreviewLink { url } => {
                 // Of the open room: its account's homeserver is asked.
                 if self.state.prefs.link_previews
-                    && let Some(room_id) = self.state.open_room.clone()
+                    && let Some(open) = self.state.open_room.clone()
                     && self.state.link_previews_asked.insert(url.clone())
                 {
-                    return vec![Command::PreviewLink { room_id, url }];
+                    return vec![Command::PreviewLink { room: open, url }];
                 }
             }
             // Again at every change while a message is written, so that
@@ -2354,10 +2355,7 @@ impl View {
             Action::ShowAccount { account } => self.state.show_account(account),
             Action::Favourite { room, value } => {
                 if self.state.set_favourite(&room, value) {
-                    return vec![Command::SetFavourite {
-                        room_id: room,
-                        value,
-                    }];
+                    return vec![Command::SetFavourite { room, value }];
                 }
             }
             Action::MoveInSection { room, down } => match self.state.move_in_section(&room, down) {
@@ -2370,17 +2368,11 @@ impl View {
             },
             Action::LowPriority { room, value } => {
                 if self.state.set_low_priority(&room, value) {
-                    return vec![Command::SetLowPriority {
-                        room_id: room,
-                        value,
-                    }];
+                    return vec![Command::SetLowPriority { room, value }];
                 }
             }
             Action::Notify { room, mode } => {
-                return vec![Command::SetNotify {
-                    room_id: room,
-                    mode,
-                }];
+                return vec![Command::SetNotify { room, mode }];
             }
             Action::MoveToSection { room, section } => self.move_to_section(room, section),
             Action::RenameSection { from, to } => {
@@ -2395,7 +2387,7 @@ impl View {
                 }
             }
             Action::KeepSectionUnread { name, keep } => self.state.keep_section_unread(&name, keep),
-            Action::MarkRead { room } => return vec![Command::MarkRead { room_id: room }],
+            Action::MarkRead { room } => return vec![Command::MarkRead { room }],
             Action::Leave { room } => {
                 // Closed if open, its drafts (and its threads') gone.
                 let left = self.state.leave(&room);
@@ -2408,31 +2400,22 @@ impl View {
 
             Action::RoomDetails { asked, room } => {
                 self.asked.details = Some((asked, room.clone()));
-                return vec![Command::RoomDetails { room_id: room }];
+                return vec![Command::RoomDetails { room }];
             }
             Action::Invite { room, user_id } => {
                 return vec![Command::Invite {
-                    room_id: room,
+                    room,
                     user_id: user_id.trim().to_owned(),
                 }];
             }
             Action::Kick { room, user_id } => {
-                return vec![Command::Kick {
-                    room_id: room,
-                    user_id,
-                }];
+                return vec![Command::Kick { room, user_id }];
             }
             Action::Ban { room, user_id } => {
-                return vec![Command::Ban {
-                    room_id: room,
-                    user_id,
-                }];
+                return vec![Command::Ban { room, user_id }];
             }
             Action::Unban { room, user_id } => {
-                return vec![Command::Unban {
-                    room_id: room,
-                    user_id,
-                }];
+                return vec![Command::Unban { room, user_id }];
             }
             Action::SetRole {
                 room,
@@ -2440,7 +2423,7 @@ impl View {
                 level,
             } => {
                 return vec![Command::SetRole {
-                    room_id: room,
+                    room,
                     user_id,
                     level,
                 }];
@@ -2457,13 +2440,13 @@ impl View {
             }
             Action::RenameRoom { room, name } => {
                 return vec![Command::SetRoomName {
-                    room_id: room,
+                    room,
                     name: name.trim().to_owned(),
                 }];
             }
             Action::SetTopic { room, topic } => {
                 return vec![Command::SetTopic {
-                    room_id: room,
+                    room,
                     topic: topic.trim().to_owned(),
                 }];
             }
@@ -2482,11 +2465,7 @@ impl View {
                     return Vec::new();
                 };
                 if let Some(room) = room {
-                    return vec![Command::SetRoomAvatar {
-                        room_id: room,
-                        data,
-                        mime,
-                    }];
+                    return vec![Command::SetRoomAvatar { room, data, mime }];
                 }
                 if self.has_account(account) {
                     return vec![to(account, Command::SetOwnAvatar { data, mime })];
@@ -2692,7 +2671,7 @@ impl View {
             {
                 self.avatars_asked.insert(room.id.clone(), url.clone());
                 commands.push(Command::RoomAvatar {
-                    room_id: room.id.clone(),
+                    room: room.id.clone(),
                 });
             }
         }
@@ -2700,7 +2679,7 @@ impl View {
     }
 
     /// Show a room (by its key).
-    fn open(&mut self, room: String) -> Vec<Command> {
+    fn open(&mut self, room: RoomKey) -> Vec<Command> {
         // Again: out of a thread, back to the room.
         let opening = self.state.open(&room);
         self.opened(opening)
@@ -2709,7 +2688,7 @@ impl View {
     /// Show a room nobody tapped just now (one the account says to go
     /// to, one that waited to be listed): an invitation is never joined
     /// this way.
-    fn show(&mut self, room: String) -> Vec<Command> {
+    fn show(&mut self, room: RoomKey) -> Vec<Command> {
         let opening = self.state.show(&room);
         self.opened(opening)
     }
@@ -2818,7 +2797,7 @@ impl View {
         let features = self
             .state
             .open_room
-            .as_deref()
+            .as_ref()
             .map_or(Features::ALL, |room| self.state.room_features(room));
         Message::of(
             &self.state.items,
@@ -2830,7 +2809,7 @@ impl View {
     }
 
     /// A click on a notification about this room.
-    pub fn notification_clicked(&mut self, room: String) -> Vec<Command> {
+    pub fn notification_clicked(&mut self, room: RoomKey) -> Vec<Command> {
         // Tapped before the rooms are known (the app was not running):
         // it opens when its account's list has come.
         if !self.state.rooms.iter().any(|entry| entry.id == room) {
@@ -2861,7 +2840,7 @@ impl View {
         }
     }
 
-    fn move_to_section(&mut self, room: String, section: Option<String>) {
+    fn move_to_section(&mut self, room: RoomKey, section: Option<String>) {
         match self.state.put_into_section(&room, section.as_deref()) {
             Ok(Some(notice)) => self.notice(notice),
             Ok(None) => {}
@@ -2952,7 +2931,7 @@ impl accounts::FrontEnd for View {
                 versions,
             } => {
                 // Asked about the conversation shown: another room's is late.
-                if self.state.open_room.as_deref() == Some(room.as_str()) {
+                if self.state.open_room.as_ref() == Some(&room) {
                     self.events.push(Event::EditHistory {
                         asked: Asked::answers(&self.asked.history, &event_id),
                         event_id,
@@ -2982,8 +2961,12 @@ impl accounts::FrontEnd for View {
                         "data:image/png;base64,{}",
                         base64::engine::general_purpose::STANDARD.encode(&png)
                     );
-                    self.avatars.insert(room.clone(), url.clone());
-                    self.events.push(Event::Avatar { room, url });
+                    // Under its key (an account's own, under its user id).
+                    self.avatars.insert(room.to_string(), url.clone());
+                    self.events.push(Event::Avatar {
+                        room: room.to_string(),
+                        url,
+                    });
                 }
             }
             // Kept with the rooms' pictures, under the user id.
@@ -3043,9 +3026,9 @@ impl accounts::FrontEnd for View {
                 let admin = shown(self.admin(&details));
                 details.members.retain(|member| !member.banned);
                 self.room_settings
-                    .insert(details.room_id.clone(), details.settings.clone());
+                    .insert(details.room.clone(), details.settings.clone());
                 self.events.push(Event::RoomDetails {
-                    asked: Asked::answers(&self.asked.details, &details.room_id),
+                    asked: Asked::answers(&self.asked.details, &details.room),
                     details: shown(details),
                     admin,
                 })
@@ -3236,11 +3219,11 @@ mod tests {
             .is_empty()
         );
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![item("elsewhere")],
         });
         view.tell(Update::Timeline {
-            room_id: "work/!b".into(),
+            room: "work/!b".into(),
             items: vec![item("hi")],
         });
         let timelines: Vec<Event> = view
@@ -3318,7 +3301,7 @@ mod tests {
             },
         );
         let kept = drafts(&mut view).pop().unwrap();
-        assert_eq!(kept.get("!a", None), Some("half a thought"));
+        assert_eq!(kept.get(&RoomKey::from("!a"), None), Some("half a thought"));
         // The next start's snapshot has it with the conversation (the
         // file read back), and so has `opened` when it is shown.
         let mut started = view_with_drafts(kept);
@@ -3402,8 +3385,8 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(kept.get("!a", Some("$root")), None);
-        assert_eq!(kept.get("!a", None), Some("to the room"));
+        assert_eq!(kept.get(&RoomKey::from("!a"), Some("$root")), None);
+        assert_eq!(kept.get(&RoomKey::from("!a"), None), Some("to the room"));
         assert_eq!(view.snapshot().draft, "");
     }
 
@@ -3417,7 +3400,7 @@ mod tests {
         view.act(Action::Open { room: "!a".into() });
         view.take_effects();
         let commands = view.act(Action::Leave { room: "!a".into() });
-        assert!(matches!(&commands[..], [Command::Leave { room_id }] if room_id == "!a"));
+        assert!(matches!(&commands[..], [Command::Leave { room: key }] if key == "!a"));
         assert_eq!(view.state.open_room, None);
         assert_eq!(
             view.take_effects(),
@@ -3429,7 +3412,10 @@ mod tests {
         });
         view.take_effects();
         view.act(Action::Leave { room: "!a".into() });
-        assert_eq!(view.state.open_room.as_deref(), Some("work/!b"));
+        assert_eq!(
+            view.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("work/!b")
+        );
         assert!(view.take_effects().is_empty());
     }
 
@@ -3456,7 +3442,10 @@ mod tests {
         view.act(Action::Open { room: "!a".into() });
         view.take_events();
         assert!(!late(&mut view, "!a", "back again").is_empty());
-        assert_eq!(view.state.drafts.get("!a", None), Some("back again"));
+        assert_eq!(
+            view.state.drafts.get(&RoomKey::from("!a"), None),
+            Some("back again")
+        );
     }
 
     #[test]
@@ -3554,7 +3543,7 @@ mod tests {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![item("in a")],
         });
         view.take_events();
@@ -3593,7 +3582,7 @@ mod tests {
         // A thread of it: an empty conversation until the thread comes,
         // not the room's.
         view.tell(Update::Timeline {
-            room_id: "work/!b".into(),
+            room: "work/!b".into(),
             items: vec![item("in b")],
         });
         view.take_events();
@@ -3644,11 +3633,11 @@ mod tests {
         ));
         // The room's own conversation no longer reaches the app.
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![item("room")],
         });
         view.tell(Update::Thread {
-            room_id: "!a".into(),
+            room: "!a".into(),
             root: "$root".into(),
             items: vec![item("in the thread")],
         });
@@ -3675,7 +3664,7 @@ mod tests {
         });
         view.take_events();
         view.tell(Update::ThreadFailed {
-            room_id: "!a".into(),
+            room: "!a".into(),
             root: "$root".into(),
         });
         assert!(view.take_events().contains(&Event::Opened {
@@ -3686,7 +3675,7 @@ mod tests {
         }));
         // The room's conversation, which the account follows again.
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![item("room")],
         });
         assert_eq!(view.snapshot().items[0].item, item("room"));
@@ -3702,7 +3691,7 @@ mod tests {
             ..RoomMember::default()
         };
         view.tell(Update::RoomDetails(RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             name: "Fin\u{202e}ance".into(),
             members: vec![member("Amy\u{202e}", false), member("Ben", true)],
             ..RoomDetails::default()
@@ -3780,7 +3769,7 @@ mod tests {
             ..Poll::default()
         };
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![
                 Item {
                     event_id: "$1".into(),
@@ -3815,11 +3804,11 @@ mod tests {
             ],
         });
         view.tell(Update::Typing {
-            room_id: "!a".into(),
+            room: "!a".into(),
             names: vec![words()],
         });
         view.tell(Update::Members {
-            room_id: "!a".into(),
+            room: "!a".into(),
             members: vec![Member {
                 user_id: "@amy:x".into(),
                 name: words(),
@@ -3836,7 +3825,7 @@ mod tests {
             description: words(),
         });
         view.tell(Update::EditHistory {
-            room_id: "!a".into(),
+            room: "!a".into(),
             event_id: "$1".into(),
             versions: vec![Version {
                 ts_ms: 1,
@@ -3867,7 +3856,7 @@ mod tests {
             ..RoomMember::default()
         };
         view.tell(Update::RoomDetails(RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             name: words(),
             topic: words(),
             alias: words(),
@@ -3883,9 +3872,9 @@ mod tests {
         view.tell(Update::Notice(words()));
         view.tell(Update::SearchResults {
             query: "lunch".into(),
-            room_id: None,
+            room: None,
             hits: vec![SearchHit {
-                room_id: "!a".into(),
+                room: "!a".into(),
                 room_name: words(),
                 event_id: "$1".into(),
                 sender: words(),
@@ -4213,7 +4202,7 @@ mod tests {
             .collect();
         // We are a moderator, with the ban level and not the kick level.
         view.tell(Update::RoomDetails(RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             can_ban: true,
             members: vec![
                 person("@me:default", MODERATOR, false, false),
@@ -4281,7 +4270,7 @@ mod tests {
             ..RoomMember::default()
         };
         view.tell(Update::RoomDetails(RoomDetails {
-            room_id: "!a".into(),
+            room: "!a".into(),
             can_ban: true,
             can_kick: true,
             members: vec![member("@amy:x", 0, false), member("@ben:x", 0, true)],
@@ -4323,7 +4312,7 @@ mod tests {
             key: "joining".into(),
             value: "public".into(),
         });
-        assert!(matches!(&commands[..], [Command::SetJoining { room_id, .. }] if room_id == "!a"));
+        assert!(matches!(&commands[..], [Command::SetJoining { room, .. }] if room == "!a"));
         // Not one of the choices: nothing goes out, and it is said.
         let commands = view.act(Action::SetRoomSetting {
             room: "!a".into(),
@@ -4343,11 +4332,11 @@ mod tests {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
         view.tell(Update::Typing {
-            room_id: "!a".into(),
+            room: "!a".into(),
             names: vec!["Amy".into()],
         });
         view.tell(Update::Members {
-            room_id: "!a".into(),
+            room: "!a".into(),
             members: vec![mothrix_core::model::Member::default()],
         });
         assert_eq!(view.state.typing, ["Amy"]);
@@ -4632,7 +4621,7 @@ mod tests {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![Item {
                 event_id: "$poll".into(),
                 kind: ItemKind::Poll(Poll {
@@ -4666,7 +4655,7 @@ mod tests {
             ..PollAnswer::default()
         };
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![Item {
                 event_id: "$poll".into(),
                 kind: ItemKind::Poll(Poll {
@@ -4712,7 +4701,7 @@ mod tests {
         file.kind = ItemKind::Media;
         file.can_edit = true;
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![poll, file],
         });
         let items = view.snapshot().items;
@@ -4730,7 +4719,7 @@ mod tests {
         // Among the pinned messages nothing is written, and no thread opens.
         view.act(Action::OpenPinned);
         view.tell(Update::Thread {
-            room_id: "!a".into(),
+            room: "!a".into(),
             root: PINNED_VIEW.into(),
             items: vec![item("pinned")],
         });
@@ -4903,7 +4892,7 @@ mod tests {
         // no encryption, no notification setting.
         for (room, features) in [("work/!new", Features::ISERV), ("!new", Features::ALL)] {
             view.tell(Update::RoomDetails(mothrix_core::model::RoomDetails {
-                room_id: room.into(),
+                room: room.into(),
                 ..Default::default()
             }));
             let told = view
@@ -5028,7 +5017,7 @@ mod tests {
             ..Poll::default()
         };
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![
                 Item {
                     event_id: "$1".into(),
@@ -5155,7 +5144,7 @@ mod tests {
             Event::RoomDetails {
                 asked: 4,
                 details: shown(RoomDetails {
-                    room_id: "!a".into(),
+                    room: "!a".into(),
                     name: "Lunch".into(),
                     topic: "Where to".into(),
                     alias: "#lunch:example.org".into(),
@@ -5272,7 +5261,7 @@ mod tests {
                 asked: 5,
                 query: "lunch".into(),
                 hits: shown(vec![SearchHit {
-                    room_id: "!a".into(),
+                    room: "!a".into(),
                     room_name: "Lunch".into(),
                     event_id: "$1".into(),
                     sender: "Amy".into(),
@@ -5582,7 +5571,7 @@ mod tests {
         let mut view = view();
         assert!(matches!(
             &act(&mut view, serde_json::json!({"type": "mark_read", "room": "work/!b"}))[..],
-            [Command::MarkRead { room_id }] if room_id == "work/!b"
+            [Command::MarkRead { room: key }] if key == "work/!b"
         ));
         assert!(
             act(
@@ -5851,11 +5840,11 @@ mod tests {
             avatar: Some(url.into()),
             ..room(id, account)
         };
-        let asked = |view: &mut View| -> Vec<String> {
+        let asked = |view: &mut View| -> Vec<RoomKey> {
             view.take_commands()
                 .into_iter()
                 .filter_map(|command| match command {
-                    Command::RoomAvatar { room_id } => Some(room_id),
+                    Command::RoomAvatar { room } => Some(room),
                     _ => None,
                 })
                 .collect()
@@ -5880,7 +5869,7 @@ mod tests {
 
         // The answer for the old picture came late: it is not shown.
         let answer = |url: &str| Update::RoomAvatar {
-            room_id: "!a".into(),
+            room: "!a".into(),
             url: url.into(),
             png: vec![1, 2, 3],
         };
@@ -5911,7 +5900,7 @@ mod tests {
         let commands = view.act(avatars("pictures"));
         assert!(matches!(
             commands.as_slice(),
-            [Command::RoomAvatar { room_id }] if room_id == "work/!b"
+            [Command::RoomAvatar { room: key }] if key == "work/!b"
         ));
     }
 
@@ -5958,7 +5947,7 @@ mod tests {
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n....");
         assert!(matches!(
             act(&mut view, serde_json::json!({"type": "set_avatar", "room": "!a", "data": png})).as_slice(),
-            [Command::SetRoomAvatar { room_id, mime, .. }] if room_id == "!a" && mime == "image/png"
+            [Command::SetRoomAvatar { room: key, mime, .. }] if key == "!a" && mime == "image/png"
         ));
         let text = base64::engine::general_purpose::STANDARD.encode(b"hello");
         assert!(
@@ -6090,7 +6079,7 @@ mod tests {
         view.act(Action::Open { room: "!a".into() });
         assert!(matches!(
             &view.act(url())[..],
-            [Command::PreviewLink { room_id, .. }] if room_id == "!a"
+            [Command::PreviewLink { room: key, .. }] if key == "!a"
         ));
         assert!(view.act(url()).is_empty());
         // The app saw the link in one room, and another is open here by
@@ -6105,7 +6094,7 @@ mod tests {
         // what was asked about is each room's own.
         assert!(matches!(
             &view.act_in(url(), &place("work/!b", Some("$root")))[..],
-            [Command::PreviewLink { room_id, .. }] if room_id == "work/!b"
+            [Command::PreviewLink { room: key, .. }] if key == "work/!b"
         ));
     }
 
@@ -6217,7 +6206,7 @@ mod tests {
             ..item(body)
         };
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![
                 by(ItemKind::Text, "one"),
                 by(ItemKind::State, "Ben joined"),
@@ -6280,7 +6269,7 @@ mod tests {
         view.state.prefs.read_receipts_count = false;
         let readers = ["Amy", "Ben", "Cleo", "Dan"].map(String::from).to_vec();
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![Item {
                 event_id: "$1".into(),
                 kind: ItemKind::Text,
@@ -6532,12 +6521,12 @@ mod tests {
         );
         assert!(matches!(
             &view.act(Action::Search { asked: 0, text: " lunch ".into(), everywhere: true })[..],
-            [Command::Search { query, room_id: None }] if query == "lunch"
+            [Command::Search { query, room: None }] if query == "lunch"
         ));
         view.act(Action::Open { room: "!a".into() });
         assert!(matches!(
             &view.act(Action::Search { asked: 0, text: "x".into(), everywhere: false })[..],
-            [Command::Search { room_id: Some(room), .. }] if room == "!a"
+            [Command::Search { room: Some(room), .. }] if room == "!a"
         ));
         assert!(matches!(
             &view.act(Action::ShowHit { room: "work/!b".into(), event_id: "$9".into() })[..],
@@ -6566,7 +6555,10 @@ mod tests {
         // No longer listed, and an invitation (which is only asked about).
         assert!(view.act(hit("!gone")).is_empty());
         assert!(view.act(hit("!party")).is_empty());
-        assert_eq!(view.snapshot().open_room.as_deref(), Some("!a"));
+        assert_eq!(
+            view.snapshot().open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
         // In the open room itself: only looked for.
         assert!(matches!(
             &view.act(hit("!a"))[..],
@@ -6604,7 +6596,10 @@ mod tests {
             &act(&mut view, serde_json::json!({"type": "accept_invitation", "room": "!party"}))[..],
             [Command::Open(room)] if room == "!party"
         ));
-        assert_eq!(view.snapshot().open_room.as_deref(), Some("!party"));
+        assert_eq!(
+            view.snapshot().open_room.as_ref().map(RoomKey::as_str),
+            Some("!party")
+        );
         assert!(
             !view
                 .take_events()
@@ -6687,7 +6682,7 @@ mod tests {
         // The account refuses one too, when it follows another
         // conversation than the app shows (a thread that did not open).
         view.tell(Update::NotSent {
-            into: Conversation::new("work/!b", Some("$root".into())),
+            into: Conversation::new(RoomKey::from("work/!b"), Some("$root".into())),
             text: "in the thread".into(),
         });
         assert!(view.take_events().contains(&Event::NotSent {
@@ -6703,7 +6698,7 @@ mod tests {
         };
         assert!(matches!(
             &view.act_in(voice, &place("work/!b", None))[..],
-            [Command::SendVoice { into, .. }] if *into == Conversation::new("work/!b", None)
+            [Command::SendVoice { into, .. }] if *into == Conversation::new(RoomKey::from("work/!b"), None)
         ));
         let file = Action::Upload {
             name: "a.txt".into(),
@@ -6713,7 +6708,7 @@ mod tests {
         view.act_in(file, &place("work/!b", None));
         assert!(matches!(
             &view.take_effects()[..],
-            [Effect::Upload { into, .. }] if *into == Conversation::new("work/!b", None)
+            [Effect::Upload { into, .. }] if *into == Conversation::new(RoomKey::from("work/!b"), None)
         ));
     }
 
@@ -6834,7 +6829,7 @@ mod tests {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![Item {
                 event_id: "$1".into(),
                 reactions: vec![mothrix_core::model::Reaction {
@@ -6959,7 +6954,10 @@ mod tests {
         }
         assert_eq!(opened, ["work/!b", "!a", "work/!b", "!a"]);
         view.act(Action::OpenNeighbour { down: false });
-        assert_eq!(view.state.open_room.as_deref(), Some("work/!b"));
+        assert_eq!(
+            view.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("work/!b")
+        );
     }
 
     #[test]
@@ -6968,7 +6966,7 @@ mod tests {
         view.state.prefs.link_previews = true;
         view.act(Action::Open { room: "!a".into() });
         view.tell(Update::Timeline {
-            room_id: "!a".into(),
+            room: "!a".into(),
             items: vec![
                 Item {
                     event_id: "$mail".into(),
@@ -7010,7 +7008,7 @@ mod tests {
             name: name.into(),
         };
         view.tell(Update::Members {
-            room_id: "!a".into(),
+            room: "!a".into(),
             members: vec![
                 member("@me:default", "Me"),
                 member("@zoe:x", "Zoe Anders"),
@@ -7201,10 +7199,10 @@ mod tests {
             &mut view,
             serde_json::json!({"type": "search", "asked": 13, "text": "lunch", "everywhere": true}),
         );
-        for (query, room_id) in [("lunch", Some("!a")), ("lunch", None), ("old", None)] {
+        for (query, room) in [("lunch", Some("!a")), ("lunch", None), ("old", None)] {
             view.tell(Update::SearchResults {
                 query: query.into(),
-                room_id: room_id.map(String::from),
+                room: room.map(RoomKey::from),
                 hits: Vec::new(),
             });
         }
@@ -7215,9 +7213,9 @@ mod tests {
             &mut view,
             serde_json::json!({"type": "room_details", "asked": 14, "room": "!a"}),
         );
-        for room_id in ["!a", "work/!b", "!a"] {
+        for room in ["!a", "work/!b", "!a"] {
             view.tell(Update::RoomDetails(RoomDetails {
-                room_id: room_id.into(),
+                room: room.into(),
                 ..RoomDetails::default()
             }));
         }
@@ -7229,7 +7227,7 @@ mod tests {
         );
         for event_id in ["$2", "$1"] {
             view.tell(Update::EditHistory {
-                room_id: "!a".into(),
+                room: "!a".into(),
                 event_id: event_id.into(),
                 versions: Vec::new(),
             });
@@ -7284,7 +7282,7 @@ mod tests {
             serde_json::json!({"type": "room_details", "room": "work/!b"}),
         );
         view.tell(Update::RoomDetails(RoomDetails {
-            room_id: "work/!b".into(),
+            room: "work/!b".into(),
             ..RoomDetails::default()
         }));
         assert_eq!(answered(&mut view, "room_details"), [0]);
