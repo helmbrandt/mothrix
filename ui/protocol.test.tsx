@@ -64,6 +64,7 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   forward_targets: ["asked", "query", "rooms"],
   found_emoji: ["asked", "query", "emoji"],
   found_rooms: ["asked", "query", "rooms"],
+  changelog: ["asked", "releases"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
   raise: [],
 };
@@ -113,6 +114,7 @@ const QUESTION_OF: Partial<Record<Event["type"], Asking>> = {
   forward_targets: "forward_targets",
   found_emoji: "find_emoji",
   found_rooms: "find_room",
+  changelog: "changelog",
   formatted: "format",
   checked: "check",
   mentions: "mention",
@@ -411,6 +413,14 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     from: asking("find_room", 12),
     changed: ["foundRooms"],
     check: (after) => expect(after.foundRooms).toEqual({ query: "st", rooms: ["work/!b"] }),
+  },
+  changelog: {
+    from: asking("changelog", 13),
+    changed: ["changelog"],
+    check: (after) => {
+      expect(after.changelog?.[0]?.version).toBe("0.2.0");
+      expect(after.changelog?.[0]?.lines.map((line) => line.type)).toEqual(["heading", "item"]);
+    },
   },
   notify: { changed: [], effects: [{ type: "notify", room: "work/!b", title: "Standup", body: "Amy: Lunch?" }] },
   // The engine's: below.

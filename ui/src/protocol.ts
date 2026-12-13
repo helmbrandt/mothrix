@@ -420,6 +420,20 @@ export interface FormatEntry {
   example: string;
 }
 
+/** A release in the changelog (CHANGELOG.md, built into Rust), newest
+ * first; `running`: it is this program's version. */
+export interface ChangelogRelease {
+  version: string;
+  running: boolean;
+  lines: ChangelogLine[];
+}
+
+/** A heading, a paragraph or an item of a list (`depth` 1: under another). */
+export type ChangelogLine =
+  | { type: "heading"; runs: Run[] }
+  | { type: "text"; runs: Run[] }
+  | { type: "item"; depth: number; runs: Run[] };
+
 /** A version of an edited message: the first as sent, then each edit. */
 export interface Version {
   ts_ms: number;
@@ -563,6 +577,8 @@ export type Event =
   | { type: "found_emoji"; asked: number; query: string; emoji: string[] }
   // The rooms found by name, by key, in the room list's order.
   | { type: "found_rooms"; asked: number; query: string; rooms: string[] }
+  // What each release brought, newest first.
+  | { type: "changelog"; asked: number; releases: ChangelogRelease[] }
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
   | { type: "raise" };
@@ -583,6 +599,7 @@ export type Asking =
   | "forward_targets"
   | "find_emoji"
   | "find_room"
+  | "changelog"
   | "format"
   | "check"
   | "mention"
@@ -599,6 +616,7 @@ const ANSWERS: Record<Asking, (keyof State)[]> = {
   forward_targets: ["forwardTargets"],
   find_emoji: ["foundEmoji"],
   find_room: ["foundRooms"],
+  changelog: ["changelog"],
   format: ["formatted"],
   check: ["checked"],
   mention: ["mentions"],
@@ -725,6 +743,8 @@ export interface State {
   foundEmoji: { query: string; emoji: string[] } | null;
   /** The rooms found by name for `query` (their keys, in the room list's order). */
   foundRooms: { query: string; rooms: string[] } | null;
+  /** What each release brought, as answered last. */
+  changelog: ChangelogRelease[] | null;
   /** Link previews by address: (title, description). */
   linkPreviews: Record<string, [string, string]>;
   emojiGroups: EmojiGroup[];
@@ -777,6 +797,7 @@ export function initialState(): State {
     forwardTargets: null,
     foundEmoji: null,
     foundRooms: null,
+    changelog: null,
     linkPreviews: {},
     emojiGroups: [],
     formats: [],
@@ -980,6 +1001,9 @@ export function reduce(state: State, event: Input): Step {
     case "found_rooms":
       if (!answers(state, "find_room", event.asked)) return next({});
       return next({ foundRooms: { query: event.query, rooms: event.rooms } });
+    case "changelog":
+      if (!answers(state, "changelog", event.asked)) return next({});
+      return next({ changelog: event.releases });
     case "link_preview":
       return next({ linkPreviews: { ...state.linkPreviews, [event.url]: [event.title, event.description] } });
     case "verify":

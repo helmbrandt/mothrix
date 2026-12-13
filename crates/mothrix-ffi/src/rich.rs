@@ -51,7 +51,7 @@ pub fn blocks(body: &str) -> Vec<Block> {
         .collect()
 }
 
-fn runs(text: &str) -> Vec<Run> {
+pub(crate) fn runs(text: &str) -> Vec<Run> {
     let (chars, links) = inline::parse_links(text);
     let mut out: Vec<Run> = Vec::new();
     // The link the text is in: its place among `links`, and which of the

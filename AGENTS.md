@@ -93,6 +93,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `folders.rs` | where mothrix keeps its files; an app (iOS) names one folder for all (`set_root`) |
 | `format.rs` | Markdown formats for the message box: at the cursor (`apply`, the terminal's format menu) or on a selection (`apply_to`, the app's screens) |
 | `toast.rs` | notifications on Windows (toasts) for both front ends, and registering mothrix's app id for them |
+| `changelog.rs` | `CHANGELOG.md`, built in (`TEXT`), as releases of headings, paragraphs and list items (`releases`), without each release page's first paragraph (its files): the app's and the desktop GUI's "What's new" (`Action::Changelog`) |
 | `art.rs` | the text moth (the start screen when pictures are off or there is no room), and which part of it takes which colour |
 | `sections.rs` | own sections: `OwnSections`, every change to them and their rules; each as a row to change it by (`rows`, `SectionRow`: how deep, whether the unread view lists it, picked or with its parent, which way it moves among its siblings); in each account's account data (`de.tmrk.mothrix.sections`): an account's share, merging, `Sync` (used by `Accounts`), `Watch` (what of the store's content is news), `Said` (what an account says it stores) |
 | `update.rs` | updates of the terminal client and the desktop GUI from GitHub releases: looking, checking the signed `release.json` against the built-in key (`release_key.pub`), downloading, putting the new program in place; `Build` says what a build may do |

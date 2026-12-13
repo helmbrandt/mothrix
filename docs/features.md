@@ -325,6 +325,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   notifications, spell checking, and the rest; it says which mothrix
   this is (the version, and the commit for a build that is not a
   release), as `mothrix --version` does
+- "What's new" in the iPhone app's and the desktop GUI's settings
+  (About): what each release brought, newest first, from the
+  CHANGELOG.md the program was built with (also offline), its own
+  version marked
 - The iPhone app's nsh screens and the desktop GUI have the terminal's
   preferences in their settings, with its words and notes (what a link
   preview tells your server, what LanguageTool and GitHub get) and its

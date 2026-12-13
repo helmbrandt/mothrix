@@ -129,18 +129,21 @@ function LinkCard(props: { url: string; own: boolean }) {
   };
 }
 
+/** The classes of a run of Rust's Markdown, by its styles. */
+export function runClass(styles: string[]): string {
+  return [
+    styles.includes("bold") || styles.includes("heading") ? "font-semibold" : "",
+    styles.includes("italic") ? "italic" : "",
+    styles.includes("strike") ? "line-through" : "",
+    styles.includes("code") ? "font-mono text-[14px]" : "",
+    styles.includes("quote") ? "opacity-80" : "",
+  ].join(" ");
+}
+
 /** Rust's blocks of a message (styled runs, code blocks) as native text. */
 function Blocks(props: { blocks: Block[]; own: boolean }) {
   const color = props.own ? "text-primary-foreground" : "text-foreground";
   const link = props.own ? "underline text-primary-foreground" : "underline text-primary";
-  const runClass = (styles: string[]) =>
-    [
-      styles.includes("bold") || styles.includes("heading") ? "font-semibold" : "",
-      styles.includes("italic") ? "italic" : "",
-      styles.includes("strike") ? "line-through" : "",
-      styles.includes("code") ? "font-mono text-[14px]" : "",
-      styles.includes("quote") ? "opacity-80" : "",
-    ].join(" ");
   return (
     <View class="gap-1.5">
       {props.blocks.map((block) =>

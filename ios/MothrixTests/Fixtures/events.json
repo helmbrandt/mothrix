@@ -1508,5 +1508,52 @@
       "work/!b"
     ],
     "type": "found_rooms"
+  },
+  {
+    "asked": 13,
+    "releases": [
+      {
+        "lines": [
+          {
+            "runs": [
+              {
+                "link": null,
+                "styles": [],
+                "text": "Fixed"
+              }
+            ],
+            "type": "heading"
+          },
+          {
+            "depth": 0,
+            "runs": [
+              {
+                "link": null,
+                "styles": [
+                  "bold"
+                ],
+                "text": "Bold"
+              },
+              {
+                "link": null,
+                "styles": [],
+                "text": " and "
+              },
+              {
+                "link": null,
+                "styles": [
+                  "code"
+                ],
+                "text": "code"
+              }
+            ],
+            "type": "item"
+          }
+        ],
+        "running": false,
+        "version": "0.2.0"
+      }
+    ],
+    "type": "changelog"
   }
 ]

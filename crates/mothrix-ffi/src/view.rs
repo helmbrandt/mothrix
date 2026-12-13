@@ -255,6 +255,66 @@ pub enum Event {
         query: String,
         rooms: Vec<String>,
     },
+    /// What each release brought (answering `changelog`, with its
+    /// `asked`), newest first: the CHANGELOG.md this was built with.
+    Changelog {
+        asked: u64,
+        releases: Vec<ChangelogRelease>,
+    },
+}
+
+/// A release of the changelog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChangelogRelease {
+    pub version: String,
+    /// It is this program's version.
+    pub running: bool,
+    pub lines: Vec<ChangelogLine>,
+}
+
+/// A line of a release in the changelog, its Markdown as runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ChangelogLine {
+    Heading {
+        runs: Vec<rich::Run>,
+    },
+    Text {
+        runs: Vec<rich::Run>,
+    },
+    /// `depth`: 0 for an item of the list, 1 for one under it.
+    Item {
+        depth: u8,
+        runs: Vec<rich::Run>,
+    },
+}
+
+/// The built-in changelog as the screens are told it.
+fn changelog() -> Vec<ChangelogRelease> {
+    use mothrix_core::changelog::{self, Line};
+    changelog::releases(changelog::TEXT)
+        .into_iter()
+        .map(|release| ChangelogRelease {
+            running: release.version == env!("CARGO_PKG_VERSION"),
+            version: release.version,
+            lines: release
+                .lines
+                .into_iter()
+                .map(|line| match line {
+                    Line::Heading(text) => ChangelogLine::Heading {
+                        runs: rich::runs(&text),
+                    },
+                    Line::Text(text) => ChangelogLine::Text {
+                        runs: rich::runs(&text),
+                    },
+                    Line::Item { depth, text } => ChangelogLine::Item {
+                        depth,
+                        runs: rich::runs(&text),
+                    },
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// At most this many people are offered for an @-word.
@@ -647,6 +707,11 @@ pub enum Action {
         asked: u64,
         query: String,
     },
+    /// What each release brought: answered with `changelog`.
+    Changelog {
+        #[serde(default)]
+        asked: u64,
+    },
     PreviewLink {
         url: String,
     },
@@ -1001,6 +1066,7 @@ impl Action {
             | Self::ForwardTargets { .. }
             | Self::FindEmoji { .. }
             | Self::FindRoom { .. }
+            | Self::Changelog { .. }
             | Self::Mention { .. }
             | Self::AcceptInvitation { .. }
             | Self::Delete { .. }
@@ -1953,6 +2019,12 @@ impl View {
                     asked,
                     query,
                     rooms,
+                });
+            }
+            Action::Changelog { asked } => {
+                self.events.push(Event::Changelog {
+                    asked,
+                    releases: changelog(),
                 });
             }
             Action::AcceptInvitation { room } => {
@@ -5223,12 +5295,28 @@ mod tests {
                 query: "st".into(),
                 rooms: vec!["work/!b".into()],
             },
+            Event::Changelog {
+                asked: 13,
+                releases: vec![ChangelogRelease {
+                    version: "0.2.0".into(),
+                    running: false,
+                    lines: vec![
+                        ChangelogLine::Heading {
+                            runs: rich::runs("Fixed"),
+                        },
+                        ChangelogLine::Item {
+                            depth: 0,
+                            runs: rich::runs("**Bold** and `code`"),
+                        },
+                    ],
+                }],
+            },
         ]);
         // Every kind of event has to be among them. A new variant does
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 32;
+        const KINDS: usize = 33;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -5262,6 +5350,7 @@ mod tests {
             Event::ForwardTargets { .. } => 29,
             Event::FoundEmoji { .. } => 30,
             Event::FoundRooms { .. } => 31,
+            Event::Changelog { .. } => 32,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -6991,6 +7080,11 @@ mod tests {
             serde_json::json!({"type": "find_emoji", "asked": 21, "query": "cat"}),
         );
         assert_eq!(answered(&mut view, "found_emoji"), [21]);
+        act(
+            &mut view,
+            serde_json::json!({"type": "changelog", "asked": 23}),
+        );
+        assert_eq!(answered(&mut view, "changelog"), [23]);
         act(
             &mut view,
             serde_json::json!({"type": "find_room", "asked": 22, "query": "a"}),

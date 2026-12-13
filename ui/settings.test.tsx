@@ -132,3 +132,28 @@ test("the iPhone's settings say which mothrix this is, and send the log", async 
   await app.press("text:Send log");
   expect(app.host.calls().some((call) => call.name === "sendLog")).toBe(true);
 });
+
+test("What's new shows the releases Rust tells, this one marked", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  told.snapshot.open_room = null;
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:Settings");
+  await app.press("text:Settings");
+  await app.press("text:What's new");
+  const question = app.host
+    .posts()
+    .filter((post) => post.name === "act")
+    .map((post) => JSON.parse(String(post.data)))
+    .find((action) => action.type === "changelog");
+  expect(typeof question?.asked).toBe("number");
+  const run = (text: string, styles: string[] = []) => ({ text, styles, link: null });
+  const releases = [
+    { version: "0.2.0", running: true, lines: [{ type: "heading", runs: [run("Fixed")] }, { type: "item", depth: 0, runs: [run("Bold", ["bold"]), run(" and more")] }] },
+    { version: "0.1.0", running: false, lines: [{ type: "text", runs: [run("The first release.")] }] },
+  ];
+  await app.host.send("event", JSON.stringify({ type: "changelog", asked: question.asked, releases }));
+  await app.waitFor("text:this one");
+  await app.waitFor("text:The first release.");
+  await app.waitFor("text:0.1.0");
+});

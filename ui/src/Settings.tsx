@@ -409,7 +409,7 @@ function groups(rows: PrefRow[]): [string, PrefRow[]][] {
   return all;
 }
 
-export function SettingsPage() {
+export function SettingsPage(props: { onChanges: () => void }) {
   const adding = signal(false);
   // An account that came while the form was open: it is done.
   let known = accounts().length;
@@ -500,31 +500,40 @@ export function SettingsPage() {
             </Group>
           );
         }}
-        {onDesktop() ? null : <About />}
+        <About onChanges={props.onChanges} />
       </Scroll>
     </Page>
   );
 }
 
-/** Which mothrix this is, its source, and its logs to send (the
- * iPhone's: its host knows them). */
-function About() {
+/** Which mothrix this is, what each release brought, its source, and
+ * its logs to send (the iPhone's: its host knows the version, the source
+ * and the logs). */
+function About(props: { onChanges: () => void }) {
   const about = signal<{ version: string; source: string } | null>(null);
   void platform().about?.().then((said) => about.set(said));
+  const sendLog = !!platform().sendLog;
   return () => {
     const said = about();
     return (
       <Group
         title="About"
-        footer="The log is what mothrix noted while running (warnings, errors, the app going to the background and back; no messages), for when something goes wrong."
+        footer={
+          sendLog
+            ? "The log is what mothrix noted while running (warnings, errors, the app going to the background and back; no messages), for when something goes wrong."
+            : undefined
+        }
       >
         <Row label={said ? `mothrix ${said.version}` : "mothrix"} value="MPL-2.0" />
+        <Row label="What's new" onPress={props.onChanges} last={!said?.source && !sendLog}>
+          <Text class="text-muted-foreground text-[17px]">›</Text>
+        </Row>
         {said?.source ? (
-          <Row label="Source code" onPress={() => openUrl(said.source)}>
+          <Row label="Source code" onPress={() => openUrl(said.source)} last={!sendLog}>
             <Text class="text-muted-foreground text-[17px]">›</Text>
           </Row>
         ) : null}
-        {platform().sendLog ? <Row label="Send log" onPress={() => platform().sendLog?.()} last /> : null}
+        {sendLog ? <Row label="Send log" onPress={() => platform().sendLog?.()} last /> : null}
       </Group>
     );
   };

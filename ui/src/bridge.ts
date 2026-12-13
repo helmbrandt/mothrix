@@ -91,6 +91,7 @@ export const {
   forwardTargets,
   foundEmoji,
   foundRooms,
+  changelog,
   linkPreviews,
   emojiGroups,
   formats,
