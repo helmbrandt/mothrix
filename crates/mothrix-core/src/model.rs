@@ -5,8 +5,9 @@
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RoomEntry {
-    /// The room id; with several accounts, the key made from it (see
-    /// `accounts`).
+    /// The room id from the backend; in the client state, the room key
+    /// made from it (`profile/` in front for every profile but
+    /// `default`, see `accounts`).
     pub id: String,
     /// Index of the account the room belongs to.
     pub account: usize,

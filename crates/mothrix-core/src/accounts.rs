@@ -120,15 +120,9 @@ pub fn split_by_profile<'a>(profiles: &[String], key: &'a str) -> (String, &'a s
 /// A profile name made from a server address: "https://matrix.example.org"
 /// gives "matrix"; anything a folder cannot be called is left out.
 pub fn profile_from_server(server: &str) -> String {
-    let host = server
-        .trim()
+    let host = matrix::account::server_from_input(server)
         .trim_start_matches("https://")
         .trim_start_matches("http://");
-    // A Matrix id: the part after the colon is the server.
-    let host = match host.strip_prefix('@') {
-        Some(id) => id.split_once(':').map_or(id, |(_, server)| server),
-        None => host,
-    };
     let first = host.split(['.', ':', '/']).next().unwrap_or_default();
     clean_profile(first)
 }
@@ -779,7 +773,7 @@ impl Accounts {
                 all.sort_by_key(|hit| std::cmp::Reverse(hit.ts_ms));
                 app.on_update(ForFrontEnd::SearchResults {
                     query,
-                    room_id,
+                    room: room_id,
                     hits: all,
                 });
             }

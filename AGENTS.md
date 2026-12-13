@@ -63,6 +63,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `matrix.rs` | the backend of one account: sync, timelines, every `Command` |
 | `matrix/account.rs` | an account's files and getting a client for them: a profile's folder (`Paths`), the session file, the lock that keeps a second process out (`hold`) or the stores shared (`share_stores`), `restore`, `sign_in` (and `login`, the terminal's prompts), `sign_out` and `logout`, deleting the files (`forget`); the client it gives is what `matrix::spawn` runs |
 | `matrix/media.rs` | attachments on this computer: downloaded and saved under a safe name (`open_media`), then opened by the desktop, played with mpv (`stop_audio`), handed to the app (`hand_media_over`) or only kept, by what they are; `open_with_desktop` for files and addresses |
+| `matrix/events.rs` | `mothrix events`: a room's newest events as their shapes (`shape_of`: keys and the fields that say the format; of a message's words only how they are built), to share what a server sends without what was said |
 | `convert.rs` | timeline items of the SDK to `model::Item` |
 | `room_watch.rs` | decisions about the open room: read receipts, polls to read, pictures to fetch |
 | `stable_polls.rs` | polls in the event formats the SDK does not tally |

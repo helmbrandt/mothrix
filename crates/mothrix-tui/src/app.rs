@@ -1483,11 +1483,9 @@ impl App {
             }
             ForFrontEnd::LeftThread { root } => self.thread_failed(root),
             ForFrontEnd::Typing | ForFrontEnd::Members | ForFrontEnd::LinkPreview(_) => {}
-            ForFrontEnd::SearchResults {
-                query,
-                room_id,
-                hits,
-            } => self.on_search_results(query, room_id.is_none(), hits),
+            ForFrontEnd::SearchResults { query, room, hits } => {
+                self.on_search_results(query, room.is_none(), hits)
+            }
             ForFrontEnd::Reveal(event_id) => {
                 self.pending_reveal = Some(event_id);
                 self.try_reveal();

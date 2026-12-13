@@ -88,6 +88,7 @@ use crate::{
 };
 
 pub mod account;
+pub mod events;
 pub mod media;
 
 /// The sections to keep in the account, with the number of the write
@@ -250,209 +251,6 @@ async fn store_sections(client: &Client, sections: Vec<Section>, write: u64) -> 
             Raw::from_json(content),
         )
         .await?;
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Diagnostics
-// ---------------------------------------------------------------------------
-
-/// Replace every string, number and list item in `value` by its type, but
-/// keep the structure (keys) and a handful of fields that describe the
-/// event's format rather than its text. A message's text says only how it
-/// is built ([`text_shape`], [`html_shape`]): how many lines, which of
-/// them quoted, which HTML tags. Lets people share what a room's events
-/// look like without sharing what was said.
-pub fn shape_of(value: &Value) -> Value {
-    const KEEP: [&str; 8] = [
-        "msgtype",
-        "rel_type",
-        "kind",
-        "max_selections",
-        "membership",
-        "format",
-        "algorithm",
-        "mimetype",
-    ];
-    match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, inner)| {
-                    let kept =
-                        KEEP.contains(&key.as_str()) && !inner.is_object() && !inner.is_array();
-                    let shape = match (key.as_str(), inner) {
-                        _ if kept => inner.clone(),
-                        ("body", Value::String(text)) => Value::String(text_shape(text)),
-                        ("formatted_body", Value::String(html)) => Value::String(html_shape(html)),
-                        _ => shape_of(inner),
-                    };
-                    (key.clone(), shape)
-                })
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().take(3).map(shape_of).collect()),
-        Value::String(_) => Value::String("<text>".to_owned()),
-        Value::Number(_) => Value::String("<number>".to_owned()),
-        other => other.clone(),
-    }
-}
-
-/// Which of `rooms` (id, name) `typed` means: the one of that id, else
-/// the one of that name (whatever its case), else the only one whose name
-/// has it in it. Several of those: an error that names them, rather than
-/// a guess.
-fn pick_room(rooms: &[(&str, &str)], typed: &str) -> Result<Option<usize>> {
-    if let Some(at) = rooms.iter().position(|(id, _)| *id == typed) {
-        return Ok(Some(at));
-    }
-    let wanted = typed.to_lowercase();
-    let named: Vec<usize> = (0..rooms.len())
-        .filter(|at| rooms[*at].1.to_lowercase() == wanted)
-        .collect();
-    let found: Vec<usize> = if named.is_empty() {
-        (0..rooms.len())
-            .filter(|at| rooms[*at].1.to_lowercase().contains(&wanted))
-            .collect()
-    } else {
-        named
-    };
-    match found[..] {
-        [] => Ok(None),
-        [at] => Ok(Some(at)),
-        _ => {
-            let names: Vec<String> = found
-                .iter()
-                .map(|at| format!("\"{}\"", crate::message::for_terminal(rooms[*at].1)))
-                .collect();
-            bail!(
-                "several rooms are named like that: {}; give more of the name",
-                names.join(", ")
-            )
-        }
-    }
-}
-
-/// How a plain text is built, without a word of it: its lines, those
-/// quoted (`>`), and whether it begins with the quote some clients put in
-/// front of a reply (`> <@user:server> …`).
-fn text_shape(text: &str) -> String {
-    let lines = text.lines().count();
-    let quoted = text.lines().filter(|line| line.starts_with('>')).count();
-    let mut shape = format!("<text: {lines} line{}", if lines == 1 { "" } else { "s" });
-    if quoted > 0 {
-        let first = text.lines().next().unwrap_or_default();
-        let at = if first.starts_with('>') {
-            "from the first line"
-        } else {
-            "further down"
-        };
-        shape.push_str(&format!(", {quoted} quoted {at}"));
-        if first.starts_with("> <@") || first.starts_with("> * <@") {
-            shape.push_str(", starting with a user's id");
-        }
-    }
-    shape.push('>');
-    shape
-}
-
-/// How an HTML text is built, without a word of it: its tags in the order
-/// they first come, a link said by what it points at (a person, a room,
-/// a message, elsewhere).
-fn html_shape(html: &str) -> String {
-    let mut tags: Vec<String> = Vec::new();
-    let mut rest = html;
-    while let Some(at) = rest.find('<') {
-        rest = &rest[at + 1..];
-        let name: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .collect::<String>()
-            .to_ascii_lowercase();
-        if name.is_empty() {
-            continue;
-        }
-        let tag = if name == "a" {
-            let end = rest.find('>').unwrap_or(rest.len());
-            let attributes = &rest[..end];
-            let to = if attributes.contains("matrix.to/#/@") {
-                "person"
-            } else if attributes.contains("matrix.to/#/!") || attributes.contains("matrix.to/#/#") {
-                if attributes.contains("/$") {
-                    "message"
-                } else {
-                    "room"
-                }
-            } else {
-                "elsewhere"
-            };
-            format!("a({to})")
-        } else {
-            name
-        };
-        if !tags.contains(&tag) {
-            tags.push(tag);
-        }
-    }
-    if tags.is_empty() {
-        "<html: no tags>".to_owned()
-    } else {
-        format!("<html: {}>", tags.join(" "))
-    }
-}
-
-/// Print the most recent events of a room: type, sender, and the shape of
-/// the content (no message text).
-pub async fn print_events(client: &Client, room_name: Option<&str>, limit: u32) -> Result<()> {
-    let mut rooms = Vec::new();
-    for room in client.joined_rooms() {
-        let name = room
-            .display_name()
-            .await
-            .map(|name| name.to_string())
-            .unwrap_or_default();
-        rooms.push((room, name));
-    }
-    let (room, name) = match room_name {
-        // Without a name, the first room.
-        None => rooms.into_iter().next(),
-        Some(typed) => {
-            let listed: Vec<(&str, &str)> = rooms
-                .iter()
-                .map(|(room, name)| (room.room_id().as_str(), name.as_str()))
-                .collect();
-            pick_room(&listed, typed)?.map(|at| rooms.swap_remove(at))
-        }
-    }
-    .context(
-        "no such room among this account's (another account: --profile NAME; \
-         start mothrix once so it knows its rooms, then pass part of the room's name)",
-    )?;
-    // The name, and below the types and senders, are other people's
-    // text: nothing of it is to be obeyed by the terminal.
-    println!(
-        "# {}  ({limit} events, newest first; no words, only how texts are built)",
-        crate::message::for_terminal(&name)
-    );
-
-    let mut options = matrix_sdk::room::MessagesOptions::backward();
-    options.limit = UInt::from(limit);
-    let messages = room
-        .messages(options)
-        .await
-        .context("could not read the room's history")?;
-    for event in messages.chunk {
-        let Ok(value) = serde_json::from_str::<Value>(event.raw().json().get()) else {
-            continue;
-        };
-        let sender = value["sender"].as_str().unwrap_or("?");
-        let line = format!(
-            "{}  from {}\n    {}",
-            value["type"].as_str().unwrap_or("?"),
-            convert::localpart(sender),
-            shape_of(&value["content"]),
-        );
-        println!("{}", crate::message::for_terminal(&line));
-    }
     Ok(())
 }
 
@@ -1401,7 +1199,12 @@ async fn run(
     sync.start().await;
 
     let (account, account_commands) = mpsc::unbounded_channel();
-    tokio::spawn(account_lane(client.clone(), account_commands, tx.clone()));
+    tokio::spawn(account_lane(
+        client.clone(),
+        account_commands,
+        tx.clone(),
+        paused.subscribe(),
+    ));
     let (beside, beside_events) = mpsc::unbounded_channel();
     tokio::spawn(beside_lane(beside_events, tx.clone()));
     let _keeping = EndsWith(tokio::spawn(keep_sections(
@@ -1711,10 +1514,18 @@ fn parse_user(typed: &str) -> Result<OwnedUserId> {
 }
 
 /// Send fresh room details once the server had a moment to apply a change.
-fn refresh_details(room: Room, tx: &mpsc::UnboundedSender<Update>) {
-    let tx = tx.clone();
+fn refresh_details(
+    room: Room,
+    tx: &mpsc::UnboundedSender<Update>,
+    paused: &tokio::sync::watch::Receiver<bool>,
+) {
+    let (tx, mut paused) = (tx.clone(), paused.clone());
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(900)).await;
+        // Its people come from the store: not while paused.
+        if !resumed(&mut paused).await {
+            return;
+        }
         // The local member list does not always learn of the change (one
         // removed while invited stayed listed): ask the server again.
         room.mark_members_missing();
@@ -1828,21 +1639,29 @@ async fn space_children(space: &Room) -> Vec<String> {
         .collect()
 }
 
+/// A space of the room list, with the rooms it lists (by room id).
+struct Space {
+    id: String,
+    name: String,
+    children: Vec<String>,
+}
+
 /// Section names for the rooms that are in a space: the space's name, or
-/// `Space/Subspace` one level down. `spaces` is (id, name, children).
-pub fn space_sections(spaces: &[(String, String, Vec<String>)]) -> HashMap<String, String> {
-    // A slash would read as a subsection.
-    let clean = |name: &str| name.replace('/', "-").trim().to_owned();
+/// `Space/Subspace` one level down.
+fn space_sections(spaces: &[Space]) -> HashMap<String, String> {
     let parent_of = |id: &str| {
         spaces
             .iter()
-            .find(|(_, _, children)| children.iter().any(|child| child == id))
+            .find(|space| space.children.iter().any(|child| child == id))
     };
     let mut sections = HashMap::new();
-    for (id, name, children) in spaces {
+    for Space { id, name, children } in spaces {
         let section = match parent_of(id) {
-            Some((_, parent, _)) => format!("{}/{}", clean(parent), clean(name)),
-            None => clean(name),
+            Some(parent) => crate::sections::sub_name(
+                &crate::sections::part_name(&parent.name),
+                &crate::sections::part_name(name),
+            ),
+            None => crate::sections::part_name(name),
         };
         for child in children {
             // A room in a subspace is listed there, not again in the
@@ -1925,11 +1744,11 @@ async fn publish_rooms<R>(
                 .await,
         );
         if entry.is_space {
-            spaces.push((
-                entry.id.clone(),
-                entry.name.clone(),
-                space_children(room).await,
-            ));
+            spaces.push(Space {
+                id: entry.id.clone(),
+                name: entry.name.clone(),
+                children: space_children(room).await,
+            });
         }
         out.push(entry);
     }
@@ -2187,12 +2006,8 @@ impl Session {
             Command::Search { query, room_id } => {
                 let client = client.clone();
                 let tx = tx.clone();
-                let mut paused = paused.subscribe();
-                tokio::spawn(async move {
-                    // It reads the store's events: not while paused.
-                    if !resumed(&mut paused).await {
-                        return;
-                    }
+                // It reads the store's events: not while paused.
+                spawn_resumed(paused.subscribe(), async move {
                     let room = room_id.as_deref().and_then(|id| RoomId::parse(id).ok());
                     let hits = crate::search::search(&client, &query, room.as_deref()).await;
                     let _ = tx.send(Update::SearchResults {
@@ -2328,12 +2143,9 @@ impl Session {
             Command::Paginate => {
                 if let Some(current) = open.as_ref() {
                     let timeline = Arc::clone(&current.timeline);
-                    let mut paused = paused.subscribe();
-                    tokio::spawn(async move {
-                        // The page goes into the store: not while paused.
-                        if resumed(&mut paused).await {
-                            let _ = timeline.paginate_backwards(40).await;
-                        }
+                    // The page goes into the store: not while paused.
+                    spawn_resumed(paused.subscribe(), async move {
+                        let _ = timeline.paginate_backwards(40).await;
                     });
                 }
             }
@@ -2568,24 +2380,18 @@ impl Session {
                 let timeline = Arc::clone(timeline_of(open)?);
                 let client = client.clone();
                 let tx = tx.clone();
-                let mut paused = paused.subscribe();
                 // Downloads can take a while; do not hold up other commands.
-                tokio::spawn(async move {
-                    // Not into the store (its media cache) while paused.
-                    if resumed(&mut paused).await {
-                        let _ = tx.send(media::open_media(&client, &timeline, event_id).await);
-                    }
+                // Not into the store (its media cache) while paused.
+                spawn_resumed(paused.subscribe(), async move {
+                    let _ = tx.send(media::open_media(&client, &timeline, event_id).await);
                 });
             }
             Command::RoomDetails { room_id } => {
                 let room = room_of(client, &room_id)?;
                 let tx = tx.clone();
-                let mut paused = paused.subscribe();
-                tokio::spawn(async move {
-                    // Its people come from the store: not while paused.
-                    if resumed(&mut paused).await {
-                        let _ = tx.send(Update::RoomDetails(room_details(&room).await));
-                    }
+                // Its people come from the store: not while paused.
+                spawn_resumed(paused.subscribe(), async move {
+                    let _ = tx.send(Update::RoomDetails(room_details(&room).await));
                 });
             }
             Command::EditHistory { room_id, event_id } => {
@@ -2605,12 +2411,8 @@ impl Session {
                     }
                 };
                 let tx = tx.clone();
-                let mut paused = paused.subscribe();
-                tokio::spawn(async move {
-                    // Edits are decrypted, the store's work: not while paused.
-                    if !resumed(&mut paused).await {
-                        return;
-                    }
+                // Edits are decrypted, the store's work: not while paused.
+                spawn_resumed(paused.subscribe(), async move {
                     let versions = match edit_history(&room, &id).await {
                         Ok(versions) => versions,
                         Err(error) => {
@@ -2639,7 +2441,7 @@ impl Session {
                         return;
                     };
                     // Not into the store (its media cache) while paused.
-                    if paused.wait_for(|paused| !*paused).await.is_err() {
+                    if !resumed(&mut paused).await {
                         return;
                     }
                     if let Some(png) = fetch_avatar(&client, &url).await {
@@ -2653,11 +2455,8 @@ impl Session {
             }
             Command::OwnAvatar => {
                 let (client, tx) = (client.clone(), tx.clone());
-                let mut paused = paused.subscribe();
-                tokio::spawn(async move {
-                    if paused.wait_for(|paused| !*paused).await.is_err() {
-                        return;
-                    }
+                // Not into the store (its media cache) while paused.
+                spawn_resumed(paused.subscribe(), async move {
                     let Some(user_id) = client.user_id().map(|id| id.to_string()) else {
                         return;
                     };
@@ -2672,11 +2471,8 @@ impl Session {
             }
             Command::MarkRead { room_id } => {
                 let room = room_of(client, &room_id)?;
-                let mut paused = paused.subscribe();
-                tokio::spawn(async move {
-                    if resumed(&mut paused).await {
-                        read_newest(&room).await;
-                    }
+                spawn_resumed(paused.subscribe(), async move {
+                    read_newest(&room).await;
                 });
             }
             Command::SetSections { write, sections } => {
@@ -2732,9 +2528,10 @@ async fn account_lane(
     client: Client,
     mut commands: mpsc::UnboundedReceiver<Command>,
     tx: mpsc::UnboundedSender<Update>,
+    paused: tokio::sync::watch::Receiver<bool>,
 ) {
     while let Some(command) = commands.recv().await {
-        if let Err(error) = account_command(&client, command, &tx).await {
+        if let Err(error) = account_command(&client, command, &tx, &paused).await {
             let _ = tx.send(Update::Notice(format!("{error:#}")));
         }
     }
@@ -2744,6 +2541,7 @@ async fn account_command(
     client: &Client,
     command: Command,
     tx: &mpsc::UnboundedSender<Update>,
+    paused: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     match command {
         Command::SendForwarded {
@@ -2765,17 +2563,13 @@ async fn account_command(
             let _ = tx.send(Update::Notice(format!("Forwarded to {name}.")));
         }
         Command::SetFavourite { room_id, value } => {
-            let room = client
-                .get_room(&RoomId::parse(&room_id)?)
-                .ok_or_else(|| anyhow!("unknown room"))?;
+            let room = room_of(client, &room_id)?;
             room.set_is_favourite(value, None)
                 .await
                 .context("could not change the pin")?;
         }
         Command::SetLowPriority { room_id, value } => {
-            let room = client
-                .get_room(&RoomId::parse(&room_id)?)
-                .ok_or_else(|| anyhow!("unknown room"))?;
+            let room = room_of(client, &room_id)?;
             room.set_is_low_priority(value, None)
                 .await
                 .context("could not change the priority")?;
@@ -2796,7 +2590,7 @@ async fn account_command(
                 .await
                 .with_context(|| format!("could not invite {user}"))?;
             let _ = tx.send(Update::Notice(format!("Invited {user}.")));
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::Kick { room_id, user_id } => {
             let room = room_of(client, &room_id)?;
@@ -2805,7 +2599,7 @@ async fn account_command(
                 .await
                 .with_context(|| format!("could not remove {user}"))?;
             let _ = tx.send(Update::Notice(format!("Removed {user} from the room.")));
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::Unban { room_id, user_id } => {
             let room = room_of(client, &room_id)?;
@@ -2816,7 +2610,7 @@ async fn account_command(
             let _ = tx.send(Update::Notice(format!(
                 "{user} may come back (with an invitation where one is needed)."
             )));
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::SetRole {
             room_id,
@@ -2829,7 +2623,7 @@ async fn account_command(
                 .await
                 .with_context(|| format!("could not change the role of {user}"))?;
             let _ = tx.send(Update::Notice(format!("Changed the role of {user}.")));
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::SetPermission {
             room_id,
@@ -2840,7 +2634,7 @@ async fn account_command(
             change_power_levels(&room, |levels| set_permission(levels, permission, level))
                 .await
                 .context("could not change the permission")?;
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::SetJoining { room_id, joining } => {
             use crate::room_settings::Joining;
@@ -2855,7 +2649,7 @@ async fn account_command(
                 .update_join_rule(rule)
                 .await
                 .context("could not change who may join")?;
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::SetHistory { room_id, history } => {
             use crate::room_settings::History;
@@ -2870,7 +2664,7 @@ async fn account_command(
                 .update_room_history_visibility(visibility)
                 .await
                 .context("could not change who reads the history")?;
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::EnableEncryption { room_id } => {
             let room = room_of(client, &room_id)?;
@@ -2878,7 +2672,7 @@ async fn account_command(
                 .await
                 .context("could not turn encryption on")?;
             let _ = tx.send(Update::Notice("The room is encrypted now.".to_owned()));
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::Ban { room_id, user_id } => {
             let room = room_of(client, &room_id)?;
@@ -2887,21 +2681,21 @@ async fn account_command(
                 .await
                 .with_context(|| format!("could not ban {user}"))?;
             let _ = tx.send(Update::Notice(format!("Banned {user}.")));
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::SetRoomName { room_id, name } => {
             let room = room_of(client, &room_id)?;
             room.set_name(name)
                 .await
                 .context("could not rename the room")?;
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::SetTopic { room_id, topic } => {
             let room = room_of(client, &room_id)?;
             room.set_room_topic(&topic)
                 .await
                 .context("could not change the topic")?;
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::SetOwnAvatar { data, mime } => {
             let mime: mime_guess::mime::Mime = mime.parse().context("not a picture")?;
@@ -2929,7 +2723,7 @@ async fn account_command(
             room.upload_avatar(&mime, data, None)
                 .await
                 .context("could not change the room's picture")?;
-            refresh_details(room, tx);
+            refresh_details(room, tx, paused);
         }
         Command::StartDm { user_id } => {
             let user = parse_user(&user_id)?;
@@ -3863,12 +3657,8 @@ async fn timeline_loop(
         let room = room.clone();
         let room_id = room_id.clone();
         let tx = tx.clone();
-        let mut paused = paused.clone();
-        tokio::spawn(async move {
-            // The members go into the store: not while paused.
-            if !resumed(&mut paused).await {
-                return;
-            }
+        // The members go into the store: not while paused.
+        spawn_resumed(paused.clone(), async move {
             timeline.fetch_members().await;
             if let Ok(joined) = room.members_no_sync(RoomMemberships::JOIN).await {
                 let members = joined
@@ -4250,6 +4040,20 @@ async fn load_poll_events(
 /// account is gone, and nobody will say that it goes on.
 async fn resumed(paused: &mut tokio::sync::watch::Receiver<bool>) -> bool {
     paused.wait_for(|paused| !*paused).await.is_ok()
+}
+
+/// Do `work`, which goes into the store, in a task of its own once the
+/// app is not paused ([`resumed`]); never, when the account is gone
+/// first.
+fn spawn_resumed(
+    mut paused: tokio::sync::watch::Receiver<bool>,
+    work: impl Future<Output = ()> + Send + 'static,
+) {
+    tokio::spawn(async move {
+        if resumed(&mut paused).await {
+            work.await;
+        }
+    });
 }
 
 /// How long to wait before a poll's answers are read once more, after
@@ -4776,7 +4580,7 @@ mod tests {
     use super::{
         BackupStep, EMPTY_LIST_GRACE, EmptyListGate, MessageParts, MessageType, Notify,
         RecoveryState, backup_step, build_poll_start, desktop_opens, holds_encrypted_file, mode_of,
-        notify_of, pick_clipboard_image_type, pick_room, shape_of, unread_counts,
+        notify_of, pick_clipboard_image_type, unread_counts,
     };
 
     #[test]
@@ -4915,14 +4719,14 @@ mod tests {
 
     #[test]
     fn rooms_get_the_section_of_their_space_one_level_deep() {
-        let id = |name: &str| name.to_owned();
+        let space = |id: &str, name: &str, children: &[&str]| super::Space {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            children: children.iter().map(|child| (*child).to_owned()).collect(),
+        };
         let spaces = vec![
-            (
-                id("!school"),
-                id("School"),
-                vec![id("!hall"), id("!7b"), id("!maths")],
-            ),
-            (id("!7b"), id("Class 7b / A"), vec![id("!maths")]),
+            space("!school", "School", &["!hall", "!7b", "!maths"]),
+            space("!7b", "Class 7b / A", &["!maths"]),
         ];
         let sections = super::space_sections(&spaces);
         assert_eq!(sections["!hall"], "School");
@@ -4944,62 +4748,6 @@ mod tests {
         assert_eq!(pick_clipboard_image_type("text/plain\nUTF8_STRING\n"), None);
     }
 
-    #[test]
-    fn a_room_is_picked_by_its_id_its_whole_name_or_the_only_name_with_it() {
-        let rooms = [
-            ("!a:x", "Berlin Support"),
-            ("!b:x", "Berlin Support Info"),
-            ("!C:x", "Hamburg"),
-        ];
-        // The whole name wins over one that only has it in it.
-        assert_eq!(pick_room(&rooms, "berlin support").unwrap(), Some(0));
-        assert_eq!(pick_room(&rooms, "info").unwrap(), Some(1));
-        // An id as it is, upper case and all.
-        assert_eq!(pick_room(&rooms, "!C:x").unwrap(), Some(2));
-        assert_eq!(pick_room(&rooms, "Munich").unwrap(), None);
-        // Several: no guess.
-        let error = pick_room(&rooms, "berlin").unwrap_err().to_string();
-        assert!(error.contains("\"Berlin Support Info\""), "{error}");
-    }
-
-    #[test]
-    fn event_shapes_keep_structure_but_hide_text() {
-        let shape = shape_of(&serde_json::json!({
-            "msgtype": "m.text",
-            "body": "secret words",
-            "m.poll": {"kind": "m.disclosed", "max_selections": 2, "answers": [{"m.id": "a"}]},
-            "m.relates_to": {"rel_type": "m.reference", "event_id": "$abc"},
-        }));
-        assert_eq!(shape["msgtype"], "m.text");
-        assert_eq!(shape["body"], "<text: 1 line>");
-        assert_eq!(shape["m.poll"]["kind"], "m.disclosed");
-        assert_eq!(shape["m.poll"]["max_selections"], 2);
-        assert_eq!(shape["m.poll"]["answers"][0]["m.id"], "<text>");
-        assert_eq!(shape["m.relates_to"]["rel_type"], "m.reference");
-        assert_eq!(shape["m.relates_to"]["event_id"], "<text>");
-
-        // How a message is built, without its words.
-        let shape = shape_of(&serde_json::json!({
-            "body": "> <@amy:x> secret\n> more\n\nmy answer",
-            "formatted_body": "<mx-reply><blockquote><a href=\"https://matrix.to/#/!r:x/$e\">In reply to</a> \
-                <a href=\"https://matrix.to/#/@amy:x\">Amy</a><br>secret</blockquote></mx-reply><p>my <b>answer</b></p>",
-            "m.new_content": {"body": "> quoted later?\nno: first"},
-        }));
-        assert_eq!(
-            shape["body"],
-            "<text: 4 lines, 2 quoted from the first line, starting with a user's id>"
-        );
-        assert_eq!(
-            shape["formatted_body"],
-            "<html: mx-reply blockquote a(message) a(person) br p b>"
-        );
-        assert_eq!(
-            shape["m.new_content"]["body"],
-            "<text: 2 lines, 1 quoted from the first line>"
-        );
-        let shown = shape.to_string();
-        assert!(!shown.contains("secret") && !shown.contains("amy") && !shown.contains("answer"));
-    }
     use crate::model::Member;
 
     fn member(user_id: &str, name: &str) -> Member {

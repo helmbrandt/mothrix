@@ -257,6 +257,18 @@ pub fn label(name: &str) -> &str {
     name.split_once('/').map_or(name, |(_, label)| label)
 }
 
+/// The name of the subsection `sub` of `parent`: `Parent/Name`.
+pub fn sub_name(parent: &str, sub: &str) -> String {
+    format!("{parent}/{sub}")
+}
+
+/// One part of a section's name made of a name from elsewhere (a
+/// space's): plain ([`plain_name`]), trimmed, and a slash in it a dash,
+/// which would else read as a subsection.
+pub fn part_name(name: &str) -> String {
+    plain_name(name).replace('/', "-").trim().to_owned()
+}
+
 /// Whether the unread view lists an own section too, read or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -545,7 +557,7 @@ impl OwnSections {
                     .iter()
                     .find(|section| same(&section.name, parent))
                     .map_or(parent, |section| section.name.as_str());
-                format!("{parent}/{sub}")
+                sub_name(parent, sub)
             }
             _ => parts[0].to_owned(),
         };
@@ -596,14 +608,6 @@ impl OwnSections {
     }
 }
 
-/// The running account a room key belongs to, and the room's id there;
-/// none for a room of an account that is not running (signed out, left
-/// out at this start): its keys wait in the sections, and are neither
-/// another account's to store on its server nor to take out.
-fn owner<'a>(prefixes: &[String], key: &'a str) -> Option<(usize, &'a str)> {
-    split(prefixes, key)
-}
-
 /// What of `sections` belongs to `account`: every section that holds its
 /// rooms, and the parent of each such subsection, in order, with only its
 /// rooms (as ids). Nothing else: a section that would hold nothing on a
@@ -617,8 +621,11 @@ pub fn share(sections: &[Section], prefixes: &[String], account: usize) -> Vec<S
             rooms: section
                 .rooms
                 .iter()
+                // A room of an account that is not running has no owner
+                // ([`split`]): its key waits in the sections, neither
+                // another account's to store nor to take out.
                 .filter_map(|key| {
-                    let (owner, id) = owner(prefixes, key)?;
+                    let (owner, id) = split(prefixes, key)?;
                     (owner == account).then(|| id.to_owned())
                 })
                 .collect(),
@@ -642,7 +649,7 @@ pub fn share(sections: &[Section], prefixes: &[String], account: usize) -> Vec<S
 /// it.
 fn merge(sections: &mut Vec<Section>, prefixes: &[String], account: usize, theirs: &[Section]) {
     let prefix = prefixes.get(account).cloned().unwrap_or_default();
-    let mine = |key: &String| owner(prefixes, key).is_some_and(|(owner, _)| owner == account);
+    let mine = |key: &String| split(prefixes, key).is_some_and(|(owner, _)| owner == account);
     let had: Vec<String> = sections
         .iter()
         .filter(|section| section.rooms.iter().any(mine))

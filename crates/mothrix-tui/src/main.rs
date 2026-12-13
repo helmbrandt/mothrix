@@ -577,7 +577,7 @@ async fn run() -> Result<()> {
             let client = matrix::account::restore(&paths)
                 .await?
                 .context("not signed in; run `mothrix login` first")?;
-            matrix::print_events(&client, room.as_deref(), limit).await
+            matrix::events::print_events(&client, room.as_deref(), limit).await
         }
         Mode::Pushers(action) => {
             let client = matrix::account::restore(&paths)

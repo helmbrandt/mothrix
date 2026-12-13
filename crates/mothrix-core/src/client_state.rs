@@ -162,13 +162,13 @@ pub enum ForFrontEnd {
     /// The answer to [`Command::EditHistory`]: the first version, then
     /// each edit; empty where they could not be loaded.
     EditHistory {
-        room_id: String,
+        room: String,
         event_id: String,
         versions: Vec<crate::model::Version>,
     },
     /// The answer to [`Command::RoomAvatar`], a small square PNG.
     RoomAvatar {
-        room_id: String,
+        room: String,
         url: String,
         png: Vec<u8>,
     },
@@ -180,11 +180,11 @@ pub enum ForFrontEnd {
         event_id: String,
         preview: crate::model::Preview,
     },
-    /// Results of the search that asked for `query` in the room
-    /// `room_id`, or with `None` everywhere, over all accounts.
+    /// Results of the search that asked for `query` in the room `room`
+    /// (its key), or with `None` everywhere, over all accounts.
     SearchResults {
         query: String,
-        room_id: Option<String>,
+        room: Option<String>,
         hits: Vec<crate::model::SearchHit>,
     },
     /// The message asked for with [`Command::Reveal`] is now loaded.
@@ -836,13 +836,15 @@ impl ClientState {
                 event_id,
                 versions,
             } => ForFrontEnd::EditHistory {
-                room_id,
+                room: room_id,
                 event_id,
                 versions,
             },
-            Update::RoomAvatar { room_id, url, png } => {
-                ForFrontEnd::RoomAvatar { room_id, url, png }
-            }
+            Update::RoomAvatar { room_id, url, png } => ForFrontEnd::RoomAvatar {
+                room: room_id,
+                url,
+                png,
+            },
             Update::OwnAvatar { user_id, png } => ForFrontEnd::OwnAvatar { user_id, png },
             Update::Preview { event_id, preview } => ForFrontEnd::Preview { event_id, preview },
             Update::SearchResults {
@@ -851,7 +853,7 @@ impl ClientState {
                 hits,
             } => ForFrontEnd::SearchResults {
                 query,
-                room_id,
+                room: room_id,
                 hits,
             },
             Update::Reveal(event_id) => ForFrontEnd::Reveal(event_id),

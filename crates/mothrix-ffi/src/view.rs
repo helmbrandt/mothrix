@@ -2906,12 +2906,12 @@ impl Frontend for View {
             }
             // The app does not ask for them yet.
             ForFrontEnd::EditHistory {
-                room_id,
+                room,
                 event_id,
                 versions,
             } => {
                 // Asked about the conversation shown: another room's is late.
-                if self.state.open_room.as_deref() == Some(room_id.as_str()) {
+                if self.state.open_room.as_deref() == Some(room.as_str()) {
                     self.events.push(Event::EditHistory {
                         asked: Asked::answers(&self.asked.history, &event_id),
                         event_id,
@@ -2929,20 +2929,20 @@ impl Frontend for View {
                     self.events.push(Event::Picture { event_id, url });
                 }
             }
-            ForFrontEnd::RoomAvatar { room_id, url, png } => {
+            ForFrontEnd::RoomAvatar { room, url, png } => {
                 // Unless it changed again, or pictures were switched off.
                 let current = self
                     .state
                     .rooms
                     .iter()
-                    .any(|room| room.id == room_id && room.avatar.as_ref() == Some(&url));
+                    .any(|entry| entry.id == room && entry.avatar.as_ref() == Some(&url));
                 if current && self.state.prefs.avatars == "pictures" {
                     let url = format!(
                         "data:image/png;base64,{}",
                         base64::engine::general_purpose::STANDARD.encode(&png)
                     );
-                    self.avatars.insert(room_id.clone(), url.clone());
-                    self.events.push(Event::Avatar { room: room_id, url });
+                    self.avatars.insert(room.clone(), url.clone());
+                    self.events.push(Event::Avatar { room, url });
                 }
             }
             // Kept with the rooms' pictures, under the user id.
@@ -3012,7 +3012,7 @@ impl Frontend for View {
             ForFrontEnd::Notice(text) => self.notice(text),
             ForFrontEnd::SearchResults {
                 query,
-                room_id,
+                room,
                 mut hits,
             } => {
                 // In one line, without Markdown's marks, as the list
@@ -3021,7 +3021,9 @@ impl Frontend for View {
                     hit.text = mothrix_core::message::one_line(&hit.text);
                 }
                 let asked = match &self.asked.search {
-                    Some((asked, searched, room)) if *searched == query && *room == room_id => {
+                    Some((asked, searched, asked_in))
+                        if *searched == query && *asked_in == room =>
+                    {
                         *asked
                     }
                     _ => 0,

@@ -458,8 +458,9 @@ fn prompt(label: &str) -> Result<String> {
     Ok(line.trim().to_owned())
 }
 
-/// The server part of a Matrix ID, or the input itself when it is not one.
-fn server_from_input(input: &str) -> &str {
+/// The server part of a Matrix ID (`@you:server`), or the input itself
+/// when it is not one; trimmed either way.
+pub(crate) fn server_from_input(input: &str) -> &str {
     let input = input.trim();
     match input.strip_prefix('@') {
         Some(rest) => rest
