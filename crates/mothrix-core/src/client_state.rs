@@ -16,7 +16,7 @@ use crate::{
     drafts::Drafts,
     features::Features,
     matrix::{Command, Update},
-    model::{Item, Member, RoomEntry},
+    model::{Conversation, Item, Member, RoomEntry},
     prefs::Prefs,
     sections::OwnSections,
     sidebar::Folds,
@@ -194,11 +194,7 @@ pub enum ForFrontEnd {
     MediaFile { event_id: String, path: String },
     /// A message was refused, since the conversation it was written in
     /// is not the one followed (any more): its text, to give back.
-    NotSent {
-        room_id: String,
-        thread: Option<String>,
-        text: String,
-    },
+    NotSent { into: Conversation, text: String },
     /// An attachment asked for with [`Command::OpenMedia`] is on disk and
     /// was not opened ([`Update::MediaKept`]).
     MediaKept {
@@ -721,8 +717,11 @@ impl ClientState {
     /// (its key) and the thread in it. Commands that write name it
     /// ([`Command::Send`]), and the account refuses them when it follows
     /// another by then.
-    pub fn conversation(&self) -> Option<(String, Option<String>)> {
-        Some((self.open_room.clone()?, self.open_thread.clone()))
+    pub fn conversation(&self) -> Option<Conversation> {
+        Some(Conversation::new(
+            self.open_room.clone()?,
+            self.open_thread.clone(),
+        ))
     }
 
     /// Who of the open room's members an @-word being written (`query`,
@@ -858,15 +857,7 @@ impl ClientState {
             },
             Update::Reveal(event_id) => ForFrontEnd::Reveal(event_id),
             Update::MediaFile { event_id, path } => ForFrontEnd::MediaFile { event_id, path },
-            Update::NotSent {
-                room_id,
-                thread,
-                text,
-            } => ForFrontEnd::NotSent {
-                room_id,
-                thread,
-                text,
-            },
+            Update::NotSent { into, text } => ForFrontEnd::NotSent { into, text },
             Update::MediaKept {
                 event_id,
                 path,

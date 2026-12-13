@@ -77,8 +77,8 @@ use tokio::{sync::mpsc, task::JoinHandle};
 use crate::{
     convert::{self, Names, StablePolls},
     model::{
-        Item, Latest, Member, Notify, PollFormat, Preview, RoomDetails, RoomEntry, RoomMember,
-        SearchHit, Section, VerifyState,
+        Conversation, Item, Latest, Member, Notify, PollFormat, Preview, RoomDetails, RoomEntry,
+        RoomMember, SearchHit, Section, VerifyState,
     },
     preview,
     room_watch::{RoomWatch, Seen},
@@ -378,8 +378,7 @@ pub enum Update {
     /// it was written in is not the one followed (any more): its text,
     /// for the front end to give back to the user.
     NotSent {
-        room_id: String,
-        thread: Option<String>,
+        into: Conversation,
         text: String,
     },
     /// An attachment asked for with [`Command::OpenMedia`] is on disk and
@@ -413,12 +412,12 @@ impl Command {
     pub fn room_id_mut(&mut self) -> Option<&mut String> {
         match self {
             Self::To { command, .. } => command.room_id_mut(),
+            Self::Send { into, .. }
+            | Self::SendFile { into, .. }
+            | Self::SendVoice { into, .. }
+            | Self::PasteImage { into }
+            | Self::CreatePoll { into, .. } => Some(&mut into.room),
             Self::Open(room_id)
-            | Self::Send { room_id, .. }
-            | Self::SendFile { room_id, .. }
-            | Self::SendVoice { room_id, .. }
-            | Self::PasteImage { room_id, .. }
-            | Self::CreatePoll { room_id, .. }
             | Self::SetFavourite { room_id, .. }
             | Self::SetLowPriority { room_id, .. }
             | Self::SetNotify { room_id, .. }
@@ -493,11 +492,11 @@ impl Update {
             | Self::Thread { room_id, .. }
             | Self::ThreadFailed { room_id, .. }
             | Self::GoTo(room_id)
-            | Self::NotSent { room_id, .. }
             | Self::Typing { room_id, .. }
             | Self::Members { room_id, .. }
             | Self::EditHistory { room_id, .. }
             | Self::RoomAvatar { room_id, .. } => vec![room_id],
+            Self::NotSent { into, .. } => vec![&mut into.room],
             Self::RoomDetails(details) => vec![&mut details.room_id],
             Self::SearchResults { room_id, hits, .. } => room_id
                 .iter_mut()
@@ -560,9 +559,8 @@ pub enum Command {
     /// Like everything that writes something new into the conversation
     /// (this, [`Command::SendFile`], [`Command::SendVoice`],
     /// [`Command::CreatePoll`], [`Command::PasteImage`]), it names the
-    /// room it was written in and the `thread` there (its first message;
-    /// none for the room's own conversation), and is refused when that
-    /// is not the conversation followed ([`written_into`]): what the
+    /// conversation it was written `into`, and is refused when that is
+    /// not the conversation followed ([`written_into`]): what the
     /// front end shows and what the backend follows differ for a moment
     /// after every change, and for good after a thread failed to open.
     /// Of a refused message the text comes back ([`Update::NotSent`]).
@@ -571,8 +569,7 @@ pub enum Command {
     /// what one does: the front end read the message box
     /// ([`crate::composed::Composed`]); nothing here reads `/me` again.
     Send {
-        room_id: String,
-        thread: Option<String>,
+        into: Conversation,
         text: String,
         emote: bool,
         mentions: Vec<Member>,
@@ -591,8 +588,7 @@ pub enum Command {
     },
     /// Upload a local file into the conversation named.
     SendFile {
-        room_id: String,
-        thread: Option<String>,
+        into: Conversation,
         path: String,
         /// Text to show with it.
         caption: Option<String>,
@@ -600,8 +596,7 @@ pub enum Command {
     /// Upload a recorded voice message into the conversation named
     /// (MSC3245): its length and loudness over time (values 0 to 1).
     SendVoice {
-        room_id: String,
-        thread: Option<String>,
+        into: Conversation,
         path: String,
         duration_ms: u64,
         waveform: Vec<f32>,
@@ -609,8 +604,7 @@ pub enum Command {
     /// Send the picture that is on the system clipboard into the
     /// conversation named.
     PasteImage {
-        room_id: String,
-        thread: Option<String>,
+        into: Conversation,
     },
     /// Ctrl+V: hand the clipboard's picture (as a file) or text to the UI.
     ClipboardPaste,
@@ -642,8 +636,7 @@ pub enum Command {
     Paginate,
     /// A new poll, in the conversation named.
     CreatePoll {
-        room_id: String,
-        thread: Option<String>,
+        into: Conversation,
         question: String,
         answers: Vec<String>,
         multiple: bool,
@@ -1933,18 +1926,16 @@ impl Session {
                 }
             }
             Command::Send {
-                room_id,
-                thread,
+                into,
                 text,
                 emote,
                 mentions,
             } => {
                 // Refused, the text goes back to whoever wrote it, as it
                 // was typed.
-                let Ok(timeline) = written_into(open, &room_id, &thread, String::new) else {
+                let Ok(timeline) = written_into(open, &into, String::new) else {
                     let _ = tx.send(Update::NotSent {
-                        room_id,
-                        thread,
+                        into,
                         text: crate::composed::as_typed(&text, emote),
                     });
                     return Ok(());
@@ -1956,14 +1947,12 @@ impl Session {
                     .context("could not send the message")?;
             }
             Command::SendFile {
-                room_id,
-                thread,
+                into,
                 path,
                 caption,
             } => {
-                let timeline = written_into(open, &room_id, &thread, || {
-                    unsent_file(&path, caption.as_deref())
-                })?;
+                let timeline =
+                    written_into(open, &into, || unsent_file(&path, caption.as_deref()))?;
                 let file = Attachment::prepare(&path, caption).await?;
                 let _ = tx.send(Update::Notice(format!("Sending {}…", file.name)));
                 // The queue has read the file when this returns.
@@ -1975,14 +1964,12 @@ impl Session {
                 queued.with_context(|| format!("could not send {}", file.name))?;
             }
             Command::SendVoice {
-                room_id,
-                thread,
+                into,
                 path,
                 duration_ms,
                 waveform,
             } => {
-                let timeline =
-                    written_into(open, &room_id, &thread, || "the voice message".to_owned())?;
+                let timeline = written_into(open, &into, || "the voice message".to_owned())?;
                 let mut file = Attachment::prepare(&path, None).await?;
                 file.make_voice(duration_ms, waveform);
                 timeline
@@ -2036,13 +2023,13 @@ impl Session {
                     let _ = tx.send(update);
                 });
             }
-            Command::PasteImage { room_id, thread } => {
+            Command::PasteImage { into } => {
                 // Beside the loop, like the two below: a clipboard tool
                 // waits for the program that owns the clipboard, which
                 // may never answer, and a verification's start waits for
                 // the server. The picture goes into the conversation that
                 // was followed when it was asked for.
-                let timeline = Arc::clone(written_into(open, &room_id, &thread, || {
+                let timeline = Arc::clone(written_into(open, &into, || {
                     "the pasted picture".to_owned()
                 })?);
                 let tx = tx.clone();
@@ -2214,15 +2201,14 @@ impl Session {
                     .context("could not send the reaction")?;
             }
             Command::CreatePoll {
-                room_id,
-                thread,
+                into,
                 question,
                 answers,
                 multiple,
                 hidden,
             } => {
                 let content = build_poll_start(&question, &answers, multiple, hidden)?;
-                written_into(open, &room_id, &thread, || unsent_poll(&question, &answers))?
+                written_into(open, &into, || unsent_poll(&question, &answers))?
                     .send(AnyMessageLikeEventContent::UnstablePollStart(
                         UnstablePollStartEventContent::New(content),
                     ))
@@ -3433,8 +3419,7 @@ async fn beside_lane(
 }
 
 /// The conversation followed, for writing something new into it that was
-/// written for `room_id` and the `thread` there (none: the room's own
-/// conversation). Refused when that is not the one followed: a message
+/// written `into` that conversation. Refused when that is not the one followed: a message
 /// written in a thread that then could not be opened must not go into
 /// the room's own conversation, which is followed in its place, nor a
 /// file picked in one room into another opened meanwhile. The refusal
@@ -3442,12 +3427,11 @@ async fn beside_lane(
 /// text does ([`Update::NotSent`]).
 fn written_into<'a>(
     open: &'a Option<OpenRoom>,
-    room_id: &str,
-    thread: &Option<String>,
+    into: &Conversation,
     what: impl FnOnce() -> String,
 ) -> Result<&'a Arc<Timeline>> {
     open.as_ref()
-        .filter(|current| writes_into(&current.room_id, &current.thread, room_id, thread))
+        .filter(|current| writes_into(&current.room_id, &current.thread, into))
         .map(|current| &current.timeline)
         .ok_or_else(|| anyhow!("Not sent: {}: that conversation is no longer open.", what()))
 }
@@ -3471,15 +3455,10 @@ fn unsent_poll(question: &str, answers: &[String]) -> String {
     format!("the poll \"{question}\" ({})", answers.join(", "))
 }
 
-/// Whether what was written for `room_id` and `thread` goes into the
-/// conversation followed (`open_room`, `open_thread`).
-fn writes_into(
-    open_room: &str,
-    open_thread: &Option<String>,
-    room_id: &str,
-    thread: &Option<String>,
-) -> bool {
-    open_room == room_id && open_thread == thread
+/// Whether what was written `into` a conversation goes into the one
+/// followed (`open_room`, `open_thread`).
+fn writes_into(open_room: &str, open_thread: &Option<String>, into: &Conversation) -> bool {
+    open_room == into.room && *open_thread == into.thread
 }
 
 fn timeline_of(open: &Option<OpenRoom>) -> Result<&Arc<Timeline>> {
@@ -4836,16 +4815,17 @@ mod tests {
 
     #[test]
     fn what_was_written_for_another_conversation_than_the_one_followed_is_refused() {
-        use super::{Command, writes_into};
+        use super::{Command, Conversation, writes_into};
         let thread = Some("$root".to_owned());
+        let into = |thread: &Option<String>| Conversation::new("!a", thread.clone());
         // The thread did not open, and the room is followed in its
         // place; or another room was opened meanwhile.
-        assert!(!writes_into("!a", &None, "!a", &thread));
-        assert!(!writes_into("!a", &thread, "!a", &None));
-        assert!(!writes_into("!b", &None, "!a", &None));
-        assert!(!writes_into("!a", &thread, "!a", &Some("$other".into())));
-        assert!(writes_into("!a", &None, "!a", &None));
-        assert!(writes_into("!a", &thread, "!a", &thread));
+        assert!(!writes_into("!a", &None, &into(&thread)));
+        assert!(!writes_into("!a", &thread, &into(&None)));
+        assert!(!writes_into("!b", &None, &into(&None)));
+        assert!(!writes_into("!a", &thread, &into(&Some("$other".into()))));
+        assert!(writes_into("!a", &None, &into(&None)));
+        assert!(writes_into("!a", &thread, &into(&thread)));
         // What does not come back is named in the refusal.
         assert_eq!(
             super::unsent_file("/home/me/lunch.jpg", Some("the menu")),
@@ -4858,38 +4838,34 @@ mod tests {
         );
         // Everything that writes into the conversation names it: these
         // are routed by their room, like `Send`.
-        let place = || ("!a".to_owned(), thread.clone());
-        let (room_id, thread) = place();
         let mut commands = vec![
             Command::Send {
-                room_id: room_id.clone(),
-                thread: thread.clone(),
+                into: into(&thread),
                 text: String::new(),
                 emote: false,
                 mentions: Vec::new(),
             },
             Command::SendFile {
-                room_id: room_id.clone(),
-                thread: thread.clone(),
+                into: into(&thread),
                 path: String::new(),
                 caption: None,
             },
             Command::SendVoice {
-                room_id: room_id.clone(),
-                thread: thread.clone(),
+                into: into(&thread),
                 path: String::new(),
                 duration_ms: 0,
                 waveform: Vec::new(),
             },
             Command::CreatePoll {
-                room_id: room_id.clone(),
-                thread: thread.clone(),
+                into: into(&thread),
                 question: String::new(),
                 answers: Vec::new(),
                 multiple: false,
                 hidden: false,
             },
-            Command::PasteImage { room_id, thread },
+            Command::PasteImage {
+                into: into(&thread),
+            },
         ];
         for command in &mut commands {
             let room = command.room_id_mut().map(|room| room.clone());

@@ -16,7 +16,7 @@ use crate::{
     composed::Composed,
     input::Input,
     matrix::{Command, SyncStatus},
-    model::{Item, ItemKind, Member, PollFormat, RoomEntry, VerifyState},
+    model::{Conversation, Item, ItemKind, Member, PollFormat, RoomEntry, VerifyState},
     theme::{self, Theme},
     verify::VerifyInput,
 };
@@ -437,7 +437,7 @@ pub struct App {
     /// mentioned in it, and the message it answers. Goes with the draft
     /// (a room left: [`App::forget_room`]).
     #[allow(clippy::type_complexity)]
-    draft_extras: HashMap<(String, Option<String>), (Vec<Member>, Option<Compose>)>,
+    draft_extras: HashMap<Conversation, (Vec<Member>, Option<Compose>)>,
     pub mention_selected: usize,
     /// Esc closed the popup; typing more opens it again.
     mention_hidden: bool,
@@ -622,7 +622,7 @@ impl App {
     fn opened(
         &mut self,
         room_id: String,
-        left: Option<(String, Option<String>)>,
+        left: Option<Conversation>,
         opening: Opening,
         by_user: bool,
         commands: &mut Vec<Command>,
@@ -733,7 +733,8 @@ impl App {
         let mentions = std::mem::take(&mut self.composer_mentions);
         if let Some(room) = self.state.open_room.clone() {
             self.state.drafts.clear(&room, Some(&root));
-            self.draft_extras.remove(&(room, Some(root)));
+            self.draft_extras
+                .remove(&Conversation::new(room, Some(root)));
         }
         self.changed_conversation(None);
         self.put_after_draft(&typed);
@@ -755,7 +756,7 @@ impl App {
     /// answers (until mothrix ends); the message box takes the draft of
     /// the conversation shown now, if it has one. An edit of an earlier
     /// message is given up: what was set aside for it is the draft.
-    fn changed_conversation(&mut self, left: Option<(String, Option<String>)>) {
+    fn changed_conversation(&mut self, left: Option<Conversation>) {
         if matches!(self.compose, Compose::Edit { .. }) {
             self.cancel_compose();
         }
@@ -764,7 +765,12 @@ impl App {
         self.compose = Compose::Message;
         if let Some(left) = left {
             self.keep_draft(&left);
-            if self.state.drafts.get(&left.0, left.1.as_deref()).is_some() {
+            if self
+                .state
+                .drafts
+                .get(&left.room, left.thread.as_deref())
+                .is_some()
+            {
                 self.draft_extras.insert(left, (mentions, answering));
             } else {
                 self.draft_extras.remove(&left);
@@ -775,7 +781,7 @@ impl App {
             return;
         };
         let extras = self.draft_extras.remove(&shown);
-        if let Some(draft) = self.state.drafts.get(&shown.0, shown.1.as_deref()) {
+        if let Some(draft) = self.state.drafts.get(&shown.room, shown.thread.as_deref()) {
             let draft = draft.to_owned();
             self.composer.set(&draft);
             if let Some((mentions, answering)) = extras {
@@ -788,14 +794,14 @@ impl App {
             // until it changes.
             if crate::composed::typing(&draft) {
                 self.typing_told = draft;
-                self.typing_room = shown.0.clone();
+                self.typing_room = shown.room.clone();
             }
         }
     }
 
     /// Keep what the message box holds as the draft of `conversation`
     /// (what may be kept is core's rule, [`crate::drafts::keepable`]).
-    fn keep_draft(&mut self, conversation: &(String, Option<String>)) {
+    fn keep_draft(&mut self, conversation: &Conversation) {
         // While a message is edited, the draft is what was set aside
         // (which stays there: this is also asked at every save).
         let text = match (&self.compose, &self.set_aside) {
@@ -805,8 +811,9 @@ impl App {
                 .unwrap_or_default(),
             _ => self.composer.text().to_owned(),
         };
-        let (room, thread) = conversation;
-        self.state.drafts.keep(room, thread.as_deref(), &text);
+        self.state
+            .drafts
+            .keep(&conversation.room, conversation.thread.as_deref(), &text);
     }
 
     /// The open room and the drafts, for the next start.
@@ -1495,7 +1502,7 @@ impl App {
             ForFrontEnd::MediaFile { .. } => {}
             // The terminal's room list shows no pictures (and never asks).
             ForFrontEnd::RoomAvatar { .. } | ForFrontEnd::OwnAvatar { .. } => {}
-            ForFrontEnd::NotSent { room_id, text, .. } => self.not_sent(room_id, text),
+            ForFrontEnd::NotSent { into, text } => self.not_sent(into.room, text),
             ForFrontEnd::MediaKept { path, .. } => {
                 self.notice = Some(format!(
                     "Saved as {path} and not opened: mothrix only opens pictures, sound, video \
@@ -2047,7 +2054,7 @@ impl App {
     /// The conversation a command that writes into it writes into; none
     /// where there is no room (or only the pinned messages), and then
     /// the command (`typed`) stays in the box, to be sent where it can.
-    fn conversation_to_write(&mut self, typed: &str) -> Option<(String, Option<String>)> {
+    fn conversation_to_write(&mut self, typed: &str) -> Option<Conversation> {
         if self.state.pinned_view() {
             self.composer.set(typed);
             self.pinned_is_for_reading();
@@ -2151,13 +2158,12 @@ impl App {
             }
             "poll" => match parse_poll(argument) {
                 Ok((question, answers, multiple, hidden)) => {
-                    let Some((room_id, thread)) = self.conversation_to_write(text) else {
+                    let Some(into) = self.conversation_to_write(text) else {
                         return;
                     };
                     self.viewport.follow_newest();
                     commands.push(Command::CreatePoll {
-                        room_id,
-                        thread,
+                        into,
                         question,
                         answers,
                         multiple,
@@ -2171,24 +2177,23 @@ impl App {
                 }
             },
             "file" | "upload" if !argument.trim().is_empty() => {
-                if let Some((room_id, thread)) = self.conversation_to_write(text) {
+                if let Some(into) = self.conversation_to_write(text) {
                     self.viewport.follow_newest();
                     let (path, caption) = file_and_caption(argument, |path| {
                         mothrix_core::folders::expand_home(path).is_file()
                     });
                     commands.push(Command::SendFile {
-                        room_id,
-                        thread,
+                        into,
                         path: path.trim().to_owned(),
                         caption: (!caption.is_empty()).then(|| caption.to_owned()),
                     });
                 }
             }
             "paste" => {
-                if let Some((room_id, thread)) = self.conversation_to_write(text) {
+                if let Some(into) = self.conversation_to_write(text) {
                     self.viewport.follow_newest();
                     self.notice = Some("Sending the picture from the clipboard…".to_owned());
-                    commands.push(Command::PasteImage { room_id, thread });
+                    commands.push(Command::PasteImage { into });
                 }
             }
             "verify" if !argument.trim().is_empty() => commands.push(Command::VerifyUser {
@@ -2233,7 +2238,7 @@ impl App {
         if self.state.pinned_view() {
             return self.pinned_is_for_reading();
         }
-        let Some(room_id) = self.state.open_room.clone() else {
+        let Some(into) = self.state.conversation() else {
             // As typed.
             let typed = self.composer.text().trim().to_owned();
             return self.no_room(&typed);
@@ -2245,8 +2250,7 @@ impl App {
             crate::message::mentions_kept(&text, std::mem::take(&mut self.composer_mentions));
         match std::mem::replace(&mut self.compose, Compose::Message) {
             Compose::Message => commands.push(Command::Send {
-                room_id,
-                thread: self.state.open_thread.clone(),
+                into,
                 text,
                 emote,
                 mentions,
@@ -4188,7 +4192,7 @@ mod tests {
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(
             &commands[..],
-            [Command::Send { room_id, text, .. }] if room_id == "!a" && text == "hi there"
+            [Command::Send { into, text, .. }] if into.room == "!a" && text == "hi there"
         ));
         assert!(app.composer.is_empty());
     }
@@ -4630,7 +4634,7 @@ mod tests {
         type_text(&mut app, "/paste");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
-            matches!(&commands[..], [Command::PasteImage { room_id, thread: None }] if room_id == "!a")
+            matches!(&commands[..], [Command::PasteImage { into }] if *into == Conversation::new("!a", None))
         );
     }
 
@@ -4943,25 +4947,12 @@ mod tests {
             app.composer.set(typed);
             let commands = app.on_event(key(KeyCode::Enter));
             let named = match &commands[..] {
-                [
-                    Command::SendFile {
-                        room_id, thread, ..
-                    },
-                    ..,
-                ]
-                | [Command::PasteImage { room_id, thread }, ..]
-                | [
-                    Command::CreatePoll {
-                        room_id, thread, ..
-                    },
-                    ..,
-                ]
-                | [
-                    Command::Send {
-                        room_id, thread, ..
-                    },
-                    ..,
-                ] => room_id == "!a" && thread.as_deref() == Some("$1"),
+                [Command::SendFile { into, .. }, ..]
+                | [Command::PasteImage { into }, ..]
+                | [Command::CreatePoll { into, .. }, ..]
+                | [Command::Send { into, .. }, ..] => {
+                    *into == Conversation::new("!a", Some("$1".into()))
+                }
                 _ => false,
             };
             assert!(named, "{typed}: {commands:?}");
@@ -4974,8 +4965,7 @@ mod tests {
             root: "$1".into(),
         });
         let refused = || Update::NotSent {
-            room_id: "!a".into(),
-            thread: Some("$1".into()),
+            into: Conversation::new("!a", Some("$1".into())),
             text: "hello".into(),
         };
         app.tell(refused());

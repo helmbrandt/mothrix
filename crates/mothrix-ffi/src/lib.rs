@@ -902,8 +902,7 @@ fn carry_out(
             });
         }
         Effect::Upload {
-            room_id,
-            thread,
+            into,
             name,
             data,
             caption,
@@ -911,8 +910,7 @@ fn carry_out(
             Ok(path) => accounts.send(
                 view,
                 Command::SendFile {
-                    room_id,
-                    thread,
+                    into,
                     path: path.display().to_string(),
                     caption,
                 },

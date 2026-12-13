@@ -68,7 +68,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `room_watch.rs` | decisions about the open room: read receipts, polls to read, pictures to fetch |
 | `stable_polls.rs` | polls in the event formats the SDK does not tally |
 | `verify.rs` | emoji verification, with own devices and with other people |
-| `model.rs` | the plain data the UI shows |
+| `model.rs` | the plain data the front ends show; `Conversation`, a room and the thread in it that something is written into |
 | `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, which mentions go out, which reaction counts as an emoji taken (`takes_emoji`), other people's words made fit for printing past the drawn screen (`for_terminal`), and the words said around messages for every front end: who read one (`read_by_line`, `read_by_names`, `read_by_count`), its thread (`thread_line`), who is writing (`typing_line`) |
 | `member.rs` | the rules about one person of a room's info, alike in every front end: what may be done to them (`offered`: a chat, verifying, a role, removing, banning, letting back; nothing of it to oneself but a lower role, removing and banning only below one's own level, letting back with the ban and the kick level), why not (`refused`, a `Refusal` each front end words), what is asked first (`question`, `questions`: removing and banning) |
 | `drafts.rs` | drafts, alike in both front ends: `Drafts`, what was written and not sent by conversation (room key, and thread); what may be kept (`keepable`: no `/recover` with its key, by `composed`); keeping, taking, clearing, a left room's with its threads', a profile's (`forget_profile`). `ClientState` holds them (`state.drafts`); each front end keeps its own file through it (the terminal's `state.json`, the screens' `screens-drafts.json`), keyed by room alone or `room|thread`; the screens are told the draft with the conversation (`opened`, the snapshot's `draft`) and only tell Rust the box's text |
@@ -363,11 +363,12 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   and Rust decides.
 - **What writes into the conversation names it.** `Send`, `SendFile`,
   `SendVoice`, `CreatePoll` and `PasteImage` carry the room and the
-  thread they were written in (`ClientState::conversation`), and the
-  backend refuses them when that is not what it follows
-  (`matrix::written_into`): after a thread failed to open it follows
-  the room. A refused message's text comes back (`Update::NotSent`). A
-  new command of this kind does the same.
+  thread they were written in, `into` a `model::Conversation`
+  (`ClientState::conversation`), and the backend refuses them when that
+  is not what it follows (`matrix::written_into`): after a thread failed
+  to open it follows the room. A refused message's text comes back
+  (`Update::NotSent`, with its `Conversation`). A new command of this
+  kind does the same.
 - **What the app's screens are told** (`View::take_events`): what
   differs from what they were told (accounts, room list, what is open,
   settings) comes first, then the rest. When another conversation is

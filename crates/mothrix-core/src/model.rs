@@ -88,6 +88,26 @@ impl Notify {
     }
 }
 
+/// A conversation something is written into: a room and the thread in
+/// it (its first message; none for the room's own conversation). The
+/// room is its key in a front end, and its id once
+/// `accounts::Accounts::send` routed a command that names it
+/// (`matrix::Command::room_id_mut`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Conversation {
+    pub room: String,
+    pub thread: Option<String>,
+}
+
+impl Conversation {
+    pub fn new(room: impl Into<String>, thread: Option<String>) -> Self {
+        Self {
+            room: room.into(),
+            thread,
+        }
+    }
+}
+
 /// Someone in a room, as the room info dialog lists them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RoomMember {

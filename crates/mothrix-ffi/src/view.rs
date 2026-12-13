@@ -30,8 +30,8 @@ use mothrix_core::{
     member,
     message::{self, Offered},
     model::{
-        Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, RoomMember, SearchHit, VerifyState,
-        Version,
+        Conversation, Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, RoomMember,
+        SearchHit, VerifyState, Version,
     },
     pref_rows::{self, FrontEnd, PrefRow},
     prefs::Prefs,
@@ -1167,9 +1167,7 @@ pub enum Effect {
     Remove(String),
     /// Keep this file (base64) on disk and send it to the open room.
     Upload {
-        /// The conversation it goes into.
-        room_id: String,
-        thread: Option<String>,
+        into: Conversation,
         name: String,
         data: String,
         caption: Option<String>,
@@ -2038,17 +2036,15 @@ impl View {
                 return self.opened(opening);
             }
             Action::Send { text, mentions } => {
-                if let (Some(room), Composed::Message { text, emote }) =
-                    (self.state.open_room.clone(), Composed::of(&text))
+                if let (Some(into), Composed::Message { text, emote }) =
+                    (self.state.conversation(), Composed::of(&text))
                 {
-                    let thread = self.state.open_thread.clone();
                     // Sent: no draft of it is kept.
-                    self.keep_draft(Some(&room), thread.as_deref(), "");
+                    self.keep_draft(Some(&into.room), into.thread.as_deref(), "");
                     self.typing = false;
                     return vec![
                         Command::Send {
-                            room_id: room,
-                            thread,
+                            into,
                             mentions: message::mentions_kept(&text, mentions),
                             text,
                             emote,
@@ -2191,10 +2187,9 @@ impl View {
                 message::new_poll(&question, &answers),
                 self.state.conversation(),
             ) {
-                (Ok((question, answers)), Some((room_id, thread))) => {
+                (Ok((question, answers)), Some(into)) => {
                     return vec![Command::CreatePoll {
-                        room_id,
-                        thread,
+                        into,
                         question,
                         answers,
                         multiple,
@@ -2287,10 +2282,9 @@ impl View {
                 duration_ms,
                 waveform,
             } => match self.state.conversation() {
-                Some((room_id, thread)) => {
+                Some(into) => {
                     return vec![Command::SendVoice {
-                        room_id,
-                        thread,
+                        into,
                         path,
                         duration_ms,
                         waveform,
@@ -2305,9 +2299,8 @@ impl View {
                 data,
                 caption,
             } => match self.state.conversation() {
-                Some((room_id, thread)) => self.effects.push(Effect::Upload {
-                    room_id,
-                    thread,
+                Some(into) => self.effects.push(Effect::Upload {
+                    into,
                     name,
                     data,
                     caption,
@@ -2315,10 +2308,9 @@ impl View {
                 None => self.notice("Open a room first."),
             },
             Action::UploadPath { path, caption } => match self.state.conversation() {
-                Some((room_id, thread)) => {
+                Some(into) => {
                     return vec![Command::SendFile {
-                        room_id,
-                        thread,
+                        into,
                         path,
                         caption,
                     }];
@@ -3064,15 +3056,11 @@ impl accounts::FrontEnd for View {
                     name: shown(name),
                 });
             }
-            ForFrontEnd::NotSent {
-                room_id,
-                thread,
-                text,
-            } => {
+            ForFrontEnd::NotSent { into, text } => {
                 self.notice("Not sent: that conversation is no longer open.");
                 self.events.push(Event::NotSent {
-                    room: room_id,
-                    thread,
+                    room: into.room,
+                    thread: into.thread,
                     text,
                 });
             }
@@ -4563,8 +4551,8 @@ mod tests {
         assert!(view.act(send("  \n")).is_empty());
         assert!(matches!(
             &view.act(send(" hello "))[..],
-            [Command::Send { room_id, text, .. }, Command::Typing(false)]
-                if room_id == "!a" && text == "hello"
+            [Command::Send { into, text, .. }, Command::Typing(false)]
+                if into.room == "!a" && text == "hello"
         ));
         assert!(
             act(
@@ -5900,8 +5888,8 @@ mod tests {
         act(&mut view, serde_json::json!({"type": "open", "room": "!a"}));
         assert!(matches!(
             act(&mut view, serde_json::json!({"type": "upload_path", "path": "/tmp/a.pdf", "caption": "the plan"})).as_slice(),
-            [Command::SendFile { room_id, path, caption: Some(caption), .. }]
-                if room_id == "!a" && path == "/tmp/a.pdf" && caption == "the plan"
+            [Command::SendFile { into, path, caption: Some(caption) }]
+                if into.room == "!a" && path == "/tmp/a.pdf" && caption == "the plan"
         ));
 
         let dir = std::env::temp_dir().join(format!("mothrix-view-{}", std::process::id()));
@@ -6566,7 +6554,7 @@ mod tests {
         assert!(view.act_in(send("hi"), &place("!a", None)).is_empty());
         assert!(matches!(
             &view.act_in(send("hi"), &place("!a", Some("$root")))[..],
-            [Command::Send { thread: Some(thread), .. }, ..] if thread == "$root"
+            [Command::Send { into, .. }, ..] if into.thread.as_deref() == Some("$root")
         ));
         // Another room was opened meanwhile (a notification tapped).
         view.take_events();
@@ -6596,8 +6584,7 @@ mod tests {
         // The account refuses one too, when it follows another
         // conversation than the app shows (a thread that did not open).
         view.tell(Update::NotSent {
-            room_id: "work/!b".into(),
-            thread: Some("$root".into()),
+            into: Conversation::new("work/!b", Some("$root".into())),
             text: "in the thread".into(),
         });
         assert!(view.take_events().contains(&Event::NotSent {
@@ -6613,7 +6600,7 @@ mod tests {
         };
         assert!(matches!(
             &view.act_in(voice, &place("work/!b", None))[..],
-            [Command::SendVoice { room_id, thread: None, .. }] if room_id == "work/!b"
+            [Command::SendVoice { into, .. }] if *into == Conversation::new("work/!b", None)
         ));
         let file = Action::Upload {
             name: "a.txt".into(),
@@ -6623,7 +6610,7 @@ mod tests {
         view.act_in(file, &place("work/!b", None));
         assert!(matches!(
             &view.take_effects()[..],
-            [Effect::Upload { room_id, thread: None, .. }] if room_id == "work/!b"
+            [Effect::Upload { into, .. }] if *into == Conversation::new("work/!b", None)
         ));
     }
 

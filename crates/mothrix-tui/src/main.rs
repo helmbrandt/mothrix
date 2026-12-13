@@ -1660,8 +1660,7 @@ async fn snapshot(
                         composed::Composed::Message { text, emote } => backend.send(
                             &app,
                             Command::Send {
-                                room_id,
-                                thread: None,
+                                into: mothrix_core::model::Conversation::new(room_id, None),
                                 text,
                                 emote,
                                 mentions: Vec::new(),

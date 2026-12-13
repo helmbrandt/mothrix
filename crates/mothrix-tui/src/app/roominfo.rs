@@ -412,7 +412,8 @@ impl App {
         if self.cursor.room() == Some(room_id) {
             self.cursor = super::Cursor::Nowhere;
         }
-        self.draft_extras.retain(|(room, _), _| room != room_id);
+        self.draft_extras
+            .retain(|conversation, _| conversation.room != room_id);
         left.commands()
     }
 

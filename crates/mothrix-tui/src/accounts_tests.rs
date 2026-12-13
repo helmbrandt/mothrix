@@ -11,7 +11,7 @@ use crate::{
     accounts::*,
     app::App,
     matrix::{self, Command, Update},
-    model::{Item, RoomEntry, SearchHit, VerifyState},
+    model::{Conversation, Item, RoomEntry, SearchHit, VerifyState},
     theme,
     verify::VerifyInput,
 };
@@ -286,8 +286,7 @@ async fn a_command_for_a_room_of_an_account_that_is_gone_goes_to_no_other() {
     accounts.send(
         &app,
         Command::Send {
-            room_id: "!r".into(),
-            thread: None,
+            into: Conversation::new("!r", None),
             text: "on my way".into(),
             emote: false,
             mentions: Vec::new(),
@@ -722,8 +721,7 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
     accounts.send(
         &app,
         Command::SendFile {
-            room_id: "work/!b".into(),
-            thread: Some("$root".into()),
+            into: Conversation::new("work/!b", Some("$root".into())),
             path: "/tmp/a.png".into(),
             caption: None,
         },
@@ -731,14 +729,13 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
     assert!(home.sent().is_empty());
     let sent = work.sent();
     assert!(
-        sent.len() == 1 && sent[0].contains(r#"room_id: "!b""#) && sent[0].contains("$root"),
+        sent.len() == 1 && sent[0].contains(r#"room: "!b""#) && sent[0].contains("$root"),
         "{sent:?}"
     );
     // And a refused message comes back under the room's key.
     work.updates
         .send(Update::NotSent {
-            room_id: "!b".into(),
-            thread: None,
+            into: Conversation::new("!b", None),
             text: "hello".into(),
         })
         .unwrap();
