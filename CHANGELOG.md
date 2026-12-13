@@ -3,6 +3,33 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.19.2
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+A full review of the source; these are its fixes.
+
+### Fixed
+
+- Editing a `/me` message kept its words but made a plain message of it; a message that only began with "/me " became one when edited. Both stay what they were, in every front end.
+- The desktop GUI and the iPhone app never deleted the attachments you had opened (decrypted ones too) nor pasted pictures; like the terminal, they now delete them after a day.
+- The desktop GUI on Windows looked for its folder where Windows has none and so likely did not start; it now uses the system's cache folder and says what went wrong in a message box. (Not yet run on Windows.)
+- `mothrix logout` and `mothrix update` print what a server said without its control characters.
+- kitty cut off the right part of a picture wider than the conversation; it is shown whole and smaller.
+- In the terminal's settings, Enter on the empty field of the LanguageTool key or of a proxy with a password wiped it. Enter now keeps it; Delete on the row clears it.
+- A room info, search or emoji picker in a terminal too low to show its list no longer acts on what you cannot see.
+- A dictionary download that went wrong could delete the installed dictionary.
+- A picture that failed to load is asked for again; a failed look for a new release is made again in an hour, not a day.
+- The desktop GUI repairs an incomplete unpacked copy of itself, and leaves another running version's alone.
+- On the iPhone, sending a large file or film no longer reads it into memory whole, and a shared picture with an odd file name is no longer dropped silently.
+- A password asked for in a dialog of the app or the GUI goes out as typed, spaces included.
+
+### Changed
+
+- Someone whose display name another person in the room has too is shown with their Matrix id, so one cannot pass for the other.
+- An attachment that says it is larger than 1 GB is not opened or forwarded.
+- The desktop GUI's notice that its engine ended stays on the screen.
+
 ## 0.19.1
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
