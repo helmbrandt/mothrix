@@ -40,7 +40,17 @@ test("a picture that came is a picture row, with its badges", () => {
   expect(row.shape).toEqual({ kind: "picture", src: seen.picture });
   expect(row.badges.pinned && row.badges.edited).toBe(true);
   // Not come yet: a file's bubble.
-  expect(rowOf(m, { favourites: [] }).shape.kind).toBe("bubble");
+  expect(rowOf(m, { favourites: [] }).shape).toEqual({
+    kind: "bubble",
+    content: { kind: "file", icon: "🖼", name: "photo.jpg", hint: "loading picture…" },
+  });
+});
+
+test("a bubble says what it holds: words as Rust parsed them, as they are, or an emote", () => {
+  const shape = (m: Message) => rowOf(m, seen).shape;
+  expect(shape(text())).toEqual({ kind: "bubble", content: { kind: "rich", blocks: text().blocks } });
+  expect(shape({ ...text(), blocks: [] })).toEqual({ kind: "bubble", content: { kind: "plain", text: text().body } });
+  expect(shape({ ...text(), kind: "Emote", body: "waves" })).toEqual({ kind: "bubble", content: { kind: "emote", text: "* Amy waves" } });
 });
 
 test("every flag of `can` is an entry of the menu, and nothing else is", () => {

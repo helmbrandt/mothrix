@@ -53,7 +53,7 @@ import {
 } from "./bridge";
 import { Composer, type Mode } from "./composer";
 import { MessageMenu } from "./Menu";
-import { chosen, endPoll, rowOf, type Badges, type Does, type Question, type Row } from "./rows";
+import { chosen, endPoll, rowOf, type Badges, type Content, type Does, type Question, type Row } from "./rows";
 import { MessageBox } from "./MessageBox";
 import { Page } from "./Page";
 import { clock, day } from "./format";
@@ -298,8 +298,8 @@ function BadgeLine(props: { badges: Badges; faint: string; class?: string }) {
   );
 }
 
-/** A bubble of words or a file. */
-function Bubble(props: { message: Message; row: Row; marked: boolean }) {
+/** A bubble of words or a file: what it holds is its row's (`Content`). */
+function Bubble(props: { message: Message; row: Row; content: Content; marked: boolean }) {
   const m = props.message;
   const own = m.is_own;
   const textClass = own ? "text-primary-foreground" : "text-foreground";
@@ -321,23 +321,29 @@ function Bubble(props: { message: Message; row: Row; marked: boolean }) {
           <Text class={`line-clamp-2 text-[13px] ${faint}`}>{m.reply[1]}</Text>
         </View>
       ) : null}
-      <Folded class={own ? "text-primary-foreground/80" : "text-primary"}>{m.kind === "Media" ? (
-        <View role="button" onPress={() => openMedia(m.event_id)} class="flex-row items-center gap-2.5">
-          <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
-            <Text class="text-[18px]">{m.image ? "🖼" : m.voice ? "🎤" : "📄"}</Text>
-          </View>
-          <View class="shrink">
-            <Text class={`line-clamp-2 text-[15px] font-medium ${textClass}`}>{m.body}</Text>
-            <Text class={`text-[12px] ${faint}`}>{m.image ? "loading picture…" : "tap to open"}</Text>
-          </View>
-        </View>
-      ) : m.kind === "Emote" ? (
-        <Text class={`text-[16px] italic ${textClass}`}>* {m.sender_name} {m.body}</Text>
-      ) : m.blocks.length ? (
-        <Blocks blocks={m.blocks} own={own} />
-      ) : (
-        <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
-      )}</Folded>
+      <Folded class={own ? "text-primary-foreground/80" : "text-primary"}>{(() => {
+        const content = props.content;
+        switch (content.kind) {
+          case "file":
+            return (
+              <View role="button" onPress={() => openMedia(m.event_id)} class="flex-row items-center gap-2.5">
+                <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
+                  <Text class="text-[18px]">{content.icon}</Text>
+                </View>
+                <View class="shrink">
+                  <Text class={`line-clamp-2 text-[15px] font-medium ${textClass}`}>{content.name}</Text>
+                  <Text class={`text-[12px] ${faint}`}>{content.hint}</Text>
+                </View>
+              </View>
+            );
+          case "emote":
+            return <Text class={`text-[16px] italic ${textClass}`}>{content.text}</Text>;
+          case "rich":
+            return <Blocks blocks={content.blocks} own={own} />;
+          case "plain":
+            return <Text class={`text-[16px] leading-[21px] ${textClass}`}>{content.text}</Text>;
+        }
+      })()}</Folded>
       {m.preview_link ? <LinkCard url={m.preview_link} own={own} /> : null}
       <BadgeLine badges={props.row.badges} faint={faint} class="mt-0.5" />
     </View>
@@ -525,7 +531,7 @@ function MessageRow(props: {
     ) : shape.kind === "line" ? (
       <Line row={row} text={shape.text} />
     ) : (
-      <Bubble message={m} row={row} marked={props.marked} />
+      <Bubble message={m} row={row} content={shape.content} marked={props.marked} />
     );
   const line = shape.kind === "line";
   const side = line ? "items-center" : own && shape.kind !== "poll" ? "items-end" : "items-start";

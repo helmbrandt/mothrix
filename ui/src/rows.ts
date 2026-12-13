@@ -16,12 +16,24 @@
 import type { Mode } from "./composer";
 import type { Subpage } from "./Conversation";
 import { clock, day } from "./format";
-import type { Message, Offered, Poll, Reaction } from "./protocol";
+import type { Block, Message, Offered, Poll, Reaction } from "./protocol";
+
+/** What a bubble holds. */
+export type Content =
+  // A file (a picture not here yet too): what kind it is, its name, and
+  // what a tap on it does.
+  | { kind: "file"; icon: string; name: string; hint: string }
+  // An emote, as the terminal says it ("* Amy waves").
+  | { kind: "emote"; text: string }
+  // Words with their Markdown, as Rust parsed it.
+  | { kind: "rich"; blocks: Block[] }
+  // Words as they are.
+  | { kind: "plain"; text: string };
 
 /** Which kind of row a message is. */
 export type Shape =
   // Words, a file, an emote (and a picture not here yet).
-  | { kind: "bubble" }
+  | { kind: "bubble"; content: Content }
   // A picture that came (`src`), filling its bubble.
   | { kind: "picture"; src: string }
   // A poll: `vote`, its answers can be chosen; `end`, it can be ended.
@@ -171,10 +183,24 @@ function shapeOf(m: Message, picture: string | undefined): Shape {
     case "Undecryptable":
       return { kind: "line", text: m.stand_in ?? "" };
     case "Media":
-      return m.image && picture ? { kind: "picture", src: picture } : { kind: "bubble" };
+      return m.image && picture ? { kind: "picture", src: picture } : { kind: "bubble", content: contentOf(m) };
     default:
-      return { kind: "bubble" };
+      return { kind: "bubble", content: contentOf(m) };
   }
+}
+
+/** What the bubble of `m` holds. */
+function contentOf(m: Message): Content {
+  if (m.kind === "Media") {
+    return {
+      kind: "file",
+      icon: m.image ? "🖼" : m.voice ? "🎤" : "📄",
+      name: m.body,
+      hint: m.image ? "loading picture…" : "tap to open",
+    };
+  }
+  if (m.kind === "Emote") return { kind: "emote", text: `* ${m.sender_name} ${m.body}` };
+  return m.blocks.length ? { kind: "rich", blocks: m.blocks } : { kind: "plain", text: m.body };
 }
 
 /** Ending a poll, asked first (the card's button and the menu's entry). */
