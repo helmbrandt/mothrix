@@ -54,6 +54,7 @@ const ROOM_INFO: &[(&str, &str)] = &[
         "settings: who may join, who reads the history, encryption, what each role may do",
     ),
     ("L", "leave the room"),
+    ("Esc  q", "close it, or back to the list"),
 ];
 
 const MESSAGE_BOX: &[(&str, &str)] = &[
@@ -64,7 +65,15 @@ const MESSAGE_BOX: &[(&str, &str)] = &[
     ),
     (
         "Ctrl+← →",
-        "a word back or on (Alt too); Ctrl+Backspace, Ctrl+Delete delete one",
+        "a word back or on (Alt too, Alt+B Alt+F); Ctrl+Backspace (Ctrl+H), Ctrl+Delete (Alt+D) delete one",
+    ),
+    (
+        "Home End  Ctrl+A Ctrl+E",
+        "to the start, to the end of the line",
+    ),
+    (
+        "Ctrl+W  Ctrl+U",
+        "delete the word before the cursor, everything (in every field, as the keys above)",
     ),
     (
         "@name",
@@ -77,6 +86,24 @@ const MESSAGE_BOX: &[(&str, &str)] = &[
         "Esc",
         "stop replying or editing; else leave the thread, or go to the room list",
     ),
+];
+
+/// The keys of "Copy part" (`v` on a message).
+const COPY_PART: &[(&str, &str)] = &[
+    ("← →  h l", "a character back or on"),
+    ("Ctrl+← →  b w", "a word back or on"),
+    ("↑ ↓  j k", "a line up or down"),
+    ("Home End  0 $", "to the start, to the end of the line"),
+    (
+        "Shift with these",
+        "mark what the cursor passes over; v marks until v again",
+    ),
+    ("a", "mark everything"),
+    (
+        "Enter  y c",
+        "copy what is marked, or the word at the cursor",
+    ),
+    ("Esc", "close"),
 ];
 
 const EMOJI_PICKER: &[(&str, &str)] = &[
@@ -204,6 +231,7 @@ impl App {
         for (section, entries, more) in [
             ("In the message box", MESSAGE_BOX, message_box),
             ("In the room info", ROOM_INFO, room_info),
+            ("In Copy part", COPY_PART, Vec::new()),
             ("In the emoji picker", EMOJI_PICKER, Vec::new()),
             ("With the mouse", MOUSE, Vec::new()),
         ] {

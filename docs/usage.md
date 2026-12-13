@@ -75,17 +75,18 @@ or narrower, or press `Alt+Shift+←` `→`; the widths are kept (settings:
 remove and `b` ban (where you may), `u` let someone banned back (they are
 at the end of the list), `r` their role (`←` `→` choose member, moderator
 or admin, `Enter` sets it; giving someone your own level cannot be taken
-back), `n` and `t` the room's name and topic, `L` leave. `s` opens the
+back), `n` and `t` the room's name and topic, `L` leave, `Esc` or `q`
+closes it. `s` opens the
 room's settings: who may join, who can read the history, encryption, and
 which role may do what; `↑` `↓` choose a row, `←` `→` its value, `Enter`
 sets it, `Esc` leaves it as it was. Turning encryption on asks first, as
 it cannot be turned off.
 
 **Copying part of a message:** `v` on the selected message shows its
-text with a cursor. The arrows move it (`Ctrl` by words; `w` `b` `Home`
-`End` too), `Shift` with them marks (or `v` once, then move; `a` marks
-all), and `Enter` copies what is marked, or the word at the cursor when
-nothing is. With the mouse, drag over the conversation: what you pass
+text with a cursor. The arrows move it (`Ctrl` by words; `h` `l` `j` `k`,
+`w` `b`, `Home` `End` and `0` `$` too), `Shift` with them marks (or `v`
+once, then move; `a` marks all), and `Enter` (or `y`, `c`) copies what is
+marked, or the word at the cursor when nothing is. With the mouse, drag over the conversation: what you pass
 over is marked and copied when you let go; a double-click on a word of a
 message copies that word. (`Shift` with the mouse still makes the
 terminal's own selection, across the whole window.)
@@ -94,10 +95,13 @@ terminal's own selection, across the whole window.)
 terminals that tell it from `Enter`). `@name` opens the member
 suggestions (`↑` `↓` choose, `Tab` or `Enter` completes, `Esc` closes);
 `:name` does the same for emoji. Clicking into the text places the cursor.
-`Ctrl+←` `→` move by words, `Ctrl+Backspace` and `Ctrl+Delete` delete one
-(`Alt` with them too, and `Alt+B`, `Alt+F`, `Alt+D`; a word is letters and
-digits, or a run of other marks such as `://`); `Ctrl+W` deletes back to
-the last space, `Ctrl+U` all of it. The same keys work in every text field.
+`Home` and `End` (`Ctrl+A`, `Ctrl+E`) go to the start and the end of the
+line, `Ctrl+←` `→` move by words, `Ctrl+Backspace` (`Ctrl+H`) and
+`Ctrl+Delete` delete one (`Alt` with them too, and `Alt+B`, `Alt+F`,
+`Alt+D`; a word is letters and digits, or a run of other marks such as
+`://`); `Ctrl+W` deletes back to the last space, `Ctrl+U` all of it. The
+same keys work in every text field, and an `Alt` or `Ctrl` key that does
+nothing types nothing.
 `Alt+M` or the `+ format` button opens the format menu: a letter (`b` bold,
 `i` italic, `s` strikethrough, `c` code, `k` code block, `h` heading, `q`
 quote, `l` list, `n` numbered list, `u` link) formats the word at the
