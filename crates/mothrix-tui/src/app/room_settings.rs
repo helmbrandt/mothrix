@@ -175,14 +175,14 @@ impl App {
             return;
         };
         let count = dialog.rows().len();
-        match key.code {
+        match crate::keys::as_arrow(key).code {
             KeyCode::Esc if dialog.chosen.is_some() => dialog.chosen = None,
             KeyCode::Esc | KeyCode::Char('q') => self.close_room_settings(),
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up => {
                 dialog.chosen = None;
                 dialog.cursor = (dialog.cursor + count - 1) % count;
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down => {
                 dialog.chosen = None;
                 dialog.cursor = (dialog.cursor + 1) % count;
             }

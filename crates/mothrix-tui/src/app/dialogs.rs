@@ -258,11 +258,11 @@ impl App {
         let Some(menu) = self.overlays.get_mut::<RoomMenu>() else {
             return;
         };
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
+        match crate::keys::as_arrow(key).code {
+            KeyCode::Up => {
                 menu.cursor = menu.cursor.checked_sub(1).unwrap_or(rows - 1);
             }
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+            KeyCode::Down | KeyCode::Tab => {
                 menu.cursor = (menu.cursor + 1) % rows;
             }
             KeyCode::Enter | KeyCode::Char(' ') => {
@@ -474,16 +474,16 @@ impl App {
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         // The key that opened it closes it again.
         let again = self.keymap.is(crate::keys::Act::Sections, &key);
-        match key.code {
+        match crate::keys::as_arrow(key).code {
             KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<SectionManager>(),
             KeyCode::Up if shift => self.edit_section(SectionEdit::Up(cursor)),
             KeyCode::Down if shift => self.edit_section(SectionEdit::Down(cursor)),
             KeyCode::Char('K') => self.edit_section(SectionEdit::Up(cursor)),
             KeyCode::Char('J') => self.edit_section(SectionEdit::Down(cursor)),
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up => {
                 manager.cursor = cursor.checked_sub(1).unwrap_or(count - 1);
             }
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+            KeyCode::Down | KeyCode::Tab => {
                 manager.cursor = (cursor + 1) % count;
             }
             KeyCode::Enter | KeyCode::Char('r') => self.edit_section(SectionEdit::Rename(cursor)),
@@ -542,14 +542,14 @@ impl App {
         }
         // The key that opened it closes it again.
         let again = self.keymap.is(crate::keys::Act::ToSection, &key);
-        match key.code {
+        match crate::keys::as_arrow(key).code {
             KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<SectionPicker>(),
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up => {
                 picker.cursor = picker.cursor.checked_sub(1).unwrap_or(rows - 1);
                 picker.on = None;
                 self.follow_section_picker();
             }
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+            KeyCode::Down | KeyCode::Tab => {
                 picker.cursor = (picker.cursor + 1) % rows;
                 picker.on = None;
                 self.follow_section_picker();

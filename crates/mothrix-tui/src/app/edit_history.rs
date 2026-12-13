@@ -46,12 +46,12 @@ impl App {
         let Some(dialog) = self.overlays.get_mut::<EditHistory>() else {
             return;
         };
-        match key.code {
+        match crate::keys::as_arrow(key).code {
             KeyCode::Esc | KeyCode::Char('q' | 'h') | KeyCode::Enter => {
                 self.overlays.close::<EditHistory>()
             }
-            KeyCode::Up | KeyCode::Char('k') => dialog.scroll = dialog.scroll.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => dialog.scroll += 1,
+            KeyCode::Up => dialog.scroll = dialog.scroll.saturating_sub(1),
+            KeyCode::Down => dialog.scroll += 1,
             KeyCode::PageUp => dialog.scroll = dialog.scroll.saturating_sub(10),
             KeyCode::PageDown => dialog.scroll += 10,
             KeyCode::Home => dialog.scroll = 0,

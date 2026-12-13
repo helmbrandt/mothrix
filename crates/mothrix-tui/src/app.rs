@@ -1930,9 +1930,9 @@ impl App {
             let id = answer.id.clone();
             return self.on_bar(BarAction::VoteFor(id), commands);
         }
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1, commands),
-            KeyCode::Down | KeyCode::Char('j') => self.move_selection(1, commands),
+        match crate::keys::as_arrow(key).code {
+            KeyCode::Up => self.move_selection(-1, commands),
+            KeyCode::Down => self.move_selection(1, commands),
             KeyCode::Esc => self.on_bar(BarAction::Cancel, commands),
             KeyCode::Enter | KeyCode::Char('y') if self.bar == Bar::ConfirmDelete => {
                 self.on_bar(BarAction::ConfirmDelete, commands);

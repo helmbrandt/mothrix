@@ -69,10 +69,10 @@ impl App {
         }
         let count = BINDINGS.len();
         let at = dialog.cursor;
-        match key.code {
+        match crate::keys::as_arrow(key).code {
             KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<KeysDialog>(),
-            KeyCode::Up | KeyCode::Char('k') => dialog.cursor = (at + count - 1) % count,
-            KeyCode::Down | KeyCode::Char('j') => dialog.cursor = (at + 1) % count,
+            KeyCode::Up => dialog.cursor = (at + count - 1) % count,
+            KeyCode::Down => dialog.cursor = (at + 1) % count,
             KeyCode::PageUp => dialog.cursor = at.saturating_sub(10),
             KeyCode::PageDown => dialog.cursor = (at + 10).min(count - 1),
             KeyCode::Home => dialog.cursor = 0,

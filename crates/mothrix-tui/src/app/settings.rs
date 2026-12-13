@@ -317,12 +317,12 @@ impl App {
         if self.keymap.is(crate::keys::Act::Settings, &key) {
             return self.overlays.close::<SettingsDialog>();
         }
-        match key.code {
+        match crate::keys::as_arrow(key).code {
             KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<SettingsDialog>(),
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up => {
                 settings.cursor = (settings.cursor + count - 1) % count;
             }
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+            KeyCode::Down | KeyCode::Tab => {
                 settings.cursor = (settings.cursor + 1) % count;
             }
             KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right | KeyCode::Char('l') => {

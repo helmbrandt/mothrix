@@ -427,13 +427,13 @@ impl App {
             .map_or(0, |details| details.members.len());
         match &mut info.mode {
             InfoMode::List => {
-                let action = match key.code {
+                let action = match crate::keys::as_arrow(key).code {
                     KeyCode::Esc | KeyCode::Char('q') => InfoAction::Back,
-                    KeyCode::Up | KeyCode::Char('k') if count > 0 => {
+                    KeyCode::Up if count > 0 => {
                         info.cursor = info.cursor.checked_sub(1).unwrap_or(count - 1);
                         return;
                     }
-                    KeyCode::Down | KeyCode::Char('j') if count > 0 => {
+                    KeyCode::Down if count > 0 => {
                         info.cursor = (info.cursor + 1) % count;
                         return;
                     }

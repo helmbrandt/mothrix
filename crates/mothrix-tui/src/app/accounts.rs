@@ -316,7 +316,7 @@ impl App {
             input.edit(key);
         };
         match &mut dialog.mode {
-            AccountsMode::List => match key.code {
+            AccountsMode::List => match crate::keys::as_arrow(key).code {
                 KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<AccountsDialog>(),
                 KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) => {
                     self.accounts_action(AccountsAction::Move(true));
@@ -326,10 +326,10 @@ impl App {
                 }
                 KeyCode::Char('K') => self.accounts_action(AccountsAction::Move(true)),
                 KeyCode::Char('J') => self.accounts_action(AccountsAction::Move(false)),
-                KeyCode::Up | KeyCode::Char('k') => {
+                KeyCode::Up => {
                     dialog.cursor = dialog.cursor.checked_sub(1).unwrap_or(count - 1);
                 }
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+                KeyCode::Down | KeyCode::Tab => {
                     dialog.cursor = (dialog.cursor + 1) % count;
                 }
                 KeyCode::Char('a') => self.accounts_action(AccountsAction::Add),

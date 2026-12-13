@@ -84,10 +84,10 @@ impl App {
             return;
         };
         let count = list.rows.len().max(1);
-        match key.code {
+        match crate::keys::as_arrow(key).code {
             KeyCode::Esc => self.overlays.close::<SpellLanguages>(),
-            KeyCode::Up | KeyCode::Char('k') => list.cursor = (list.cursor + count - 1) % count,
-            KeyCode::Down | KeyCode::Char('j') => list.cursor = (list.cursor + 1) % count,
+            KeyCode::Up => list.cursor = (list.cursor + count - 1) % count,
+            KeyCode::Down => list.cursor = (list.cursor + 1) % count,
             KeyCode::Char(' ') | KeyCode::Enter => {
                 let at = list.cursor;
                 self.choose_language(at);

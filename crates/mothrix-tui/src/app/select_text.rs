@@ -246,17 +246,17 @@ impl TextSelect {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let before = self.text.cursor();
         let text = &mut self.text;
-        match key.code {
+        match crate::keys::as_arrow(key).code {
             KeyCode::Left if words => text.word_left(),
             KeyCode::Right if words => text.word_right(),
             KeyCode::Left | KeyCode::Char('h') => text.left(),
             KeyCode::Right | KeyCode::Char('l') => text.right(),
             KeyCode::Char('b') => text.word_left(),
             KeyCode::Char('w') => text.word_right(),
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up => {
                 text.line_up();
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down => {
                 text.line_down();
             }
             KeyCode::Home | KeyCode::Char('0') => text.home(),

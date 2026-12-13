@@ -198,6 +198,18 @@ pub fn as_meant(mut key: KeyEvent) -> KeyEvent {
     key
 }
 
+/// `j` and `k` as the arrows ↓ and ↑, which they are in every list
+/// where nothing is typed (the conversation, each dialog's rows); any
+/// other key as it is. One place for it, so no list leaves them out.
+pub fn as_arrow(mut key: KeyEvent) -> KeyEvent {
+    key.code = match key.code {
+        KeyCode::Char('j') => KeyCode::Down,
+        KeyCode::Char('k') => KeyCode::Up,
+        code => code,
+    };
+    key
+}
+
 /// A key as written in the config: `ctrl+k`, `alt+up`, `f5`, `G`,
 /// `shift+g` (the same), `ctrl+shift+p`, `+` (read by core's
 /// [`canonical`]).
