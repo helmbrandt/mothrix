@@ -16,10 +16,11 @@ pub struct Input {
 }
 
 impl Input {
-    /// Take an editing key: typing, Backspace, Delete, ←, →, Home, End,
-    /// Ctrl+U (clear), Ctrl+W (the word before the cursor) and the
-    /// [word keys](Self::edit_word). False for any other key, which is the
-    /// caller's (Enter, Esc, ↑, ↓, …).
+    /// Take an editing key: typing, Backspace, Delete, ←, →, Home, End
+    /// (and Ctrl+A, Ctrl+E), Ctrl+U (clear), Ctrl+W (the word before the
+    /// cursor) and the [word keys](Self::edit_word). False for any other
+    /// key, which is the caller's (Enter, Esc, ↑, ↓, …); a Ctrl or Alt
+    /// key that is none of these types nothing.
     pub fn edit(&mut self, key: KeyEvent) -> bool {
         if self.edit_word(key) {
             return true;
@@ -33,6 +34,8 @@ impl Input {
             KeyCode::Right => self.right(),
             KeyCode::Home => self.home(),
             KeyCode::End => self.end(),
+            KeyCode::Char('a') if ctrl && !alt => self.home(),
+            KeyCode::Char('e') if ctrl && !alt => self.end(),
             KeyCode::Char('u') if ctrl => self.clear(),
             KeyCode::Char('w') if ctrl => self.delete_word(),
             KeyCode::Char(c) if !ctrl && !alt => self.insert(c),

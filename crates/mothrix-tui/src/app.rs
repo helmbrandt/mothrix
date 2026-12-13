@@ -1971,15 +1971,6 @@ impl App {
     }
 
     fn on_composer_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
-        // By words: Ctrl+← →, Ctrl+Backspace, Ctrl+Delete and their Alt keys.
-        let length = self.composer.text().len();
-        if self.composer.edit_word(key) {
-            if self.composer.text().len() != length {
-                self.mention_edited();
-            }
-            return;
-        }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             // Alt+Enter (or Shift+Enter where the terminal tells them apart)
             // starts a new line; plain Enter sends.
@@ -1989,6 +1980,7 @@ impl App {
                     .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) =>
             {
                 self.composer.insert('\n');
+                self.mention_edited();
             }
             KeyCode::Enter => self.submit(commands),
             KeyCode::Esc => {
@@ -2000,15 +1992,6 @@ impl App {
                     self.focus = Focus::Sidebar;
                 }
             }
-            KeyCode::Backspace => {
-                self.composer.backspace();
-                self.mention_edited();
-            }
-            KeyCode::Delete => self.composer.delete(),
-            KeyCode::Left => self.composer.left(),
-            KeyCode::Right => self.composer.right(),
-            KeyCode::Home => self.composer.home(),
-            KeyCode::End => self.composer.end(),
             // Up moves within a message of several lines; from its first
             // line it walks into the conversation.
             KeyCode::Up => {
@@ -2019,15 +2002,14 @@ impl App {
             KeyCode::Down => {
                 self.composer.line_down();
             }
-            KeyCode::Char('w') if ctrl => self.composer.delete_word(),
-            KeyCode::Char('u') if ctrl => self.composer.clear(),
-            KeyCode::Char('a') if ctrl => self.composer.home(),
-            KeyCode::Char('e') if ctrl => self.composer.end(),
-            KeyCode::Char(c) if !ctrl => {
-                self.composer.insert(c);
-                self.mention_edited();
+            // The keys every field edits with; the popup above the box
+            // shows again for what the text has become.
+            _ => {
+                let length = self.composer.text().len();
+                if self.composer.edit(key) && self.composer.text().len() != length {
+                    self.mention_edited();
+                }
             }
-            _ => {}
         }
     }
 
@@ -3400,6 +3382,29 @@ mod tests {
         app.on_event(with(KeyCode::Delete, KeyModifiers::CONTROL));
         assert_eq!(app.composer.text(), "");
         assert_eq!(app.focus, Focus::Composer);
+    }
+
+    #[test]
+    fn the_message_box_edits_as_every_field_does() {
+        let mut app = chat();
+        type_text(&mut app, "hi :sm");
+        // An Alt key bound to nothing types nothing, as in any field.
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyModifiers::ALT,
+        )));
+        assert_eq!(app.composer.text(), "hi :sm");
+        app.on_event(ctrl('a'));
+        assert_eq!(app.composer.cursor(), 0);
+        app.on_event(ctrl('e'));
+        assert_eq!(app.composer.before_cursor(), "hi :sm");
+        // Any deletion lets the popup show again, Ctrl+W's too.
+        assert!(!app.emoji_matches().is_empty());
+        app.on_event(key(KeyCode::Esc));
+        assert!(app.mention_hidden && app.emoji_matches().is_empty());
+        app.on_event(ctrl('w'));
+        assert_eq!(app.composer.text(), "hi ");
+        assert!(!app.mention_hidden);
     }
 
     #[test]
