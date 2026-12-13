@@ -27,6 +27,23 @@ pub struct Run {
     pub link: Option<String>,
 }
 
+// A link is an address, kept as it is; what the screens show is its text.
+crate::cleaned::words!(Run { text; styles, link });
+
+impl crate::cleaned::Words for Block {
+    fn cleaned(self) -> Self {
+        match self {
+            Self::Text { runs } => Self::Text {
+                runs: runs.cleaned(),
+            },
+            Self::Code { language, content } => Self::Code {
+                language: language.cleaned(),
+                content: content.cleaned(),
+            },
+        }
+    }
+}
+
 const STYLES: [(u8, &str); 6] = [
     (inline::BOLD, "bold"),
     (inline::ITALIC, "italic"),
@@ -132,6 +149,37 @@ mod tests {
             [Block::Text {
                 runs: vec![run("snake_case and 2 * 3", &[], None)]
             }]
+        );
+    }
+
+    #[test]
+    fn a_blocks_words_are_cleaned_and_its_links_kept() {
+        use crate::cleaned::Words as _;
+        let cleaned = vec![
+            Block::Text {
+                runs: vec![run(
+                    "Fin\u{202e}ance",
+                    &[],
+                    Some("https://x.example/\u{202e}"),
+                )],
+            },
+            Block::Code {
+                language: "r\u{1b}s".into(),
+                content: "a\u{7}b".into(),
+            },
+        ]
+        .cleaned();
+        assert_eq!(
+            cleaned,
+            [
+                Block::Text {
+                    runs: vec![run("Finance", &[], Some("https://x.example/\u{202e}"))]
+                },
+                Block::Code {
+                    language: "rs".into(),
+                    content: "ab".into()
+                },
+            ]
         );
     }
 

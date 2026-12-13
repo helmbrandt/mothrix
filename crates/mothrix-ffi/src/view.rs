@@ -342,7 +342,7 @@ pub struct Message {
     pub item: Cleaned<Item>,
     /// The body as blocks of styled text and code; empty for items whose
     /// body is not a message's text.
-    pub blocks: Vec<rich::Block>,
+    pub blocks: Cleaned<Vec<rich::Block>>,
     /// The colour of the sender's name, as the terminal gives it.
     pub sender_color: String,
     /// What can be done to it, and what "copy" takes.
@@ -428,12 +428,12 @@ impl Message {
                     thread_line,
                     continues,
                     sender_color: theme.sender_color(&item.sender_id).to_string(),
-                    blocks: match item.kind {
+                    blocks: shown(match item.kind {
                         ItemKind::Text | ItemKind::Notice | ItemKind::Emote => {
                             rich::blocks(&item.body)
                         }
                         _ => Vec::new(),
-                    },
+                    }),
                     item,
                 }
             })
