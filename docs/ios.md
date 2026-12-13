@@ -12,9 +12,10 @@ conversations with Markdown, pictures, files, voice messages, replies,
 reactions, threads and polls; search, room info, verification and key
 backup; drafts per chat. Polls show who voted for what. Swipe a message
 to answer it, double tap to react, hold it for the menu and who reacted;
-swipe a room to read, pin or mute it. Photos from the camera,
-voice messages, and "mothrix" in other apps' share sheet (it asks before
-sending to the room you tapped). Push
+hold a room to pin it, mark it read, make it low priority or move it
+into a section (its notifications, muted too, are in its info). Photos
+from the camera, voice messages, and "mothrix" in other apps' share
+sheet (it asks before sending to the room you tapped). Push
 notifications show who wrote what, decrypted on the phone; they can be
 answered or marked read right there (an invitation's cannot: a tap on it
 asks first), and go away once the app sees the room read, here or on
@@ -256,9 +257,6 @@ the share sheet's `[cancel]` off while it sends.
 
 Known gaps:
 
-- An account whose key backup exists on the server but whose key this
-  device lacks can only enter that key; resetting the identity is not in
-  the app.
 - Playing audio is iOS's viewer, with the formats it knows (the Ogg/Opus
   voice messages of other clients are untried).
 - A notification goes when the app sees its room's count fall to

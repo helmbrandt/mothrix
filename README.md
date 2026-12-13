@@ -102,9 +102,6 @@ how it is built, and how to build your own, is in [docs/ios.md](docs/ios.md).
   <img src="docs/screenshots/iphone-nsh.png" alt="the iPhone app: the room list, and a conversation with a picture, reactions and a code block" width="70%">
 </p>
 
-The app has two looks: the one above, and the terminal's (the picture
-further up), chosen in its settings.
-
 ## On the desktop
 
 A window instead of a terminal, on Linux and Windows: the iPhone's

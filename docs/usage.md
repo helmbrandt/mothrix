@@ -50,7 +50,7 @@ the unread view `z` folds the sections it keeps, apart from the list of
 all chats.
 
 **In the conversation:** `↑` from the message box selects the newest
-message, `↑` `↓` move the selection, then `r` reply, `a` react (then
+message, `↑` `↓` move the selection, then `r` (or `Enter`) reply, `a` react (then
 `1`-`9` for your favourites, `0` for all emoji), `e` edit, `c` copy, `p`
 pin, `f` forward, `u` first new message, `t` open its thread (or start
 one), `y` copy code, `x` unfold or fold a long message and the names of
@@ -58,7 +58,9 @@ who reacted or read it, `d` delete, `o` open attachment, `h` the earlier
 versions of an edited message, `g` the message a reply answers (a click
 on its quote too), `b` vote in a poll (then `1`-`9` its
 answers; in a poll of several answers each one is ticked or unticked,
-`Esc` when done), `E` end your own poll, `Esc` back.
+`Esc` when done), `E` end your own poll, `Esc` back. `G` or `End` goes
+back to the newest, with nothing selected, and `i` back to the message
+box.
 
 **Beside the conversation** (`Alt+I`, or a click on the room's name
 above it): the open room's info, changing with the room you open, and its

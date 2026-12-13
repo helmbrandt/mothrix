@@ -79,7 +79,9 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   room above or below (`open_neighbour`) is Rust's to find
   (`ClientState::neighbour`): round at the ends, never an invitation,
   which a second open would join.
-- Not on the desktop (yet): the camera, voice messages.
+- Not on the desktop (yet): the camera, voice messages, signing in
+  through the browser (SSO): an account is added with its password, as
+  on the iPhone.
 
 - `mothrix-gui` is one program: built by `dev/gui-build.sh`, it carries
   nsh's runner and the screens (`nsh package --target linux` of

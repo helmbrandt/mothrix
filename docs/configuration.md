@@ -75,6 +75,11 @@ no settings until the file is put right.
   `languagetool_username`, `languagetool_api_key` (the terminal and the
   desktop GUI; the iPhone app corrects as its keyboard is set and never
   asks a LanguageTool server)
+- for the iPhone app and the desktop GUI only: `avatars` (what a room's
+  row shows beside it: `"pictures"`, the default, its picture or the
+  other person's, initials where there is none; `"initials"`; `"off"`)
+  and `double_tap_reaction` (the emoji a double tap on a message reacts
+  with on the iPhone; empty, the default: nothing)
 - `proxy = "http://proxy:3128"` for networks without a direct way out:
   every connection goes through it (`https://` and `socks5://`,
   `socks5h://`, `socks4://` proxies work too; `socks://`, as some
@@ -87,6 +92,8 @@ no settings until the file is put right.
   it. A password in it (`http://user:password@proxy:3128`) is not shown
   in the settings: the address is typed anew there
 - `account` (the profile the room list shows; empty for all),
+  `account_order` (the accounts' order as profile names, as `K` and `J`
+  in the accounts dialog leave it; those not named follow),
   `[account_names]` (your names for accounts), `iserv` (the profiles in
   IServ mode, like `["school"]`: only what IServ's messenger has is
   offered for them), `folded` (folded sections),
@@ -107,6 +114,9 @@ accent = "#ff00aa"          # change what you want: fg, dim, accent, border,
 unread = "#ffee00"          # selection_bg, selection_fg, unread, mention,
 senders = ["#00ffcc", "#ffee00", "#ff00aa"]   # error, success; names of people
 ```
+
+A theme's `background` is painted only by the iPhone app and the desktop
+GUI; the terminal keeps its own.
 
 The built-in themes are `mothrix`, `tokyo-night`, `catppuccin`,
 `gruvbox`, `nord`, `everforest` and `rose-pine`. `Ctrl+T` goes through
@@ -204,7 +214,7 @@ do):
 - in the conversation: `newest`, `first_unread`, `to_message_box`
 - on the selected message: `reply`, `react`, `edit`, `delete`, `open`,
   `copy`, `select_text`, `copy_code`, `expand`, `pin_message`, `forward`,
-  `thread`, `edits`, `vote`, `end_poll`
+  `thread`, `edits`, `quoted`, `vote`, `end_poll`
 
 Keys are written like `ctrl+k`, `alt+up`, `alt+shift+left`, `f5`,
 `pageup`, `tab`, `g`, `G` (or `shift+g`), `<`, `space`. One that works
@@ -215,5 +225,6 @@ so that typing stays possible, and is none that edits the text (`Ctrl+A`,
 are: `Ctrl+C` (quit), `Alt+Enter` (a new line), `Shift+Tab` (round the
 other way), `?` (the help where nothing is typed), and in the room list
 and the conversation the arrows, `j` `k`, `Enter`, `Esc`, and the digits
-of the reaction row. A mistake in these entries is named in the status
+of the reaction row; in the room list also `Shift+↑` `↓` (move the room
+up or down in its section). A mistake in these entries is named in the status
 bar at the start.

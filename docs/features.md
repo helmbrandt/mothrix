@@ -35,8 +35,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Rooms of your own sections in an order you give them (`<` `>` move a
   room; the sort order "own"), which goes with the account to your other
   devices; the other sections are then sorted by recent activity. In the
-  iPhone app and the desktop GUI: "Your own order" in the settings, then
-  "Move up" and "Move down" in a room's menu
+  iPhone app and the desktop GUI: "Order by hand" in the menu of a room
+  of an own section (or "Room order": "own" in the settings), then
+  "Move up" and "Move down" there
 - Sort each section by recent activity, name, unread first or your own
   order (`s`, or
   click `sort:` below the list)
@@ -47,9 +48,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   first. It can list pinned rooms (settings, "Unread view") and own
   sections you mark (`u` in the sections dialog, `G`) too, read or not,
   each under its header below the unread ones; this is kept per device. In the
-  iPhone app: "pinned rooms in the unread view" and the `[x]` before a
-  section in the menu. The view is on again at the next start if that is
-  how it was left. The sections it keeps fold there (`z`, a click or tap on
+  iPhone app and the desktop GUI: "Unread view" in the settings for the
+  pinned rooms, and for a section "Also in the unread view" in its menu
+  under "Own sections" there (marked `●`). The view is on again at the
+  next start if that is how it was left. The sections it keeps fold there (`z`, a click or tap on
   the header) apart from the list of all chats; what is unread does not
 - Notifications per room: all messages, mentions only, muted, or as the
   account's own rules say (`M` goes round them); muted rooms are dimmed
@@ -73,8 +75,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   bottom ("+" for all of them). Swiping a message to the right replies
   to it
 - Who reacted and who has read up to where, under a message (or only how
-  many have read it, for large rooms); who is writing right now (both can
-  be switched off, as can telling others that you write)
+  many have read it, for large rooms; the settings' "Read receipts" can
+  also hide them); who is writing right now. Telling others that you
+  write can be switched off ("Typing notices"); your own read receipts
+  are always sent
 - Threads: replies in a thread stay out of the room; the first message
   shows how many there are, `t` or a click opens the thread
 - Markdown both ways: `**bold**`, `` `code` ``, lists, links, quotes,
@@ -201,7 +205,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   its name), following the room you open, with its settings as a second
   page; where the terminal is too narrow for it, a dialog
 - Room info (`i`, `/info` or the right-click menu): topic, address,
-  encryption, and everyone in the room with their role; from there invite,
+  encryption, and everyone in the room with their role (admin,
+  moderator, creator, or their level where it is none of these: "level
+  75"); from there invite,
   start a direct chat, rename the room, set its topic, leave; where you
   moderate, remove or ban people (and let them back) and delete their
   messages; where you may, give people a role (member, moderator, admin),
@@ -268,7 +274,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   `r` in the terminal's accounts dialog, **Rename…** in the account's
   menu in the iPhone app's and the desktop GUI's settings (kept on this
   device; empty: the profile's name again)
-- Sign-in through the browser (single sign-on) or with a password
+- Sign-in through the browser (single sign-on) or with a password (the
+  iPhone app and the desktop GUI: with a password only)
 - Where the homeserver sends an account's push notifications (phones,
   old installations): listed and stopped from the account's menu in the
   iPhone app's and the desktop GUI's settings (**Push notifications…**),
@@ -324,7 +331,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - A settings dialog (`Alt+S`) for theme, room order, pictures,
   notifications, spell checking, and the rest; it says which mothrix
   this is (the version, and the commit for a build that is not a
-  release), as `mothrix --version` does
+  release), as `mothrix --version` does; so does the About of the iPhone
+  app's and the desktop GUI's settings, with a link to the source code
 - "What's new" in the iPhone app's and the desktop GUI's settings
   (About): what each release brought, newest first, from the
   CHANGELOG.md the program was built with (also offline), its own
