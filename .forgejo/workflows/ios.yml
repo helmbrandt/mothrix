@@ -67,11 +67,15 @@ jobs:
       # run starts empty: otherwise all three builds (iPhone, simulator,
       # the host's for the bindings) start from nothing each time. Old
       # builds pile up in it, so past 40 GB it starts over.
-      - name: Rust
+      # The toolchain is the one rust-toolchain.toml pins, which cargo
+      # uses in this folder whatever the default is: installed here by
+      # name, with the iPhone's targets, so that nothing is left for
+      # rustup to fetch by itself in the middle of a build (the Mac's
+      # firewall lets programs out by their path).
+      - name: Rust (rust-toolchain.toml) and the iPhone's targets
         run: |
-          rustup toolchain install stable --profile minimal \
-            --target aarch64-apple-ios --target aarch64-apple-ios-sim
-          rustup default stable
+          rustup toolchain install
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           dir="$HOME/ci-target/mothrix"
           if [ -d "$dir" ] && [ "$(du -sk "$dir" | cut -f1)" -gt $((40 * 1024 * 1024)) ]; then
             echo "The kept target folder is over 40 GB: starting it over."
@@ -185,6 +189,9 @@ jobs:
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
           KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
+          # A tar that fails below fails the step (its archive would be
+          # kept empty otherwise: only gzip's end counts without this).
+          set -o pipefail
           cd ios
           key="$RUNNER_TEMP/asc-key.p8"
           trap 'rm -f "$key"' EXIT

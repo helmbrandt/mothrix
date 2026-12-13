@@ -28,6 +28,41 @@ func sharedFolder() -> URL {
         ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
 }
 
+/// A file for sending, put where Rust keeps what an app hands over
+/// (`folders::uploads`: `cache/uploads` of the shared folder, each file in
+/// a folder of its own), without reading it into memory: moved there (a
+/// copy the app was given) or copied. Rust removes the folder once the
+/// file is with its send queue, and all of them at the next start. Nil
+/// when it could not be put there. The name is only its last part, as
+/// Rust's `keep_upload` takes one.
+func keptForUpload(_ file: URL, moving: Bool) -> URL? {
+    let files = FileManager.default
+    let last = file.lastPathComponent.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+    var name = String(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+    while name.hasPrefix(".") { name.removeFirst() }
+    if name.isEmpty { name = "file" }
+    let folder = sharedFolder()
+        .appendingPathComponent("cache", isDirectory: true)
+        .appendingPathComponent("uploads", isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let kept = folder.appendingPathComponent(name)
+    do {
+        // The user's only, as Rust makes them (`folders::private_dir`).
+        try files.createDirectory(at: folder, withIntermediateDirectories: true,
+                                  attributes: [.posixPermissions: 0o700])
+        if moving {
+            try files.moveItem(at: file, to: kept)
+        } else {
+            try files.copyItem(at: file, to: kept)
+        }
+        try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kept.path)
+        return kept
+    } catch {
+        try? files.removeItem(at: folder)
+        return nil
+    }
+}
+
 /// The shared folder's files can be read from the first unlock after the
 /// phone started (not before; the notification extension reads the store
 /// while the phone is locked, so not "only while unlocked"): new files
@@ -221,7 +256,17 @@ final class Store: ObservableObject {
         sendFile(data, name: name, caption: caption, in: place)
     }
 
-    /// Any file, under its own name.
+    /// A file that lies where Rust keeps what is handed over for sending
+    /// (`keptForUpload`), by its path: a picked file or film is never read
+    /// into memory here. Rust deletes it.
+    func sendFile(at file: URL, caption: String = "", in place: Conversation? = nil) {
+        let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        act("upload_path", ["path": file.path,
+                            "caption": caption.isEmpty ? NSNull() : caption], in: place)
+    }
+
+    /// What was made in memory anyway (a photo drawn anew as JPEG), under
+    /// the name given.
     func sendFile(_ data: Data, name: String, caption: String = "", in place: Conversation? = nil) {
         let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         act("upload", ["name": name, "data": data.base64EncodedString(),

@@ -39,9 +39,29 @@ fn the_scripts_that_fetch_nsh_fetch_the_same_one() {
     };
     let nsh = named("dev/fetch-nsh.sh");
     assert_eq!(named("ios/fetch-nsh.sh"), nsh, "ios/fetch-nsh.sh");
-    // The Mac's copy is started from the folder that script fetched into.
+    // The Mac's copy is started from the folder ios/fetch-nsh.sh
+    // fetched into: dev/nsh-sync.sh names no version of its own, it
+    // reads that script's.
+    let sync = read("dev/nsh-sync.sh");
     assert!(
-        read("dev/nsh-sync.sh").contains(&format!("nsh-sdk/{nsh}/")),
-        "dev/nsh-sync.sh starts another nsh than {nsh}"
+        sync.contains("nsh=$(sed -n 's/^version=v//p' ios/fetch-nsh.sh)"),
+        "dev/nsh-sync.sh does not read the nsh version from ios/fetch-nsh.sh"
+    );
+    assert!(
+        sync.contains("nsh-sdk/$nsh/"),
+        "dev/nsh-sync.sh does not start the nsh of that version"
+    );
+    let own: Vec<&str> = sync
+        .lines()
+        .filter(|line| {
+            let after = line.split("nsh-sdk/").skip(1);
+            after
+                .into_iter()
+                .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .collect();
+    assert!(
+        own.is_empty(),
+        "dev/nsh-sync.sh names an nsh itself: {own:?}"
     );
 }

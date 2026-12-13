@@ -211,7 +211,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// it takes.
     private static func answer(room: String, text: String?, thread: String?) async {
         let folder = sharedFolder().path
-        let task = await MainActor.run { UIApplication.shared.beginBackgroundTask() }
+        let time = await MainActor.run { BackgroundTime("answer") }
         let failed: String? = await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
                 // (iOS may have started the app just for this.)
@@ -229,7 +229,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             // Say so: the answer did not go out.
             await say("Not sent", "Your answer could not be sent: \(failed)", room: room)
         }
-        await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+        await MainActor.run { time.end() }
     }
 
     /// A notification of the app's own: that an answer did not go out. A
@@ -246,5 +246,28 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         note.userInfo["mothrix_problem"] = true
         try? await UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: UUID().uuidString, content: note, trigger: nil))
+    }
+}
+
+/// Time asked of iOS for what a notification's action begins in the
+/// background, given back once: when it is done, or when iOS says the time
+/// is over (an app that does not give it back then is ended). Rust goes
+/// on until its own limit; the app is suspended meanwhile, as it is when
+/// no time was given. Nothing is paused from there: a pause still on its
+/// way when the app comes back would stop the sync of an app in front.
+@MainActor
+private final class BackgroundTime {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    init(_ name: String) {
+        task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
     }
 }

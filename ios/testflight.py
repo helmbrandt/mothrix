@@ -16,6 +16,12 @@ the next build knows where its notes start. Before there is one (or when
 that commit is not in this checkout's history), the notes start after the
 last release tag.
 
+Without UPLOAD_STARTED (the workflow's hand_out: no build was made, the
+newest one is handed out again) the checkout is whatever the branch is
+now, not what that build was made from. So notes that name their commit
+stay as they are, and a build without any gets notes that name none: the
+build after it then starts its own at the last build that does.
+
 Only Python's own modules, `openssl` (LibreSSL on macOS) for the
 token's signature and curl for the calls: nothing to install on the Mac.
 """
@@ -147,12 +153,12 @@ def changelog_section(version, text):
     return section.replace("**", "").replace("`", "").strip()
 
 
-def notes(since, head, changelog):
+def notes(since, head, changelog, built=True):
     """What changed from `since` (a commit, or None: everything) to
     `head`: the subjects of the commits that touch the app (newest
     first); a release's own commit ("0.17.3") is its CHANGELOG section.
     Within what TestFlight takes, with the commit it was built from at
-    the end."""
+    the end (not when `head` is not known to be that commit: `built`)."""
     span = f"{since}..{head}" if since else head
     log = git("log", "--no-merges", "--format=%s", span, "--",
               "ios", "ui", "crates/mothrix-core", "crates/mothrix-ffi", "CHANGELOG.md",
@@ -168,7 +174,7 @@ def notes(since, head, changelog):
                 entries.append(f"Release {subject}:\n{section}")
         else:
             entries.append("• " + subject)
-    end = "\n\n" + MARK + head[:12]
+    end = "\n\n" + MARK + head[:12] if built else ""
     if not entries:
         return "Nothing changed for the app since the last build." + end
     kept = []
@@ -286,6 +292,23 @@ def main():
     if build is None:
         sys.exit("The build was not processed within 45 minutes; hand it out in App Store Connect.")
 
+    have = {l["attributes"]["locale"]: l for l in api.get(f"/builds/{build}/betaBuildLocalizations")["data"]}
+    # This run built it: the checkout is the commit it was built from.
+    built_now = bool(env.get("UPLOAD_STARTED"))
+    if not built_now and any(built_from(l["attributes"].get("whatsNew")) for l in have.values()):
+        # Handed out again: its notes are those of the run that built it.
+        # This checkout's would name commits it was never built from.
+        print("What to Test: kept as the build has it.", flush=True)
+    else:
+        write_notes(api, app, build, have, built_now)
+    hand_out(api, app, build, env["GROUP"])
+
+
+def write_notes(api, app, build, have, built_now):
+    """The build's "What to Test", in each language the app's beta
+    information has. `have`: the notes it has, by language. `built_now`:
+    the checkout is the commit the build was made from, and the notes
+    say so."""
     # Where the notes start: the commit the build before this one was
     # built from, else the last release.
     since = None
@@ -307,17 +330,16 @@ def main():
             changelog = file.read()
     except OSError:
         changelog = ""
-    what_to_test = version_line(head) + "\n\n" + notes(since, head, changelog)
+    what_to_test = version_line(head) + "\n\n" + notes(since, head, changelog, built_now)
     print("What to Test:\n" + what_to_test, flush=True)
 
     # The notes, in each language the app's beta information has (one at
     # least).
     locales = [l["attributes"]["locale"] for l in api.get(f"/apps/{app}/betaAppLocalizations")["data"]]
-    have = {l["attributes"]["locale"]: l["id"] for l in api.get(f"/builds/{build}/betaBuildLocalizations")["data"]}
     for locale in locales or ["en-US"]:
         if locale in have:
-            api.call("PATCH", f"/betaBuildLocalizations/{have[locale]}", {"data": {
-                "type": "betaBuildLocalizations", "id": have[locale],
+            api.call("PATCH", f"/betaBuildLocalizations/{have[locale]['id']}", {"data": {
+                "type": "betaBuildLocalizations", "id": have[locale]["id"],
                 "attributes": {"whatsNew": what_to_test},
             }})
         else:
@@ -327,14 +349,18 @@ def main():
                 "relationships": {"build": {"data": {"type": "builds", "id": build}}},
             }})
 
+
+def hand_out(api, app, build, name):
+    """The build into beta review and, once approved, into the external
+    group called `name`."""
     # The external group of that name (there is an internal one called
     # void too, which gets every build by itself and takes none by hand).
     groups = [
-        group for group in api.get("/betaGroups", **{"filter[app]": app, "filter[name]": env["GROUP"]})["data"]
+        group for group in api.get("/betaGroups", **{"filter[app]": app, "filter[name]": name})["data"]
         if not group["attributes"].get("isInternalGroup")
     ]
     if not groups:
-        sys.exit(f"No external TestFlight group called {env['GROUP']}.")
+        sys.exit(f"No external TestFlight group called {name}.")
 
     # External testers get a build only after Apple's beta review, and
     # until then App Store Connect will not put it into an external group

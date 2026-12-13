@@ -7,6 +7,7 @@
 // short-lived client on the shared store (`share`), once the tapped room
 // is confirmed (a mistap sends nothing).
 
+import ImageIO
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -78,8 +79,17 @@ final class ShareModel: ObservableObject {
             .flatMap { $0.attachments ?? [] }
         Task {
             var texts: [String] = []
+            // What was a file and could not be read or copied, by name.
+            var unread: [String] = []
             for provider in providers {
-                if let file = await Self.file(from: provider) {
+                var failed = false
+                var copied: URL?
+                do {
+                    copied = try await Self.file(from: provider)
+                } catch {
+                    failed = true
+                }
+                if let file = copied {
                     if cancelled {
                         // Copied after the sheet was given up: `tidy` is past.
                         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
@@ -88,7 +98,13 @@ final class ShareModel: ObservableObject {
                     }
                 } else if let line = await Self.text(from: provider) {
                     texts.append(line)
+                } else if failed {
+                    unread.append(Self.safeName(provider.suggestedName, or: "a file"))
                 }
+            }
+            // Said, not dropped: what is sent now goes without them.
+            if !unread.isEmpty, !cancelled {
+                problem = "Could not be read, and is not sent: " + unread.joined(separator: ", ")
             }
             // Before what was shared, if something was typed meanwhile.
             let shared = texts.joined(separator: "\n")
@@ -143,20 +159,82 @@ final class ShareModel: ObservableObject {
         }
     }
 
+    /// The name another app gave what it shares (or a file's own), as one
+    /// part of a path: only what follows its last slash, without control
+    /// characters and leading dots (so never ".." or a hidden file), and
+    /// short enough for a file name; `fallback` when nothing is left.
+    /// Each copy lies in a folder of its own, which `tidy` removes: a name
+    /// that led out of it would have the wrong folder removed. (Not the
+    /// main actor's, like `writeJPEG`: a provider's closure calls them.)
+    nonisolated private static func safeName(_ suggested: String?, or fallback: String) -> String {
+        let last = (suggested ?? "").split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+        var name = String(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+        name = name.trimmingCharacters(in: .whitespaces)
+        while name.hasPrefix(".") { name.removeFirst() }
+        // A file name holds 255 bytes: the front goes short, what says
+        // the kind of file stays.
+        let kind = (name as NSString).pathExtension
+        if name.utf8.count > 200, !kind.isEmpty, kind.utf8.count <= 20 {
+            var front = (name as NSString).deletingPathExtension
+            while front.utf8.count + kind.utf8.count + 1 > 200, !front.isEmpty { front.removeLast() }
+            name = front + "." + kind
+        }
+        while name.utf8.count > 200 { name.removeLast() }
+        return name.isEmpty ? fallback : name
+    }
+
+    /// The picture of `source` as a JPEG at `file`, its longer side at most
+    /// 4096 pixels, turned upright. ImageIO makes the smaller picture
+    /// while it reads: the whole one is never in memory (a 48 megapixel
+    /// photo is some 190 MB decoded, more than a share extension may
+    /// take). Nothing else of the picture goes into the file (no location).
+    nonisolated private static func writeJPEG(from source: CGImageSource?, to file: URL) -> Bool {
+        guard let source else { return false }
+        // Never larger than the picture is: a small one stays its size.
+        let said = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = (said?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 4096
+        let height = (said?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 4096
+        let small: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: min(max(width, height, 1), 4096),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, small as CFDictionary),
+              let jpeg = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return false }
+        let quality: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.85]
+        CGImageDestinationAddImage(jpeg, image, quality as CFDictionary)
+        return CGImageDestinationFinalize(jpeg)
+    }
+
+    /// A file that was shared could not be read or copied.
+    private struct Unread: Error {}
+
     /// A picture (made JPEG: no location goes out, every client shows it),
-    /// a film or any other file, copied where Rust can read it.
-    private static func file(from provider: NSItemProvider) async -> URL? {
+    /// a film or any other file, copied where Rust can read it. Nothing
+    /// for what is no file (a link, text); an error for a file that could
+    /// not be read or written.
+    private static func file(from provider: NSItemProvider) async throws -> URL? {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = provider.suggestedName ?? (provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) ? "picture" : "file")
         if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-            let file = folder.appendingPathComponent((name as NSString).deletingPathExtension + ".jpg")
-            guard let data = try? await provider.loadData(for: .image),
-                  let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85),
-                  (try? jpeg.write(to: file)) != nil
-            else {
+            let name = (safeName(provider.suggestedName, or: "picture") as NSString).deletingPathExtension
+            let file = folder.appendingPathComponent((name.isEmpty ? "picture" : name) + ".jpg")
+            // From its file where it has one (the file is gone when the
+            // closure returns: made small in there), else from its bytes
+            // as they are stored, which are far fewer than the picture's.
+            var written: Bool = await withCheckedContinuation { done in
+                _ = provider.loadFileRepresentation(for: .image) { url, _, _ in
+                    let source = url.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+                    done.resume(returning: writeJPEG(from: source, to: file))
+                }
+            }
+            if !written, let data = try? await provider.loadData(for: .image) {
+                written = writeJPEG(from: CGImageSourceCreateWithData(data as CFData, nil), to: file)
+            }
+            guard written else {
                 try? FileManager.default.removeItem(at: folder)
-                return nil
+                throw Unread()
             }
             return file
         }
@@ -174,12 +252,16 @@ final class ShareModel: ObservableObject {
         let copied: URL? = await withCheckedContinuation { done in
             _ = provider.loadFileRepresentation(for: .item) { url, _, _ in
                 guard let url else { return done.resume(returning: nil) }
-                let copy = folder.appendingPathComponent(url.lastPathComponent)
+                let copy = folder.appendingPathComponent(safeName(url.lastPathComponent, or: "file"))
                 done.resume(returning: (try? FileManager.default.copyItem(at: url, to: copy)) != nil ? copy : nil)
             }
         }
-        // Nothing came of it: its folder is not left behind.
-        if copied == nil { try? FileManager.default.removeItem(at: folder) }
+        // Nothing came of it: its folder is not left behind, and it is
+        // said (`load`) unless it turns out to be a link or text.
+        guard let copied else {
+            try? FileManager.default.removeItem(at: folder)
+            throw Unread()
+        }
         return copied
     }
 

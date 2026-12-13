@@ -13,8 +13,12 @@ cd "$(dirname "$0")/.."
 tar -c --exclude=ui/.nsh ui | dev/mac.sh 'mkdir -p ~/mothrix && tar -x -C ~/mothrix'
 if [ "${1:-}" = start ]; then
   sim=${MOTHRIX_SIM:?set MOTHRIX_SIM in dev/local.env}
+  # The nsh ios/fetch-nsh.sh put on the Mac: its version is read from the
+  # script here, and goes into the command the Mac runs.
+  nsh=$(sed -n 's/^version=v//p' ios/fetch-nsh.sh)
+  [[ $nsh =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "no nsh version in ios/fetch-nsh.sh" >&2; exit 1; }
   dev/mac.sh "pkill -f 'nsh/bin/nsh dev' || true
-    cd ~/mothrix/ui && (nohup ~/nsh-sdk/0.9.0/nsh/bin/nsh dev App.tsx --server-only --port 8790 > ~/nsh-dev.log 2>&1 &)
+    cd ~/mothrix/ui && (nohup ~/nsh-sdk/$nsh/nsh/bin/nsh dev App.tsx --server-only --port 8790 > ~/nsh-dev.log 2>&1 &)
     sleep 3
     xcrun simctl terminate $sim de.tmrk.mothrix >/dev/null 2>&1 || true
     SIMCTL_CHILD_MOTHRIX_NSH_DEV=ws://127.0.0.1:8790/ws xcrun simctl launch $sim de.tmrk.mothrix"

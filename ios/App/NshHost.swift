@@ -169,9 +169,9 @@ final class NshBridge {
         config.filter = .any(of: [.images, .videos])
         config.selectionLimit = 1
         let picker = PHPickerViewController(configuration: config)
-        let delegate = PickerDelegate { [weak store] data, name in
-            store?.sendFile(data, name: name, in: place)
-        }
+        let delegate = PickerDelegate(
+            send: { [weak store] data, name in store?.sendFile(data, name: name, in: place) },
+            file: { [weak store] file in store?.sendFile(at: file, in: place) })
         delegate.problem = { [weak store] text in store?.tell(text) }
         pickerDelegate = delegate
         picker.delegate = delegate
@@ -210,9 +210,10 @@ final class NshBridge {
 
     private func pickFile(for store: Store, in place: Conversation) {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
-        let delegate = PickerDelegate { [weak store] data, name in
-            store?.sendFile(data, name: name, in: place)
-        }
+        let delegate = PickerDelegate(
+            send: { [weak store] data, name in store?.sendFile(data, name: name, in: place) },
+            file: { [weak store] file in store?.sendFile(at: file, in: place) })
+        delegate.problem = { [weak store] text in store?.tell(text) }
         pickerDelegate = delegate
         picker.delegate = delegate
         present(picker)
@@ -264,22 +265,27 @@ struct NshScreen: UIViewRepresentable {
     func updateUIView(_ view: NshAppView, context: Context) {}
 }
 
-/// Hands what a picker chose (its bytes and name) to `send`, on the main
-/// thread. A photo of the library is drawn anew as JPEG first; a film, and
-/// what the file picker chose, goes as the file it is.
+/// Hands what a picker chose on, on the main thread. A photo of the
+/// library is drawn anew as JPEG first and goes to `send` (its bytes and
+/// name); a film, and what the file picker chose, goes as the file it is
+/// to `file`: put where Rust takes it from (`keptForUpload`), never read
+/// into memory, which a long film would not fit into.
 final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
     private let send: @MainActor (Data, String) -> Void
+    private let file: @MainActor (URL) -> Void
     /// Told why nothing was sent, where there is something to say.
     var problem: (@MainActor (String) -> Void)?
     /// Set for a picture taken as an image (an avatar), not as a file.
     private var image: (@MainActor (UIImage) -> Void)?
 
-    init(send: @escaping @MainActor (Data, String) -> Void) {
+    init(send: @escaping @MainActor (Data, String) -> Void, file: @escaping @MainActor (URL) -> Void) {
         self.send = send
+        self.file = file
     }
 
     init(image: @escaping @MainActor (UIImage) -> Void) {
         self.send = { _, _ in }
+        self.file = { _ in }
         self.image = image
     }
 
@@ -297,13 +303,17 @@ final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocument
         let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) })
             ?? .image
         provider.loadFileRepresentation(for: type) { url, _, _ in
-            // (The file is gone when this returns: read here.)
-            guard let url, let data = try? Data(contentsOf: url) else { return }
+            // (The file is gone when this returns: copied or read here.)
+            guard let url else { return }
             guard type.conforms(to: .image) else {
-                let name = url.lastPathComponent
-                Task { @MainActor in self.send(data, name) }
+                guard let kept = keptForUpload(url, moving: false) else {
+                    Task { @MainActor in self.problem?("Not sent: the film could not be kept.") }
+                    return
+                }
+                Task { @MainActor in self.file(kept) }
                 return
             }
+            guard let data = try? Data(contentsOf: url) else { return }
             // Drawn anew as JPEG, as the other ways a photo is sent: no
             // location or other metadata of it goes out, and every client
             // can show it (not HEIC). One that cannot be drawn is not
@@ -318,12 +328,16 @@ final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocument
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
-        let name = url.lastPathComponent
-        // Read away from the main thread: a large file would stop the
-        // screens until it is read. (A copy: it stays after this returns.)
+        // Away from the main thread: where it cannot just be moved, a
+        // large file would stop the screens until it is copied. (The
+        // picker made a copy for the app: it stays after this returns,
+        // and is moved.)
         Task.detached(priority: .userInitiated) {
-            guard let data = try? Data(contentsOf: url) else { return }
-            Task { @MainActor in self.send(data, name) }
+            guard let kept = keptForUpload(url, moving: true) else {
+                Task { @MainActor in self.problem?("Not sent: the file could not be kept.") }
+                return
+            }
+            Task { @MainActor in self.file(kept) }
         }
     }
 }

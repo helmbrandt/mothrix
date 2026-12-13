@@ -31,18 +31,33 @@ fetch() {
   [ -f "$sdk/$name" ] && return
   local want got
   want=$(sha256_of "$name")
-  curl -fsSL -o "$sdk/$name.part" "$base/$name"
+  curl -fsSL --max-time 600 -o "$sdk/$name.part" "$base/$name"
   got=$(shasum -a 256 "$sdk/$name.part" | cut -d' ' -f1)
   [ "$want" = "$got" ] || { echo "$name: checksum mismatch" >&2; rm -f "$sdk/$name.part"; exit 1; }
   mv "$sdk/$name.part" "$sdk/$name"
 }
 
+# unpack FOLDER COMMAND…: what an archive holds as $sdk/FOLDER, unpacked
+# by COMMAND (run in an empty folder beside it) and moved into place when
+# all of it is there: an unpacking that was interrupted is not taken for
+# a whole one by the next run.
+unpack() {
+  local folder=$1
+  shift
+  local part=${sdk:?}/${folder:?}.part
+  rm -rf "${part:?}" "${sdk:?}/${folder:?}"
+  mkdir "$part"
+  (cd "$part" && "$@")
+  mv "$part/$folder" "$sdk/$folder"
+  rm -rf "${part:?}"
+}
+
 fetch nsh-macos-arm64.tar.gz
-[ -x "$sdk/nsh/bin/nsh" ] || tar -xzf "$sdk/nsh-macos-arm64.tar.gz" -C "$sdk"
+[ -x "$sdk/nsh/bin/nsh" ] || unpack nsh tar -xzf "$sdk/nsh-macos-arm64.tar.gz"
 # In CI, the steps after this one find it as `nsh`.
 [ -z "${GITHUB_PATH:-}" ] || echo "$sdk/nsh/bin" >> "$GITHUB_PATH"
 fetch nsh-embed-ios.zip
-[ -d "$sdk/nsh-embed-ios" ] || (cd "$sdk" && unzip -q nsh-embed-ios.zip)
+[ -d "$sdk/nsh-embed-ios" ] || unpack nsh-embed-ios unzip -q "$sdk/nsh-embed-ios.zip"
 
 # TypeScript for `nsh check`, put where nsh looks for it. nsh would
 # download it itself, and on the Mac's runner that download never ends
@@ -56,8 +71,10 @@ if [ ! -x "$ts_dir/package/lib/tsc" ]; then
     "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-$ts.tgz"
   got=$(shasum -a 256 "$sdk/typescript.part" | cut -d' ' -f1)
   [ "$ts_sha256" = "$got" ] || { echo "TypeScript $ts: checksum mismatch" >&2; rm -f "$sdk/typescript.part"; exit 1; }
-  rm -rf "$ts_dir" && mkdir -p "$ts_dir"
-  tar -xzf "$sdk/typescript.part" -C "$ts_dir"
+  # Unpacked beside it first, as above.
+  rm -rf "${ts_dir:?}" "${ts_dir:?}.part" && mkdir -p "$ts_dir.part"
+  tar -xzf "$sdk/typescript.part" -C "$ts_dir.part"
+  mv "$ts_dir.part" "$ts_dir"
   rm -f "$sdk/typescript.part"
 fi
 
