@@ -269,7 +269,8 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
 - **What is said of a message outside the conversation** is made in
   core, finished: a room's newest message in one line
   (`Latest::text`, by `message::one_line`: no quote, no Markdown marks)
-  with who wrote it, and a notification's text
+  with who wrote it (`RoomEntry::latest_line`, the screens' `latest_line`;
+  a notification's text goes by it too), and a notification's text
   (`client_state::Notification::body`). The front ends and the desktop
   engine show these as they are.
 - **What a message is, the screens are told.** Whether it goes on

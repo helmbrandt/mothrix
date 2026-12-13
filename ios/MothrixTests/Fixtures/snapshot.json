@@ -8330,6 +8330,7 @@
         "is_invite": false,
         "is_space": false,
         "latest": null,
+        "latest_line": null,
         "low_priority": false,
         "marked_unread": false,
         "mentions": 1,
@@ -8347,7 +8348,13 @@
         "is_dm": false,
         "is_invite": false,
         "is_space": false,
-        "latest": null,
+        "latest": {
+          "own": false,
+          "sender": "Ben",
+          "text": "Soup today",
+          "ts_ms": 1763500000000
+        },
+        "latest_line": "Ben: Soup today",
         "low_priority": false,
         "marked_unread": false,
         "mentions": 0,

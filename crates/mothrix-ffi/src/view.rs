@@ -72,7 +72,7 @@ pub enum Event {
     },
     /// Every room, for what the app looks up by key (menus, the header).
     Rooms {
-        rooms: Cleaned<Vec<RoomEntry>>,
+        rooms: Cleaned<Vec<RoomShown>>,
     },
     /// The room list as it is drawn.
     Sidebar {
@@ -478,6 +478,26 @@ impl std::ops::Deref for AccountShown {
 
 words!(AccountShown { account; features });
 
+/// A room as the screens are told it: with its newest message in one
+/// line, who wrote it in front, as every front end says it
+/// ([`RoomEntry::latest_line`]).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RoomShown {
+    #[serde(flatten)]
+    pub room: RoomEntry,
+    pub latest_line: Option<String>,
+}
+
+impl std::ops::Deref for RoomShown {
+    type Target = RoomEntry;
+
+    fn deref(&self) -> &RoomEntry {
+        &self.room
+    }
+}
+
+words!(RoomShown { room, latest_line; });
+
 /// A shortcut of the desktop GUI: its name in `[keys]`, what it does, and
 /// its keys ("alt+s", "ctrl+k", "f2"; none where the config took them),
 /// and the same as they are shown ("Alt+S", "Ctrl+K", "F2").
@@ -545,7 +565,7 @@ words!(SignIn { lines, error; busy });
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
     pub accounts: Cleaned<Vec<AccountShown>>,
-    pub rooms: Cleaned<Vec<RoomEntry>>,
+    pub rooms: Cleaned<Vec<RoomShown>>,
     pub lines: Cleaned<Vec<Line>>,
     pub open_room: Option<String>,
     pub thread: Option<String>,
@@ -1486,7 +1506,7 @@ impl View {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             accounts: shown(self.accounts_shown()),
-            rooms: shown(self.state.rooms.clone()),
+            rooms: shown(self.rooms_shown()),
             lines: self.lines(),
             open_room: self.state.open_room.clone(),
             thread: self.state.open_thread.clone(),
@@ -1667,7 +1687,7 @@ impl View {
         if self.state.rooms != self.told.rooms {
             self.told.rooms = self.state.rooms.clone();
             events.push(Event::Rooms {
-                rooms: shown(self.state.rooms.clone()),
+                rooms: shown(self.rooms_shown()),
             });
         }
         let lines = self.state.sidebar("").lines();
@@ -2748,6 +2768,18 @@ impl View {
             .map(|account| AccountShown {
                 features: account.features(),
                 account: account.clone(),
+            })
+            .collect()
+    }
+
+    /// The rooms as the screens are told them.
+    fn rooms_shown(&self) -> Vec<RoomShown> {
+        self.state
+            .rooms
+            .iter()
+            .map(|room| RoomShown {
+                latest_line: room.latest_line(),
+                room: room.clone(),
             })
             .collect()
     }
@@ -4945,7 +4977,15 @@ mod tests {
                 is_dm: true,
                 ..room("!a", 0)
             },
-            room("work/!b", 1),
+            RoomEntry {
+                latest: Some(mothrix_core::model::Latest {
+                    sender: "Ben".into(),
+                    own: false,
+                    text: "Soup today".into(),
+                    ts_ms: 1_763_500_000_000,
+                }),
+                ..room("work/!b", 1)
+            },
         ]));
         view.act(Action::Open { room: "!a".into() });
         let poll = Poll {

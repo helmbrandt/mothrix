@@ -56,6 +56,10 @@ export interface Room {
   space: string;
   /** The newest message. */
   latest: { sender: string; own: boolean; text: string; ts_ms: number } | null;
+  /** The newest message in one line, who wrote it in front ("You: …",
+   * "Amy: …"; the words alone in a direct chat), as every front end says
+   * it (Rust's `RoomEntry::latest_line`); null where there is none. */
+  latest_line: string | null;
   /** The room's picture (`mxc://`); its `data:` address comes as `avatars`. */
   avatar?: string | null;
 }

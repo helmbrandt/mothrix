@@ -42,6 +42,23 @@ pub struct RoomEntry {
     pub avatar: Option<String>,
 }
 
+impl RoomEntry {
+    /// Its newest message in one line with who wrote it, as every front
+    /// end says it outside the conversation: "You: …" for one's own,
+    /// "Amy: …" for somebody else's, the words alone in a direct chat
+    /// (whose name says who). None where there is none.
+    pub fn latest_line(&self) -> Option<String> {
+        let latest = self.latest.as_ref()?;
+        Some(if latest.own {
+            format!("You: {}", latest.text)
+        } else if self.is_dm {
+            latest.text.clone()
+        } else {
+            format!("{}: {}", latest.sender, latest.text)
+        })
+    }
+}
+
 /// A room's newest message, as a room list shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Latest {
@@ -381,7 +398,25 @@ pub struct SearchHit {
 
 #[cfg(test)]
 mod tests {
-    use super::Notify;
+    use super::{Latest, Notify, RoomEntry};
+
+    #[test]
+    fn the_newest_message_says_who_wrote_it_but_in_a_direct_chat() {
+        let room = |own, is_dm| RoomEntry {
+            is_dm,
+            latest: Some(Latest {
+                sender: "Amy".into(),
+                own,
+                text: "Lunch?".into(),
+                ts_ms: 1,
+            }),
+            ..RoomEntry::default()
+        };
+        assert_eq!(room(false, false).latest_line().unwrap(), "Amy: Lunch?");
+        assert_eq!(room(false, true).latest_line().unwrap(), "Lunch?");
+        assert_eq!(room(true, true).latest_line().unwrap(), "You: Lunch?");
+        assert_eq!(RoomEntry::default().latest_line(), None);
+    }
 
     #[test]
     fn a_rooms_notifications_go_round_every_choice_and_back_to_the_accounts_rules() {

@@ -102,12 +102,8 @@ export function roomRow(line: Line, room: Room | undefined, how: RowHow) {
   const subtitle = (() => {
     if (!room) return "";
     if (room.is_invite) return "Invitation";
-    const latest = room.latest;
     // Its words and who wrote them come from Rust as they are shown.
-    if (latest) {
-      if (latest.own) return `You: ${latest.text}`;
-      return room.is_dm ? latest.text : `${latest.sender}: ${latest.text}`;
-    }
+    if (room.latest_line) return room.latest_line;
     return room.topic || (room.is_dm ? "Direct chat" : "");
   })();
   const menu = [

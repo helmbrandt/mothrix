@@ -23,7 +23,7 @@ test("a line finds its room by key, wherever the list put it", () => {
 });
 
 test("a room's row is keyed by all it shows: its menu after low priority or the order changed too", () => {
-  const entry = { ...room("!a"), favourite: false, low_priority: false, is_dm: false, topic: "", latest: null } as Room;
+  const entry = { ...room("!a"), favourite: false, low_priority: false, is_dm: false, topic: "", latest: null, latest_line: null } as Room;
   const own = { ...line("!a", 0), label: "!a", unread: 0, mentions: 0, indent: false, own: true } as Line;
   const how = { avatars: "pictures", picture: false, sort: "recent" };
   const labels = (row: ReturnType<typeof roomRow>) => row.menu.map((entry) => entry.label);
@@ -35,6 +35,9 @@ test("a room's row is keyed by all it shows: its menu after low priority or the 
   const before = rowKey(own, 0);
   apply({ type: "rooms", rooms: [{ ...entry, low_priority: true }] });
   expect(rowKey(own, 0) === before).toBe(false);
+  // Its newest message as Rust says it, who wrote it in front.
+  expect(roomRow(own, { ...entry, latest_line: "Ben: Soup today" }, how).subtitle).toBe("Ben: Soup today");
+  expect(roomRow(own, { ...entry, topic: "Where to" }, how).subtitle).toBe("Where to");
   // A header by all of its line (whether it folds too).
   const header = { row: { type: "header", title: "ROOMS" }, label: "ROOMS", foldable: true, target: { type: "fold", key: "rooms" } } as unknown as Line;
   expect(rowKey(header, 1) === rowKey({ ...header, foldable: false }, 1)).toBe(false);

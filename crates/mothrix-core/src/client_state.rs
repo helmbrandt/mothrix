@@ -915,11 +915,7 @@ impl ClientState {
         }
         // Other people's words, shown by programs that draw no screen
         // of ours: nothing in them is obeyed.
-        Some(crate::message::for_terminal(&if room.is_dm {
-            latest.text.clone()
-        } else {
-            format!("{}: {}", latest.sender, latest.text)
-        }))
+        Some(crate::message::for_terminal(&room.latest_line()?))
     }
 
     /// A new room list (of all accounts). Returns the rooms with new

@@ -87,7 +87,7 @@ const MESSAGE: (keyof Message)[] = [
 ];
 const ROOM: (keyof Room)[] = [
   "id", "account", "name", "topic", "is_dm", "is_space", "is_invite", "favourite", "low_priority", "unread",
-  "mentions", "marked_unread", "notify", "space", "latest", "avatar",
+  "mentions", "marked_unread", "notify", "space", "latest", "latest_line", "avatar",
 ];
 const ACCOUNT: (keyof Account)[] = ["label", "profile", "user_id", "own_name", "sync", "verified"];
 const LINE: (keyof Line)[] = ["row", "label", "indent", "unread", "mentions", "folded", "foldable", "own", "target"];
