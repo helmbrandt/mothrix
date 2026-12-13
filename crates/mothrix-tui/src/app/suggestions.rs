@@ -292,11 +292,10 @@ impl App {
     /// does, takes an argument). Only while the name itself is typed.
     pub fn command_matches(&self) -> Vec<(&'static str, &'static str, bool)> {
         let text = self.composer.text();
-        let typing_name = self.focus == Focus::Composer
+        let at_end = self.focus == Focus::Composer
             && !self.mention_hidden
-            && self.composer.cursor() == text.chars().count()
-            && !text.contains(char::is_whitespace);
-        let Some(typed) = text.strip_prefix('/').filter(|_| typing_name) else {
+            && self.composer.cursor() == text.chars().count();
+        let Some((typed, None)) = crate::composed::command_typed(text).filter(|_| at_end) else {
             return Vec::new();
         };
         let typed = typed.to_lowercase();
@@ -315,10 +314,12 @@ impl App {
             return None;
         }
         let text = self.composer.text();
-        let argument = text
-            .strip_prefix("/file ")
-            .or_else(|| text.strip_prefix("/upload "))?;
-        (self.composer.cursor() == text.chars().count()).then_some(argument)
+        match crate::composed::command_typed(text)? {
+            ("file" | "upload", Some(argument)) => {
+                (self.composer.cursor() == text.chars().count()).then_some(argument)
+            }
+            _ => None,
+        }
     }
 
     /// Files and folders that continue the path being typed, folders first:

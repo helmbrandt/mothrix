@@ -74,6 +74,21 @@ pub fn words_from(text: &str) -> Option<usize> {
     read(text, false).1
 }
 
+/// The command in `text` as it stands there, for completing it while it
+/// is typed: its name (without the slash) and what follows the first
+/// space, spaces and all (`None` before one is typed). `None` where the
+/// text is no command ([`Composed::of`]).
+pub fn command_typed(text: &str) -> Option<(&str, Option<&str>)> {
+    if !matches!(Composed::of(text), Composed::Command { .. }) {
+        return None;
+    }
+    let command = text.trim_start().strip_prefix('/')?;
+    Some(match command.split_once(' ') {
+        Some((name, argument)) => (name, Some(argument)),
+        None => (command, None),
+    })
+}
+
 /// A message's text as it would be typed into the box to go out again
 /// as it was: `/me` in front of an emote, a second slash in front of a
 /// message that begins with one. For a message that is given back.
@@ -176,6 +191,23 @@ mod tests {
             assert_eq!(Composed::of(typed), composed, "{typed:?}");
             assert_eq!(words_from(typed), from, "{typed:?}");
             assert_eq!(typing(typed), composed.is_message(), "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_being_typed_is_read_as_it_stands() {
+        let table = [
+            ("/fi", Some(("fi", None))),
+            ("  /file ~/My ", Some(("file", Some("~/My ")))),
+            ("/file  a", Some(("file", Some(" a")))),
+            ("/file ", Some(("file", Some("")))),
+            ("/me waves", None),
+            ("//file x", None),
+            ("hello /file", None),
+            ("", None),
+        ];
+        for (typed, command) in table {
+            assert_eq!(command_typed(typed), command, "{typed:?}");
         }
     }
 
