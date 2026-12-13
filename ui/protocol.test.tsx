@@ -81,7 +81,7 @@ const SNAPSHOT: (keyof Snapshot)[] = [
   "link_previews", "settings", "verify", "sign_in", "problems", "favourites", "emoji", "formats", "draft",
 ];
 const MESSAGE: (keyof Message)[] = [
-  "key", "event_id", "sender_id", "sender_name", "sender_color", "ts_ms", "kind", "body", "copy", "code",
+  "key", "event_id", "sender_id", "sender_name", "sender_color", "ts_ms", "kind", "body", "copy", "as_typed", "code",
   "link", "preview_link", "continues", "voice", "blocks", "caption", "image", "is_own", "edited", "warning",
   "pending", "failed", "pinned", "reactions", "reply", "reply_to", "read_by", "read_by_line", "thread",
   "thread_line", "stand_in", "can",
@@ -530,9 +530,16 @@ test("what the screens are done with goes through the reducer too", () => {
   expect(step(before, { type: "notice_gone", text: "Saved." }).state.notice).toBe(null);
   expect(step(before, { type: "notice_gone", text: "older" }).changed).toEqual([]);
   expect(step(before, { type: "say", text: "Saved: a.pdf" }).state.lasting).toBe(null);
-  // One that stays until pressed (the desktop's engine ended).
+  // One that stays (the desktop's engine ended): it is shown beside the
+  // passing notices, so that a later one does not take its place, and
+  // neither time nor a press ends it.
   const ended = step(before, { type: "say", text: "Engine ended.", stays: true }).state;
-  expect([ended.notice, ended.lasting]).toEqual(["Engine ended.", "Engine ended."]);
+  expect([ended.notice, ended.lasting]).toEqual(["Saved.", "Engine ended."]);
+  const later = step(ended, { type: "say", text: "Saved: a.pdf" }).state;
+  expect([later.notice, later.lasting]).toEqual(["Saved: a.pdf", "Engine ended."]);
+  const gone = step(later, { type: "notice_gone", text: "Saved: a.pdf" }).state;
+  expect([gone.notice, gone.lasting]).toEqual([null, "Engine ended."]);
+  expect(step(gone, { type: "notice_gone", text: "Engine ended." }).state.lasting).toBe("Engine ended.");
   expect(step(before, { type: "key_kept" }).state.recoveryKey).toBe(null);
   // Scrolled to: a message asked to be shown since stays.
   expect(step(before, { type: "revealed", event_id: "$1" }).state.reveal).toBe(null);

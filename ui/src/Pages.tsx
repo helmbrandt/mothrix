@@ -39,6 +39,9 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
     const account = accounts().length > 1 ? accounts()[room.account]?.label : undefined;
     return [room.is_dm ? "direct" : "", account ?? ""].filter(Boolean).join(" · ");
   };
+  // Where the message was seen: it is forwarded from there, or not at
+  // all (another chat may be shown by the time the question is answered).
+  const begunIn = untracked(place);
   const send = async (room: Room) => {
     const answer = await AlertDialog.show({
       title: `Forward to ${room.name}?`,
@@ -48,7 +51,7 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
       ],
     });
     if (answer.action !== "ok") return;
-    act("forward", { event_id: props.event_id, room: room.id });
+    act("forward", { event_id: props.event_id, room: room.id }, begunIn);
     props.onDone();
   };
   return (

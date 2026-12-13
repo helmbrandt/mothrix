@@ -92,7 +92,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `room_settings.rs` | a room's settings (who may join, who reads the history, encryption, the level each permission needs) and the rules of who may change which, and which roles one may give (`RoomSettings`); a member's role in words (`role_name`, and `listed_role` beside them in a list, in every front end; the role itself is `model::Role`, by the level); in `RoomDetails`. Its rows as every front end shows them (`rows`): each choice with what it means and whether to ask before it, a note where a row cannot be changed; a choice made a command (`change`) |
 | `push.rs` | pushers: where the homeserver sends push notifications for phones (`mothrix pushers`, the iOS app) |
 | `store_key.rs` | the passphrase of an account's store, in the system keyring (`session.json` says `"store_key": "keyring"`), or handed over by the iPhone app from its Keychain (`"app"`) |
-| `folders.rs` | where mothrix keeps its files; an app (iOS) names one folder for all (`set_root`) |
+| `folders.rs` | where mothrix keeps its files; an app (iOS) names one folder for all (`set_root`); `keep_private`, which every front end calls at its start: the data and cache folders closed to others, and the attachments opened (`cache/media`) and pictures pasted (`cache/pasted`) more than a day ago deleted |
 | `format.rs` | Markdown formats for the message box: at the cursor (`apply`, the terminal's format menu) or on a selection (`apply_to`, the app's screens) |
 | `toast.rs` | notifications on Windows (toasts) for both front ends, and registering mothrix's app id for them |
 | `changelog.rs` | `CHANGELOG.md`, built in (`TEXT`), as releases of headings, paragraphs and list items (`releases`), without each release page's first paragraph (its files): the app's and the desktop GUI's "What's new" (`Action::Changelog`) |
@@ -282,7 +282,9 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
 - **What a message is, the screens are told.** Whether it goes on
   under the name above it is `message::continues` (the terminal's layout
   and the app's `Message::continues` both go by it); a voice message is
-  `Item::voice`; the pinned view is `Opened::pinned`. Join and leave
+  `Item::voice`; the pinned view is `Opened::pinned`; its text as it
+  goes into the box to be edited is `Message::as_typed` (an emote with
+  its `/me`, core's `composed::as_typed`), never the body. Join and leave
   lines the preferences ask not to show never reach the app's screens
   (`Message::of`). No screen matches a message's text or the thread's
   name to find these out. What is said around it comes in Rust's words,
@@ -386,7 +388,9 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   `in_thread`: `view::Place`); `Action::writes_into_conversation` (it
   lists every action) says which are refused where that is no longer the
   one open, and among the pinned messages (`send` and `reply` only when
-  their text is a message), so a new action has to say. On the nsh screens the events'
+  their text is a message), so a new action has to say. `forward` is
+  refused there the same way (`View::act_in`): the message is read where
+  it is shown. On the nsh screens the events'
   types and what each does to the screens' state are `ui/src/protocol.ts`
   (`reduce`: state and event in, state and effects out, nothing else);
   `bridge.ts` keeps that state as signals and sends the actions (written

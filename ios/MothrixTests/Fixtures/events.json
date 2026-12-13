@@ -164,6 +164,7 @@
   {
     "items": [
       {
+        "as_typed": "**Hello** _there_, see https://example.org\n\n```rust\nfn main() {}\n```",
         "blocks": [
           {
             "runs": [
@@ -265,6 +266,7 @@
         "warning": ""
       },
       {
+        "as_typed": "Yes!",
         "blocks": [
           {
             "runs": [
@@ -344,6 +346,7 @@
         "warning": ""
       },
       {
+        "as_typed": "photo.jpg",
         "blocks": [],
         "body": "photo.jpg",
         "can": {
@@ -398,6 +401,7 @@
         "warning": ""
       },
       {
+        "as_typed": "Lunch?",
         "blocks": [],
         "body": "Lunch?",
         "can": {
@@ -477,6 +481,7 @@
         "warning": ""
       },
       {
+        "as_typed": "Today",
         "blocks": [],
         "body": "Today",
         "can": {
@@ -531,6 +536,7 @@
         "warning": ""
       },
       {
+        "as_typed": "",
         "blocks": [],
         "body": "",
         "can": {

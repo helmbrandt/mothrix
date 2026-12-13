@@ -25,7 +25,7 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   follow what Rust opened and going back tells Rust (the rule itself is
   `ui/src/routes.ts`, tested in `ui/routes.test.tsx`), the pages above
   the first one, the notice (gone after six seconds or at a press; the
-  one that the engine ended stays), and the settings coming up when a
+  one that the engine ended stays above it, whatever is said later), and the settings coming up when a
   new recovery key is there. `desktop/App.tsx` and `ui/App.tsx` keep
   their layout.
 - The accounts run in the engine (`crates/mothrix-gui`), which the
@@ -87,12 +87,18 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   nsh's runner and the screens (`nsh package --target linux` of
   `desktop/`, or `--target windows`, packed in by its `build.rs`).
   Started, it unpacks them once per build into
-  `~/.cache/mothrix/gui/<build>/` (the copies of other builds go), puts a
+  `~/.cache/mothrix/gui/<build>/` (`XDG_CACHE_HOME`, else the system's
+  cache folder, as core's files; on Windows `%LOCALAPPDATA%`). A copy is
+  whole when its `.complete` is there, written last; one without is
+  unpacked again. The program holds a lock on that file while its GUI
+  runs, so the start of another build takes away only the copies nobody
+  runs. It puts a
   link to itself there as `mothrix-engine` (on Windows a copy,
   `mothrix-engine.exe`), and runs the runner with that folder first on
   its `PATH` and its own path in `MOTHRIX_GUI_EXE` (what an update
   replaces); started under that name, it is the engine. A build without
-  them (`cargo build`) is the engine alone.
+  them (`cargo build`) is the engine alone. Why it did not start goes to
+  stderr, and on Windows (no console) into a message box.
 - Updates (`crates/mothrix-gui/src/updates.rs`) run in the engine, as
   the terminal client's do (core's watcher, `mothrix_core::update::watch`,
   with `Program::Gui`): it tells the screens `{"type": "release", …}`

@@ -349,6 +349,12 @@ pub struct Message {
     /// What can be done to it, and what "copy" takes.
     pub can: Offered,
     pub copy: Cleaned<String>,
+    /// Its text as it goes into the message box to be edited
+    /// ([`composed::as_typed`]): `/me` in front of an emote, a second
+    /// slash in front of a text that begins with one, so that
+    /// [`Composed::edited`] reads back what it was. The screens put
+    /// this into the box, never the body.
+    pub as_typed: Cleaned<String>,
     /// What "open link" opens ([`message::link`]).
     pub link: Option<String>,
     /// The link whose preview is shown under it, and asked for
@@ -372,6 +378,16 @@ pub struct Message {
     /// ([`message::stand_in_line`], the terminal's words); none for
     /// any other.
     pub stand_in: Cleaned<Option<String>>,
+}
+
+/// A file the app handed over for sending was refused here, before it
+/// became a command: its copy in the uploads folder goes now, as the
+/// backend removes one it took ([`mothrix_core::folders::sent`]; a file of the
+/// user's own, anywhere else, stays). Without this the copy, of what
+/// may have been meant for an encrypted room, lay there until the next
+/// start.
+fn not_taken(path: &str) {
+    mothrix_core::folders::sent(std::path::Path::new(path));
 }
 
 impl Message {
@@ -402,6 +418,7 @@ impl Message {
             .map(|(item, continues)| {
                 let can = message::offered(item, in_thread, features);
                 let copy = shown(message::copy_text(item));
+                let as_typed = shown(composed::as_typed(&item.body, item.kind == ItemKind::Emote));
                 let link = message::link(item);
                 let preview_link = message::preview_link(item).filter(|_| prefs.link_previews);
                 let read_by_line = shown(message::read_by_line(&item.read_by, prefs));
@@ -421,6 +438,7 @@ impl Message {
                 Self {
                     can,
                     copy,
+                    as_typed,
                     code,
                     stand_in,
                     link,
@@ -1769,18 +1787,22 @@ impl View {
 
     /// The app emptied its message box when it sent this, and it was not
     /// sent: the text goes back to the box of `place` (an answer's and a
-    /// changed message's too, as a message).
+    /// changed message's too, as a message). A file it copied for
+    /// sending goes ([`not_taken`]).
     fn give_back(&mut self, action: Action, place: &Place) {
-        if let (
-            Action::Send { text, .. } | Action::Reply { text, .. } | Action::Edit { text, .. },
-            Some(room),
-        ) = (action, place.room.clone())
-        {
-            self.events.push(Event::NotSent {
+        match (action, place.room.clone()) {
+            (
+                Action::Send { text, .. } | Action::Reply { text, .. } | Action::Edit { text, .. },
+                Some(room),
+            ) => self.events.push(Event::NotSent {
                 room,
                 thread: place.thread.clone(),
                 text,
-            });
+            }),
+            (Action::SendVoice { path, .. } | Action::UploadPath { path, .. }, _) => {
+                not_taken(&path);
+            }
+            _ => {}
         }
     }
 
@@ -1947,6 +1969,15 @@ impl View {
         {
             self.notice("Not sent: another chat was opened meanwhile.");
             self.give_back(action, place);
+            return Vec::new();
+        }
+        // A message is read for forwarding where it is shown: one seen
+        // in another conversation (the question where to was answered
+        // after Rust opened this one) is not there, or another is.
+        if matches!(action, Action::Forward { .. })
+            && (self.state.open_room != place.room || self.state.open_thread != place.thread)
+        {
+            self.notice("Not forwarded: another chat was opened meanwhile.");
             return Vec::new();
         }
         self.act_at(action, place)
@@ -2320,7 +2351,10 @@ impl View {
                         waveform,
                     }];
                 }
-                None => self.notice("Open a room first."),
+                None => {
+                    not_taken(&path);
+                    self.notice("Open a room first.");
+                }
             },
             // The file is kept on disk first, outside: it goes into the
             // conversation shown now, whatever is shown by then.
@@ -2345,7 +2379,10 @@ impl View {
                         caption,
                     }];
                 }
-                None => self.notice("Open a room first."),
+                None => {
+                    not_taken(&path);
+                    self.notice("Open a room first.");
+                }
             },
 
             Action::Fold { key } => {
@@ -4416,15 +4453,20 @@ mod tests {
             &view.act(reply("/me nods"))[..],
             [Command::Reply { text, emote: true, .. }] if text == "nods"
         ));
-        // An edit is text, whatever it starts with, but `/me`.
+        // An edit is never a command, whatever it starts with; `/me`
+        // and `//` are read as in a new message.
         let edit = |text: &str| Action::Edit {
             event_id: "$1".into(),
             text: text.into(),
             mentions: Vec::new(),
         };
         assert!(matches!(
+            &view.act(edit("/x"))[..],
+            [Command::Edit { text, emote: false, .. }] if text == "/x"
+        ));
+        assert!(matches!(
             &view.act(edit("//x"))[..],
-            [Command::Edit { text, emote: false, .. }] if text == "//x"
+            [Command::Edit { text, emote: false, .. }] if text == "/x"
         ));
         assert!(matches!(
             &view.act(edit("/me nods"))[..],
@@ -4467,6 +4509,129 @@ mod tests {
             thread: Some("$t".into()),
             text: "/foo".into(),
         }));
+    }
+
+    #[test]
+    fn a_message_put_into_the_box_to_edit_goes_out_as_what_it_was() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        let of = |kind: ItemKind, body: &str| Item {
+            kind,
+            body: body.into(),
+            ..Item::default()
+        };
+        // An emote, a message that begins like one, one that begins with
+        // a slash, and a plain one.
+        let items = [
+            of(ItemKind::Emote, "waves"),
+            of(ItemKind::Text, "/me waves"),
+            of(ItemKind::Text, "/x"),
+            of(ItemKind::Text, "hello"),
+        ];
+        let told = Message::of(
+            &items,
+            false,
+            Features::ALL,
+            &view.state.prefs,
+            &theme::default_palette(),
+        );
+        assert_eq!(told[0].as_typed, "/me waves");
+        assert_eq!(told[3].as_typed, "hello");
+        // What the screens are given for the box, sent back unchanged.
+        for (item, message) in items.iter().zip(&told) {
+            let edited = view.act(Action::Edit {
+                event_id: "$1".into(),
+                text: message.as_typed.to_string(),
+                mentions: Vec::new(),
+            });
+            let emote = item.kind == ItemKind::Emote;
+            assert!(
+                matches!(
+                    &edited[..],
+                    [Command::Edit { text, emote: said, .. }] if *text == item.body && *said == emote
+                ),
+                "{:?}: {edited:?}",
+                item.body
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_copied_for_sending_goes_when_the_view_refuses_it() {
+        // A copy as the app makes one: a folder of its own in the
+        // uploads folder, with the file in it.
+        let copy = |name: &str| {
+            let folder = mothrix_core::folders::uploads()
+                .join(format!("test-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let file = folder.join("x.png");
+            std::fs::write(&file, b"x").unwrap();
+            file
+        };
+        let upload = |file: &std::path::Path| Action::UploadPath {
+            path: file.display().to_string(),
+            caption: None,
+        };
+        let voice = |file: &std::path::Path| Action::SendVoice {
+            path: file.display().to_string(),
+            duration_ms: 1,
+            waveform: Vec::new(),
+        };
+        let mut view = view();
+        // No room is open.
+        for (name, action) in [("none", upload as fn(&_) -> _), ("none-voice", voice)] {
+            let file = copy(name);
+            assert!(view.act(action(&file)).is_empty());
+            assert!(!file.exists(), "{name}");
+        }
+        // Another conversation was opened meanwhile.
+        view.act(Action::Open { room: "!a".into() });
+        for (name, action) in [("other", upload as fn(&_) -> _), ("other-voice", voice)] {
+            let file = copy(name);
+            assert!(
+                view.act_in(action(&file), &place("work/!b", None))
+                    .is_empty()
+            );
+            assert!(!file.exists(), "{name}");
+        }
+        // Among the pinned messages.
+        view.act(Action::OpenPinned);
+        let file = copy("pinned");
+        assert!(view.act(upload(&file)).is_empty());
+        assert!(!file.exists());
+        // One that is sent stays for the backend, which removes it.
+        view.act(Action::CloseThread);
+        let file = copy("sent");
+        assert!(matches!(
+            &view.act(upload(&file))[..],
+            [Command::SendFile { .. }]
+        ));
+        assert!(file.exists());
+        mothrix_core::folders::sent(&file);
+    }
+
+    #[test]
+    fn a_message_is_forwarded_only_from_the_conversation_it_was_seen_in() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.take_events();
+        let forward = || Action::Forward {
+            event_id: "$1".into(),
+            room: "work/!b".into(),
+        };
+        // The page was opened in another room (or in a thread), and the
+        // question answered after this one was shown: the open room has
+        // no such message, or another one of that id.
+        for seen_in in [place("work/!b", None), place("!a", Some("$t"))] {
+            assert!(view.act_in(forward(), &seen_in).is_empty());
+            assert!(view.take_events().iter().any(
+                |event| matches!(event, Event::Notice { text } if text.contains("Not forwarded"))
+            ));
+        }
+        assert!(matches!(
+            &view.act_in(forward(), &place("!a", None))[..],
+            [Command::Forward { .. }]
+        ));
     }
 
     #[test]

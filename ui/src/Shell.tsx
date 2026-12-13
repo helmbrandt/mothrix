@@ -103,24 +103,31 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
 const NOTICE_MS = 6000;
 
 /** What Rust (or the shell) has to say, over the pages: it goes by
- * itself after a while, or at once when pressed; one said to stay
- * (`lasting`: the desktop's engine ended) only when pressed. */
+ * itself after a while, or at once when pressed. One said to stay
+ * (`lasting`: the desktop's engine ended, so nothing done from then on
+ * reaches Rust) is shown above it for as long as the window is there:
+ * a later notice does not take its place, and a press does not end it. */
 export function Notice(props: { class: string; style?: Record<string, number> }) {
   effect(() => {
     const shown = notice();
-    if (!shown || shown === lasting()) return;
+    if (!shown) return;
     const timer = setTimeout(() => apply({ type: "notice_gone", text: shown }), NOTICE_MS);
     return () => clearTimeout(timer);
   });
+  const box = "rounded-2xl bg-card border border-border px-4 py-3";
   return () =>
-    notice() ? (
-      <View
-        role="button"
-        onPress={() => apply({ type: "notice_gone", text: notice() ?? "" })}
-        class={`absolute rounded-2xl bg-card border border-border px-4 py-3 ${props.class}`}
-        style={props.style}
-      >
-        <Text class="text-sm text-foreground">{notice()}</Text>
+    notice() || lasting() ? (
+      <View class={`absolute gap-2 ${props.class}`} style={props.style}>
+        {lasting() ? (
+          <View testID="lasting" class={box}>
+            <Text class="text-sm text-foreground">{lasting()}</Text>
+          </View>
+        ) : null}
+        {notice() ? (
+          <View role="button" onPress={() => apply({ type: "notice_gone", text: notice() ?? "" })} class={box}>
+            <Text class="text-sm text-foreground">{notice()}</Text>
+          </View>
+        ) : null}
       </View>
     ) : null;
 }

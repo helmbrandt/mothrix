@@ -51,7 +51,7 @@ export const engineTransport: Transport = {
     engine.on("exit", (result) => {
       engine = null;
       const ended = `mothrix-engine ended (${result.error ?? result.signal ?? `code ${result.code}`}).`;
-      // It stays until pressed: nothing works any more after it.
+      // It stays for good: nothing done from now on reaches Rust.
       apply({ type: "say", text: ended, stays: true });
     });
     // The first snapshot comes by itself; this one is for a reload.

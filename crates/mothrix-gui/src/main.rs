@@ -126,16 +126,48 @@ fn main() {
         .unwrap_or_default();
     // What the updater asks of a new program before it takes this one's
     // place.
-    if std::env::args().nth(1).as_deref() == Some("--version") {
+    // As the system gives them: an argument that is not Unicode (a
+    // file's name) is no reason to end.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
         println!("mothrix-gui {}", mothrix_ffi::mothrix_version());
         return;
     }
-    if started_as == ENGINE || std::env::args().any(|arg| arg == "--engine") {
+    if started_as == ENGINE || std::env::args_os().any(|arg| arg == "--engine") {
         engine();
     } else if let Err(error) = launch() {
-        eprintln!("mothrix-gui: {error}");
+        not_started(&error);
         std::process::exit(1);
     }
+}
+
+/// Say why the GUI did not start. On Windows in a message box: the
+/// program has no console there (`windows_subsystem`), so what goes to
+/// stderr is seen by nobody. Elsewhere stderr is the terminal's or the
+/// desktop's log.
+fn not_started(error: &str) {
+    eprintln!("mothrix-gui: {error}");
+    if cfg!(windows) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("mothrix did not start")
+            .set_description(error)
+            .show();
+    }
+}
+
+/// Where the unpacked copies are: `mothrix/gui` in `XDG_CACHE_HOME`
+/// where that is set (on every system, as before), else in the cache
+/// folder core keeps its own files in (`core`: the system's, which
+/// Windows and macOS name without `HOME` or any `XDG_` variable).
+fn copies_in(xdg: Option<std::ffi::OsString>, core: Option<PathBuf>) -> Option<PathBuf> {
+    xdg.map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|cache| cache.join("mothrix"))
+        .or(core)
+        .map(|mothrix| mothrix.join("gui"))
 }
 
 /// Unpack the runner and the screens where they are not yet, put the
@@ -147,21 +179,18 @@ fn launch() -> Result<(), String> {
             "this build has no screens packed in (dev/gui-build.sh makes one with them)".into(),
         );
     }
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .ok_or("no cache folder (neither XDG_CACHE_HOME nor HOME is set)")?;
-    let dir = cache
-        .join("mothrix")
-        .join("gui")
-        .join(env!("MOTHRIX_GUI_HASH"));
+    let dir = copies_in(
+        std::env::var_os("XDG_CACHE_HOME"),
+        mothrix_core::folders::cache(),
+    )
+    .ok_or("no cache folder: neither XDG_CACHE_HOME nor the system names one")?
+    .join(env!("MOTHRIX_GUI_HASH"));
     let runner = dir.join("mothrix").join(RUNNER);
-    if !runner.exists() {
-        unpack(&dir)
-            .map_err(|error| format!("could not unpack into {}: {error}", dir.display()))?;
-        forget_other_builds(&dir);
-    }
+    // Held for as long as the GUI runs (this program waits for it): the
+    // start of another build leaves this one's copy alone.
+    let _in_use = ready(&dir, PACKED)
+        .map_err(|error| format!("could not unpack into {}: {error}", dir.display()))?;
+    forget_other_builds(&dir);
     let app = dir.join("mothrix");
     // The engine is this program, under the name the screens start.
     let me = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -197,8 +226,63 @@ const RUNNER: &str = if cfg!(windows) {
     "mothrix"
 };
 
+/// The file that says a copy is whole: written last into the folder a
+/// copy is unpacked in, before that folder gets its name, so it is
+/// there with everything or not at all. The program that runs a copy
+/// holds a lock on it ([`used`]).
+const COMPLETE: &str = ".complete";
+
+/// How long what a start left behind (a half-unpacked copy, one being
+/// taken away) stays before another start removes it: longer than any
+/// start takes.
+const LEFT_BEHIND: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// The whole copy in `dir`, marked as used by this program until the
+/// file is dropped; none where there is no whole copy.
+fn used(dir: &Path) -> Option<std::fs::File> {
+    let marker = dir.join(COMPLETE);
+    let file = std::fs::File::open(&marker).ok()?;
+    // Shared with every other start of this build. It waits only for a
+    // start of another build that is just looking whether to take the
+    // copy away ([`forget_other_builds`]), and then it is gone.
+    file.lock_shared().ok()?;
+    marker.exists().then_some(file)
+}
+
+/// A whole copy of `packed` in `dir`, unpacked where there is none, and
+/// held as in use ([`used`]). A folder without the marker (a start that
+/// was stopped, a disk that was full, a copy someone took files out of
+/// and the marker with them) is removed and unpacked again.
+fn ready(dir: &Path, packed: &[u8]) -> std::io::Result<std::fs::File> {
+    if let Some(held) = used(dir) {
+        return Ok(held);
+    }
+    if dir.exists() {
+        // Set aside under a name of this start's own before it goes:
+        // another start of this build may have put its whole copy here
+        // since the look above, and that one is put back.
+        let aside = dir.with_file_name(format!(
+            ".{}-{}-aside",
+            dir.file_name().unwrap_or_default().to_string_lossy(),
+            std::process::id()
+        ));
+        std::fs::rename(dir, &aside)?;
+        if aside.join(COMPLETE).exists() && std::fs::rename(&aside, dir).is_ok() {
+            return used(dir)
+                .ok_or_else(|| std::io::Error::other("the unpacked copy is not whole"));
+        }
+        std::fs::remove_dir_all(&aside)?;
+    }
+    unpack(dir, packed)?;
+    used(dir).ok_or_else(|| std::io::Error::other("the unpacked copy is not whole"))
+}
+
 /// The unpacked copies of other builds (an update leaves the old one's),
-/// taken away; one in use stays where the system will not let it go.
+/// taken away, but for one in use: the program that runs it holds its
+/// marker ([`used`]), for as long as its GUI runs. A copy without a
+/// marker goes too: it is not whole, or of a build from before there
+/// were markers, of which nothing says whether it runs. What a start
+/// left half done goes after a day.
 fn forget_other_builds(dir: &Path) {
     let Some(parent) = dir.parent() else { return };
     let Ok(entries) = std::fs::read_dir(parent) else {
@@ -207,9 +291,38 @@ fn forget_other_builds(dir: &Path) {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();
-        // Not a half-unpacked one of another start (".hash-pid").
-        if path != dir && !name.to_string_lossy().starts_with('.') && path.is_dir() {
-            let _ = std::fs::remove_dir_all(&path);
+        let name = name.to_string_lossy();
+        if path == dir || !path.is_dir() {
+            continue;
+        }
+        // A half-unpacked copy of another start (".hash-pid"), or one
+        // being taken away: that start may be at it now.
+        if name.starts_with('.') {
+            let old = entry
+                .metadata()
+                .and_then(|data| data.modified())
+                .ok()
+                .and_then(|changed| changed.elapsed().ok())
+                .is_some_and(|since| since > LEFT_BEHIND);
+            if old {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+            continue;
+        }
+        let marker = path.join(COMPLETE);
+        if let Ok(file) = std::fs::File::open(&marker) {
+            if file.try_lock().is_err() {
+                continue;
+            }
+            // Not whole from here on: a start of that build which comes
+            // now unpacks it again, and takes no part of what goes.
+            let _ = std::fs::remove_file(&marker);
+        }
+        // Under another name first: gone at once, or (where the system
+        // does not let go of a folder with open files) left as it is.
+        let gone = parent.join(format!(".gone-{name}-{}", std::process::id()));
+        if std::fs::rename(&path, &gone).is_ok() {
+            let _ = std::fs::remove_dir_all(&gone);
         }
     }
 }
@@ -227,23 +340,31 @@ fn links_to(me: &Path, link: &Path) -> bool {
     a.len() == b.len() && a.modified().ok() <= b.modified().ok()
 }
 
-/// Unpack into a folder beside `dir` first and rename it: a start that
-/// stops halfway leaves no half-unpacked copy behind.
-fn unpack(dir: &Path) -> std::io::Result<()> {
+/// Unpack into a folder beside `dir` first, mark it whole ([`COMPLETE`])
+/// and rename it: a start that stops halfway leaves no half-unpacked
+/// copy under the name, and none without its marker.
+fn unpack(dir: &Path, packed: &[u8]) -> std::io::Result<()> {
     let parent = dir.parent().expect("a folder in the cache");
     std::fs::create_dir_all(parent)?;
-    let partial = parent.join(format!(
-        ".{}-{}",
-        env!("MOTHRIX_GUI_HASH"),
-        std::process::id()
-    ));
+    let mut partial = std::ffi::OsString::from(".");
+    partial.push(dir.file_name().expect("a build's name"));
+    partial.push(format!("-{}", std::process::id()));
+    let partial = parent.join(partial);
     let _ = std::fs::remove_dir_all(&partial);
-    tar::Archive::new(flate2::read::GzDecoder::new(PACKED)).unpack(&partial)?;
+    tar::Archive::new(flate2::read::GzDecoder::new(packed)).unpack(&partial)?;
+    std::fs::write(partial.join(COMPLETE), b"")?;
     match std::fs::rename(&partial, dir) {
         Ok(()) => Ok(()),
-        // Another start unpacked it meanwhile.
-        Err(_) if dir.exists() => std::fs::remove_dir_all(&partial),
-        Err(error) => Err(error),
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&partial);
+            // Another start unpacked it meanwhile, whole; a folder that
+            // is only there is not that.
+            if dir.join(COMPLETE).exists() {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
     }
 }
 
@@ -472,6 +593,125 @@ fn engine() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A package as nsh makes one, small: `mothrix/<runner>`.
+    fn package() -> Vec<u8> {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(6);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append_data(&mut header, format!("mothrix/{RUNNER}"), &b"runner"[..])
+            .unwrap();
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    /// An empty folder for one test's copies.
+    fn copies(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mothrix-gui-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_unpacked_copy_is_whole_only_with_its_marker() {
+        let parent = copies("whole");
+        let dir = parent.join("abc");
+        let held = ready(&dir, &package()).unwrap();
+        assert!(dir.join("mothrix").join(RUNNER).exists());
+        assert!(dir.join(COMPLETE).exists());
+        // Nothing half done is left beside it.
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
+        drop(held);
+        // The runner alone says nothing: a copy that lost a file (and
+        // its marker) is unpacked again, whole.
+        std::fs::remove_file(dir.join(COMPLETE)).unwrap();
+        std::fs::write(dir.join("mothrix").join("stale"), b"").unwrap();
+        assert!(used(&dir).is_none());
+        let _held = ready(&dir, &package()).unwrap();
+        assert!(dir.join(COMPLETE).exists());
+        assert!(dir.join("mothrix").join(RUNNER).exists());
+        assert!(!dir.join("mothrix").join("stale").exists());
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_is_only_there_is_not_taken_for_an_unpacked_copy() {
+        let parent = copies("there");
+        let dir = parent.join("abc");
+        // In the way of the rename, and not whole.
+        std::fs::create_dir_all(dir.join("mothrix")).unwrap();
+        std::fs::write(dir.join("mothrix").join("half"), b"").unwrap();
+        assert!(unpack(&dir, &package()).is_err());
+        // One another start made whole meanwhile is.
+        std::fs::write(dir.join(COMPLETE), b"").unwrap();
+        assert!(unpack(&dir, &package()).is_ok());
+        // Either way nothing half done stays.
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn other_builds_copies_go_but_not_one_in_use() {
+        let parent = copies("others");
+        let package = package();
+        let (mine, running, left, old) = (
+            parent.join("mine"),
+            parent.join("running"),
+            parent.join("left"),
+            parent.join("old"),
+        );
+        let _mine = ready(&mine, &package).unwrap();
+        // Another build's GUI runs: its program holds the copy.
+        let in_use = ready(&running, &package).unwrap();
+        // One that ran, and one of a build from before the markers.
+        drop(ready(&left, &package).unwrap());
+        std::fs::create_dir_all(old.join("mothrix")).unwrap();
+        // A start of now, half done.
+        let partial = parent.join(".new-1");
+        std::fs::create_dir_all(&partial).unwrap();
+        forget_other_builds(&mine);
+        let names = |parent: &Path| {
+            let mut names: Vec<String> = std::fs::read_dir(parent)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&parent), [".new-1", "mine", "running"]);
+        assert!(running.join("mothrix").join(RUNNER).exists());
+        // Once that GUI is closed, the next start takes its copy away.
+        drop(in_use);
+        forget_other_builds(&mine);
+        assert_eq!(names(&parent), [".new-1", "mine"]);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn the_copies_are_in_the_systems_cache_folder_where_xdg_names_none() {
+        let core = Some(PathBuf::from("/system/cache/mothrix"));
+        // Windows, as a rule: neither HOME nor XDG_CACHE_HOME.
+        assert_eq!(
+            copies_in(None, core.clone()),
+            Some(PathBuf::from("/system/cache/mothrix/gui"))
+        );
+        let root = if cfg!(windows) { "C:\\x" } else { "/x" };
+        assert_eq!(
+            copies_in(Some(root.into()), core.clone()),
+            Some(Path::new(root).join("mothrix").join("gui"))
+        );
+        // Not a path from the root: not taken, as the XDG rules say.
+        assert_eq!(
+            copies_in(Some("cache".into()), core),
+            Some(PathBuf::from("/system/cache/mothrix/gui"))
+        );
+        assert_eq!(copies_in(None, None), None);
+    }
 
     #[test]
     fn a_short_event_is_one_line_and_a_long_one_pieces_that_join_again() {

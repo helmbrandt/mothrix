@@ -67,6 +67,19 @@ test("the identity is reset only when confirmed, with the password", async () =>
   expect([reset.account, reset.password]).toEqual([1, "hunter2"]);
 });
 
+test("a password goes to Rust as it was typed, with the spaces around it", async () => {
+  const app = await inSettings();
+  const answers = ["Reset identity…", "Reset"];
+  app.onDialog((dialog) => dialog.buttons.find((button) => button === answers[0] && answers.shift()) ?? null);
+  await app.press("text:work");
+  await app.waitFor("id:asked");
+  // A space is a character of a password like any other.
+  await app.type("id:asked", " hunter2 ");
+  await app.press("text:Reset");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "reset_identity"));
+  expect(sent(app).find((action) => action.type === "reset_identity").password).toBe(" hunter2 ");
+});
+
 test("an account is renamed: the question starts with its name, and what is answered goes to Rust", async () => {
   const app = await inSettings();
   const answers = ["Rename…", "Rename"];

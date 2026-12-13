@@ -176,6 +176,9 @@ export interface Message {
   body: string;
   /** What Copy takes: the text as Rust made it fit for a clipboard. */
   copy: string;
+  /** Its text as it goes into the message box to be edited: "/me " in
+   * front of an emote, a slash doubled (Rust's `as_typed`). */
+  as_typed: string;
   /** What Copy code takes: its code blocks; empty where it has none. */
   code: string;
   /** What Open link opens (Rust's `message::link`; a mail address too). */
@@ -662,9 +665,10 @@ export type Local =
   /** An emoji picked on the emoji page, for the box that asked (`asked`). */
   | { type: "picked"; asked: number; emoji: string }
   /** What the screens say themselves (the desktop's engine ended, a file
-   * saved, an event that could not be read). `stays`: it does not go by
-   * itself, only when pressed (after it nothing works any more: the
-   * desktop's engine ended). */
+   * saved, an event that could not be read). `stays`: it does not go, by
+   * itself or when pressed, and no later notice takes its place (what it
+   * says goes on holding: the desktop's engine ended, and nothing done
+   * after it reaches Rust). */
   | { type: "say"; text: string; stays?: boolean }
   /** The notice `text` went (its time was up, or it was pressed); a
    * newer one stays. */
@@ -752,8 +756,8 @@ export interface State {
   signIn: SignIn;
   favourites: string[];
   notice: string | null;
-  /** A notice that stays until pressed (`say` with `stays`): after it
-   * nothing works any more, and that must not pass unseen. */
+  /** A notice that stays (`say` with `stays`), shown beside `notice`:
+   * what it says holds from then on (the desktop's engine ended). */
   lasting: string | null;
   release: Release | null;
   /** Which mothrix runs, as the desktop's engine told it (the iPhone's
@@ -1080,7 +1084,7 @@ export function reduce(state: State, event: Input): Step {
       if (!answers(state, "emoji", event.asked)) return next({});
       return next({ picked: { asked: event.asked, emoji: event.emoji } });
     case "say":
-      return next({ notice: event.text, ...(event.stays ? { lasting: event.text } : {}) });
+      return next(event.stays ? { lasting: event.text } : { notice: event.text });
     case "notice_gone":
       return state.notice === event.text ? next({ notice: null }) : next({});
     case "key_kept":

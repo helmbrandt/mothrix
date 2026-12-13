@@ -601,6 +601,30 @@ enum Request {
     },
 }
 
+/// Who waits for the accounts to stop syncing ([`Mothrix::pause`], each
+/// with its [`Request::Pause`]).
+#[derive(Default)]
+struct Pausing(Vec<std::sync::mpsc::Sender<()>>);
+
+impl Pausing {
+    fn wait(&mut self, done: std::sync::mpsc::Sender<()>) {
+        self.0.push(done);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// There is nothing left to wait for: the accounts have stopped, or
+    /// the app is in the front again and they sync. Everyone waiting is
+    /// told, and nobody waits any more.
+    fn answer(&mut self) {
+        for done in self.0.drain(..) {
+            let _ = done.send(());
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Requests(mpsc::UnboundedSender<Request>);
 
@@ -610,25 +634,46 @@ impl Requests {
     }
 }
 
+/// The kinds of event that carry a secret (a new recovery key): the
+/// debug builds' log and `debug/` folder get nothing of them.
+const SECRET: &[&str] = &["recovery_key"];
+
+/// An event's kind (its `type`); empty where it says none.
+fn kind_of(json: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|value| value["type"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// What the debug builds' log says of an event: how it begins, or of a
+/// [`SECRET`] one (and one whose kind cannot be read) only the kind.
+fn log_start(kind: &str, json: &str) -> String {
+    if kind.is_empty() || SECRET.contains(&kind) {
+        return format!("of kind {kind:?}, not logged");
+    }
+    // By characters: a cut inside one would end the accounts' task, and
+    // with it every event after.
+    json.chars().take(120).collect()
+}
+
 fn emit(listener: &dyn Listener, event: &impl serde::Serialize) {
     match serde_json::to_string(event) {
         Ok(json) => {
             // Debug builds: what went to the app, in the log.
             if cfg!(debug_assertions) {
-                // By characters: a cut inside one would end this task,
-                // and with it every event after.
-                let start: String = json.chars().take(120).collect();
-                tracing::warn!(len = json.len(), "event {start}");
-                // And the last one of each kind whole, in debug/.
-                if let (Some(root), Ok(value)) = (
-                    folders::root(),
-                    serde_json::from_str::<serde_json::Value>(&json),
-                ) && let Some(kind) = value["type"].as_str()
-                    && kind != "recovery_key"
+                let kind = kind_of(&json);
+                tracing::warn!(len = json.len(), "event {}", log_start(&kind, &json));
+                // And the last one of each kind whole, in debug/: other
+                // people's messages, so for the owner alone.
+                if let Some(root) = folders::root()
+                    && !kind.is_empty()
+                    && !SECRET.contains(&kind.as_str())
                 {
                     let dir = root.join("debug");
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::fs::write(dir.join(format!("{kind}.json")), &json);
+                    let _ = folders::private_dir(&dir);
+                    let _ =
+                        folders::write_private(&dir.join(format!("{kind}.json")), json.as_bytes());
                 }
             }
             listener.on_event(json)
@@ -667,6 +712,12 @@ async fn run(
     let broken = read.as_ref().err().map(mothrix_core::config::unusable);
     let config = read.unwrap_or_default();
     let _ = std::fs::remove_dir_all(folders::uploads());
+    // The attachments opened more than a day ago go, and the folders
+    // they and the drafts lie in are the owner's alone: they are there
+    // decrypted, and nothing else deletes them. For the iPhone app and
+    // the desktop's engine alike (both start here). A day, never less:
+    // a file handed to Quick Look or the share sheet is still shown.
+    folders::keep_private();
     // Not while a short-lived client of this process is on the stores (a
     // notification's Reply still being sent when the app is opened): the
     // accounts wait for its turn to end, and `respond` looks for them
@@ -700,17 +751,14 @@ async fn run(
         }
         load_spelling(config.prefs.dictionaries(), &requests);
     }
-    // Who waits for the accounts to stop syncing ([`Request::Pause`]).
-    let mut pausing: Vec<std::sync::mpsc::Sender<()>> = Vec::new();
+    let mut pausing = Pausing::default();
     // Sign-ins and removals under way: they work on the stores too.
     let mut busy = 0usize;
     let mut grammar = GrammarClient::default();
     loop {
         if !pausing.is_empty() && accounts.paused() && busy == 0 {
             tracing::info!("paused: no account syncs");
-            for done in pausing.drain(..) {
-                let _ = done.send(());
-            }
+            pausing.answer();
         }
         // Effects can lead to more (signing out saves the config).
         loop {
@@ -755,6 +803,10 @@ async fn run(
                         tracing::info!(focused, "the app is in the front, or not");
                         if focused {
                             accounts.resume();
+                            // Whoever still waits for the pause waits
+                            // for nothing now: the accounts sync again,
+                            // as the app in the front wants them to.
+                            pausing.answer();
                         }
                         view.focus(focused);
                         Vec::new()
@@ -762,7 +814,7 @@ async fn run(
                     Request::Pause(done) => {
                         tracing::info!("the app goes to the background: pausing");
                         accounts.pause();
-                        pausing.push(done);
+                        pausing.wait(done);
                         Vec::new()
                     }
                     Request::Clicked(room) => view.notification_clicked(room),
@@ -1084,6 +1136,38 @@ mod tests {
 
     fn free() -> bool {
         ONE_CLIENT.try_lock().is_ok()
+    }
+
+    #[test]
+    fn who_waits_for_the_pause_is_answered_once_and_waits_no_longer() {
+        let mut pausing = Pausing::default();
+        let (done, paused) = std::sync::mpsc::channel();
+        pausing.wait(done);
+        assert!(!pausing.is_empty());
+        assert!(paused.try_recv().is_err());
+        // As when the accounts have stopped, or the app came to the
+        // front before they had: `pause` returns, without its time out.
+        pausing.answer();
+        assert_eq!(paused.recv_timeout(Duration::from_millis(10)), Ok(()));
+        assert!(pausing.is_empty());
+    }
+
+    #[test]
+    fn the_log_has_nothing_of_an_event_that_carries_a_secret() {
+        let key = r#"{"type":"recovery_key","key":"EsTc 1234 5678"}"#;
+        assert_eq!(kind_of(key), "recovery_key");
+        let logged = log_start(&kind_of(key), key);
+        assert!(
+            logged.contains("recovery_key") && !logged.contains("EsTc"),
+            "{logged}"
+        );
+        // Any other begins as it is, cut between characters.
+        let long = format!(r#"{{"type":"notice","text":"{}"}}"#, "ü".repeat(200));
+        let logged = log_start(&kind_of(&long), &long);
+        assert!(logged.starts_with(r#"{"type":"notice""#));
+        assert_eq!(logged.chars().count(), 120);
+        // What says no kind is not logged either.
+        assert!(!log_start(&kind_of("{\"key\":\"x\"}"), "{\"key\":\"x\"}").contains('x'));
     }
 
     #[test]

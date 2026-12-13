@@ -27,7 +27,12 @@ export interface Question {
 /** The question the desktop shows, and who waits for its answer. */
 const asked = signal<{ question: Question; answer: (text: string | null) => void } | null>(null);
 
-/** The text typed, trimmed; null when the question was cancelled. */
+/** What is typed as the answer it is: trimmed, but for a secret one. A
+ * space at either end of a password is a character of it. */
+const answered = (question: Question, typed: string) => (question.secret ? typed : typed.trim());
+
+/** The text typed, trimmed (a secret one as it was typed); null when the
+ * question was cancelled. */
 export async function ask(question: Question): Promise<string | null> {
   if (!onDesktop() && !question.secret) {
     const answer = await AlertDialog.show({
@@ -55,10 +60,10 @@ export function Asking() {
     let typed = question.value ?? "";
     const done = (text: string | null) => {
       asked.set(null);
-      open.answer(text === null ? null : text.trim());
+      open.answer(text === null ? null : answered(question, text));
     };
     const answer = () => {
-      if (question.required && !typed.trim()) return;
+      if (question.required && !answered(question, typed)) return;
       done(typed);
     };
     return (

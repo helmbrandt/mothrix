@@ -89,14 +89,19 @@ function Member(props: { member: RoomMember; room: string; offers?: MemberOffers
       ...(can.remove ? [{ id: "remove", label: "Remove from room", role: "destructive" as const }] : []),
       ...(can.ban ? [{ id: "ban", label: "Ban", role: "destructive" as const }] : []),
     ];
-    if (!actions.length) return;
+    // Whose room it is, as it is now: by the time the question is
+    // answered the room may be gone, and a chat is not begun as another
+    // account then.
+    const account = roomOf(props.room)?.account;
+    if (!actions.length || account === undefined) return;
     const answer = await AlertDialog.show({
       title: props.member.name,
       description: props.member.user_id,
       presentation: "actionSheet",
       actions: [...actions, { id: "cancel", label: "Cancel", role: "cancel" as const }],
     });
-    const account = roomOf(props.room)?.account ?? 0;
+    // Left or removed meanwhile: nothing of this is done to its people.
+    if (!roomOf(props.room)) return;
     const user_id = props.member.user_id;
     if (answer.action === "message") act("start_dm", { account, user_id });
     if (answer.action === "verify") act("verify_user", { user_id });

@@ -85,7 +85,9 @@ const askers: string[] = [];
  * conversation hands it to its box (`picked`). */
 const pick = (box: Composer, asked: number, emoji: string) => box.takeEmoji({ asked, emoji });
 
-const message = (event_id: string, body: string) => ({ event_id, body, sender_name: "Amy" }) as unknown as Message;
+/** A message; `as_typed` is Rust's: the body as it goes into the box. */
+const message = (event_id: string, body: string, as_typed = body) =>
+  ({ event_id, body, as_typed, sender_name: "Amy" }) as unknown as Message;
 
 test("an emoji goes to the box that asked for it, not to one that asked before and went back", () => {
   const room = made("!a");
@@ -313,6 +315,20 @@ test("a draft that comes back tells nobody that one writes, until it is changed"
   box.send();
   expect(field.text).toBe("kept from before!");
   expect(typing().slice(3)).toEqual(["old words", "old words?", ""]);
+  box.dispose();
+});
+
+test("an emote put into the box to edit starts with /me, as Rust gives it, and goes out so", () => {
+  const { box, field, last } = made();
+  // Its body is "waves"; what says that it is an emote is Rust's text for the box.
+  box.setMode({ edit: message("$1", "waves", "/me waves") });
+  expect(field.text.startsWith("/me ")).toBe(true);
+  field.type(" back");
+  box.send();
+  expect(last("edit")).toMatchObject({ event_id: "$1", text: "/me waves back" });
+  // A message that only begins like a command has its slash doubled.
+  box.setMode({ edit: message("$2", "/me waves", "//me waves") });
+  expect(field.text).toBe("//me waves");
   box.dispose();
 });
 

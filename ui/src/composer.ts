@@ -245,7 +245,9 @@ export class Composer {
         this.mentioned = [];
       }
       this.wasEditing = true;
-      this.replaceText(mode.edit.body);
+      // As Rust says it is typed (an emote with its "/me"), so that it
+      // goes out as what it was.
+      this.replaceText(mode.edit.as_typed);
       this.widget?.focus();
       return;
     }
