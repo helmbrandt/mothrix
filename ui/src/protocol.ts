@@ -28,6 +28,9 @@ export interface Account {
   iserv: boolean;
   /** What its server offers, as Rust decides it (less in IServ mode). */
   features: Features;
+  /** What it counts for on the iPhone's icon, as Rust decides it (the
+   * Swift side shows the sum; the screens do not read it). */
+  badge: number;
 }
 
 /** What an account's server offers (features.rs). */

@@ -16,7 +16,7 @@ use crate::{
     drafts::Drafts,
     features::Features,
     matrix::{Command, Update},
-    model::{Conversation, Item, Member, RoomEntry},
+    model::{Conversation, Item, Member, Notify, RoomEntry},
     prefs::Prefs,
     sections::OwnSections,
     sidebar::Folds,
@@ -462,6 +462,21 @@ impl ClientState {
         self.accounts
             .get(account)
             .map_or(Features::ALL, Account::features)
+    }
+
+    /// What account `account` counts for on an app's icon: its rooms with
+    /// something new and its invitations (as Synapse counts for a push,
+    /// so that the number does not change when the app opens or goes),
+    /// muted rooms left out.
+    pub fn badge(&self, account: usize) -> usize {
+        self.rooms
+            .iter()
+            .filter(|room| room.account == account)
+            .filter(|room| {
+                room.is_invite
+                    || ((room.unread > 0 || room.mentions > 0) && room.notify != Notify::Mute)
+            })
+            .count()
     }
 
     /// What the server of the account of the room `key` offers.
@@ -1060,6 +1075,22 @@ mod tests {
         rooms[2].account = 1;
         state.set_rooms(rooms);
         state
+    }
+
+    #[test]
+    fn an_accounts_badge_counts_its_rooms_with_news_and_invitations_but_the_muted() {
+        let mut state = two_accounts();
+        let mut rooms = vec![room("!a", 2), room("!b", 0), room("!m", 5), room("!i", 0)];
+        rooms[1].mentions = 1;
+        rooms[2].notify = Notify::Mute;
+        rooms[3].is_invite = true;
+        let mut work = room("work/!c", 3);
+        work.account = 1;
+        rooms.push(work);
+        state.rooms = rooms;
+        assert_eq!(state.badge(0), 3);
+        assert_eq!(state.badge(1), 1);
+        assert_eq!(state.badge(7), 0);
     }
 
     #[test]

@@ -90,7 +90,7 @@ const ROOM: (keyof Room)[] = [
   "id", "account", "name", "topic", "is_dm", "is_space", "is_invite", "favourite", "low_priority", "unread",
   "mentions", "marked_unread", "notify", "space", "latest", "latest_line", "avatar",
 ];
-const ACCOUNT: (keyof Account)[] = ["label", "profile", "user_id", "own_name", "sync", "verified"];
+const ACCOUNT: (keyof Account)[] = ["label", "profile", "user_id", "own_name", "sync", "verified", "badge"];
 const LINE: (keyof Line)[] = ["row", "label", "indent", "unread", "mentions", "folded", "foldable", "own", "target"];
 const SETTINGS: (keyof Settings)[] = ["prefs", "rows", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"];
 const PREF_ROW: string[] = ["key", "label", "note", "group", "value", "kind"];

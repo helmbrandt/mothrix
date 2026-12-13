@@ -361,23 +361,22 @@ final class Store: ObservableObject {
         writeShareList()
     }
 
-    /// The app icon's number: rooms with something new and invitations
-    /// (as Synapse counts for pushes, so that the number does not change
-    /// when the app opens or goes), muted ones left out. `again`: also
-    /// when it is what the app said last: a push that came while the app
-    /// was away or in front left its server's count behind
+    /// The app icon's number: what Rust says each account counts for
+    /// (`ClientState::badge`: rooms with something new and invitations,
+    /// as Synapse counts for pushes, so that the number does not change
+    /// when the app opens or goes; muted ones left out), summed. Rust
+    /// tells the accounts before the rooms they were counted from.
+    /// `again`: also when it is what the app said last: a push that came
+    /// while the app was away or in front left its server's count behind
     /// (`Badge.heard`), for a message read since.
     func showBadge(again: Bool) {
         // Before the first list there is nothing to count.
         guard started else { return }
-        let new = rooms.filter {
-            $0.isInvite || (($0.unread > 0 || $0.mentions > 0) && $0.notify != "Mute")
-        }
         // Per account, where the notification extension finds them: it
         // goes on from these while the app does not run (`Badge`).
         var perAccount: [String: Int] = [:]
-        for (index, account) in accounts.enumerated() {
-            perAccount[account.profile] = new.filter { $0.account == index }.count
+        for account in accounts {
+            perAccount[account.profile] = account.badge
         }
         if again || perAccount != badgeCounts {
             badgeCounts = perAccount

@@ -2,6 +2,7 @@
   "snapshot": {
     "accounts": [
       {
+        "badge": 1,
         "features": {
           "encryption": true,
           "new_chats": true,
@@ -18,6 +19,7 @@
         "verified": null
       },
       {
+        "badge": 0,
         "features": {
           "encryption": true,
           "new_chats": true,

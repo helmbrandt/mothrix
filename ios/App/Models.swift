@@ -61,6 +61,9 @@ struct Snapshot: Decodable {
 struct Account: Decodable, Hashable {
     var profile: String
     var label: String
+    /// What it counts for on the app's icon, as Rust decides it
+    /// (`ClientState::badge`); the icon shows the sum.
+    var badge: Int
 }
 
 struct RoomEntry: Decodable, Hashable, Identifiable {
@@ -72,8 +75,6 @@ struct RoomEntry: Decodable, Hashable, Identifiable {
     var isSpace: Bool
     var unread: Int
     var mentions: Int
-    /// "Default", "All", "Mentions" or "Mute".
-    var notify: String
 }
 
 struct Settings: Decodable {

@@ -598,6 +598,7 @@
   {
     "accounts": [
       {
+        "badge": 2,
         "features": {
           "encryption": true,
           "new_chats": true,
@@ -614,6 +615,7 @@
         "verified": null
       },
       {
+        "badge": 2,
         "features": {
           "encryption": true,
           "new_chats": true,

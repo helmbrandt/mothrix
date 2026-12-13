@@ -465,12 +465,15 @@ pub struct Settings {
 }
 
 /// An account as the screens are told it: with what its server offers
-/// ([`Features`]: less in IServ mode), so that they offer no more.
+/// ([`Features`]: less in IServ mode), so that they offer no more, and
+/// what it counts for on the app's icon ([`ClientState::badge`]: the
+/// app shows the sum).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AccountShown {
     #[serde(flatten)]
     pub account: Account,
     pub features: Features,
+    pub badge: usize,
 }
 
 impl std::ops::Deref for AccountShown {
@@ -481,7 +484,7 @@ impl std::ops::Deref for AccountShown {
     }
 }
 
-words!(AccountShown { account; features });
+words!(AccountShown { account; features, badge });
 
 /// A room as the screens are told it: with its newest message in one
 /// line, who wrote it in front, as every front end says it
@@ -1257,7 +1260,8 @@ const SUGGESTED: usize = 8;
 /// What the app was last told, to tell it only what changed.
 #[derive(Default)]
 struct Told {
-    accounts: Vec<Account>,
+    /// With what each counts for on the icon, which the rooms change.
+    accounts: Vec<AccountShown>,
     rooms: Vec<RoomEntry>,
     /// The room list's lines, as they were before they were cleaned.
     lines: Vec<Line>,
@@ -1454,7 +1458,7 @@ impl View {
             front_end: FrontEnd::Iphone,
         };
         // The app gets these with the snapshot.
-        view.told.accounts = view.state.accounts.clone();
+        view.told.accounts = view.accounts_shown();
         view.told.rooms = view.state.rooms.clone();
         view.told.lines = view.state.sidebar("").lines();
         view.told.settings = Some(view.settings());
@@ -1677,10 +1681,11 @@ impl View {
     /// than the one told.
     pub fn take_events(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
-        if self.state.accounts != self.told.accounts {
-            self.told.accounts = self.state.accounts.clone();
+        let accounts = self.accounts_shown();
+        if accounts != self.told.accounts {
+            self.told.accounts = accounts.clone();
             events.push(Event::Accounts {
-                accounts: shown(self.accounts_shown()),
+                accounts: shown(accounts),
             });
         }
         if self.state.rooms != self.told.rooms {
@@ -2764,8 +2769,10 @@ impl View {
         self.state
             .accounts
             .iter()
-            .map(|account| AccountShown {
+            .enumerate()
+            .map(|(index, account)| AccountShown {
                 features: account.features(),
+                badge: self.state.badge(index),
                 account: account.clone(),
             })
             .collect()
@@ -3475,6 +3482,17 @@ mod tests {
         assert_eq!(told(&mut view), ["rooms", "sidebar"]);
         view.act(Action::UnreadOnly { value: true });
         assert_eq!(told(&mut view), ["sidebar", "settings"]);
+        // News in a room changes what its account counts for on the icon:
+        // the accounts are told again, before the rooms.
+        let mut news = room("work/!b", 1);
+        news.unread = 3;
+        view.tell(Update::Rooms(vec![room("!a", 0), news]));
+        let events = view.take_events();
+        let Some(Event::Accounts { accounts }) = events.first() else {
+            panic!("{events:?}");
+        };
+        assert_eq!(accounts.iter().map(|a| a.badge).collect::<Vec<_>>(), [0, 1]);
+        assert!(matches!(events.get(1), Some(Event::Rooms { .. })));
     }
 
     #[test]
@@ -5067,6 +5085,9 @@ mod tests {
         // What came of the above (the rooms, the conversation, what is
         // open), and one of every other kind.
         let mut events = view.take_events();
+        // The accounts' sample is the one below (the rooms' news told
+        // them again, with what each counts for on the icon).
+        events.retain(|event| !matches!(event, Event::Accounts { .. }));
         events.push(Event::Snapshot {
             snapshot: Box::new(view.snapshot()),
         });
@@ -5086,6 +5107,7 @@ mod tests {
                     [account("default"), failing]
                         .map(|account| AccountShown {
                             features: account.features(),
+                            badge: 2,
                             account,
                         })
                         .into(),
