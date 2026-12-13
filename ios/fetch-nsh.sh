@@ -12,11 +12,11 @@
 # are changed later (and its own sha256 files with them) does not get in.
 # With another version, write its files' values here.
 set -euo pipefail
-version=v0.8.0
+version=v0.9.0
 sha256_of() {
   case $1 in
-    nsh-macos-arm64.tar.gz) echo b1e2c66a6bc33ccfc46d32fddf1ff7c28afa4cb77634524b5e614a0cbb6d2dd9 ;;
-    nsh-embed-ios.zip) echo 5a8bb1eaa257a5eaf6ad227092b60bd53b359b9f4d61db777774bdb5063032ec ;;
+    nsh-macos-arm64.tar.gz) echo eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913 ;;
+    nsh-embed-ios.zip) echo edbc1a226b11c06199e9996288113ab1adff2239625fa1bf2f7af3444ad02b65 ;;
     *) echo "no sha256 known for $1" >&2; exit 1 ;;
   esac
 }

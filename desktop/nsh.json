@@ -5,6 +5,7 @@
   "build": 1,
   "icon": "../assets/mothrix.png",
   "capabilities": {
+    "host": [],
     "process": {
       "execute": [
         "mothrix-engine"

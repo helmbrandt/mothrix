@@ -14,7 +14,7 @@ tar -c --exclude=ui/.nsh ui | dev/mac.sh 'mkdir -p ~/mothrix && tar -x -C ~/moth
 if [ "${1:-}" = start ]; then
   sim=${MOTHRIX_SIM:?set MOTHRIX_SIM in dev/local.env}
   dev/mac.sh "pkill -f 'nsh/bin/nsh dev' || true
-    cd ~/mothrix/ui && (nohup ~/nsh-sdk/0.8.0/nsh/bin/nsh dev App.tsx --server-only --port 8790 > ~/nsh-dev.log 2>&1 &)
+    cd ~/mothrix/ui && (nohup ~/nsh-sdk/0.9.0/nsh/bin/nsh dev App.tsx --server-only --port 8790 > ~/nsh-dev.log 2>&1 &)
     sleep 3
     xcrun simctl terminate $sim de.tmrk.mothrix >/dev/null 2>&1 || true
     SIMCTL_CHILD_MOTHRIX_NSH_DEV=ws://127.0.0.1:8790/ws xcrun simctl launch $sim de.tmrk.mothrix"

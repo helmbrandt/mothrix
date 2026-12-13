@@ -13,7 +13,7 @@
 # here. (The Mac's, for the iPhone app: ios/fetch-nsh.sh, the same
 # version.)
 set -euo pipefail
-version=v0.8.0
+version=v0.9.0
 sdk=$HOME/nsh-sdk/${version#v}
 mkdir -p "$sdk"
 
@@ -30,11 +30,11 @@ fetch() {
   fi
 }
 
-fetch nsh-linux-x86_64.tar.gz fe6790b05448eae72c31638d998022c11053e5eeca8d01f3a846088e8d266f8c
+fetch nsh-linux-x86_64.tar.gz d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200
 [ -x "$sdk/nsh/bin/nsh" ] || tar -xzf "$sdk/nsh-linux-x86_64.tar.gz" -C "$sdk"
 
 if [ "${1:-}" = windows ]; then
-  fetch nsh-windows-x86_64.zip fb6fcd2b3822572dfbfe55170c3b1013b41209948bc19a164e53e102bd5d5761
+  fetch nsh-windows-x86_64.zip 2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4
   runner=$sdk/nsh/x86_64-pc-windows-msvc/bin
   mkdir -p "$runner"
   unzip -o -q -j "$sdk/nsh-windows-x86_64.zip" nsh/runtime/windows/nsh-windows-app.exe -d "$runner"
