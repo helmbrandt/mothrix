@@ -64,6 +64,17 @@ impl ClientState {
         true
     }
 
+    /// Unfold every section, in both views and of every account. Returns
+    /// whether anything was folded.
+    pub fn unfold_all(&mut self) -> bool {
+        if self.folded.is_empty() {
+            return false;
+        }
+        self.folded.clear();
+        self.config_dirty = true;
+        true
+    }
+
     /// List only chats with something unread, or everything again. Kept
     /// with the config, as the account shown alone is.
     pub fn set_unread_only(&mut self, value: bool) {
@@ -335,6 +346,22 @@ mod tests {
         assert_eq!(state.folded.keys(), [":unread:Crew", "Crew"]);
         state.folded.forget_section("Crew", &accounts);
         assert!(state.folded.is_empty());
+    }
+
+    #[test]
+    fn unfolding_all_unfolds_both_views_and_is_kept_only_when_something_was_folded() {
+        let mut state = state();
+        state.rooms[0].unread = 1;
+        assert!(state.fold("Team"));
+        state.keep_section_unread("Team", true);
+        state.set_unread_only(true);
+        assert!(state.fold(":unread:Team"));
+        state.config_dirty = false;
+        assert!(state.unfold_all());
+        assert!(state.folded.is_empty() && state.config_dirty);
+        state.config_dirty = false;
+        assert!(!state.unfold_all());
+        assert!(!state.config_dirty);
     }
 
     #[test]

@@ -1906,8 +1906,7 @@ impl App {
             Act::Sections => self.open_section_manager(0),
             Act::Fold => self.fold_cursor_section(),
             Act::UnfoldAll => {
-                self.state.folded.clear();
-                self.state.config_dirty = true;
+                self.state.unfold_all();
             }
             _ => {}
         }

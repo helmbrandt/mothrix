@@ -84,7 +84,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `theme_choice.rs` | `ThemeChoice`, which theme is shown, held by both front ends: the name chosen (kept while its theme is not there) or none (then the first followed theme, else the default), all themes in one order (followed, built-in, own; a followed one wins over an own one of its name), going round them (`step`), what a change of the followed ones changes (`follow`), and the name the config keeps (`saved`: empty for none) |
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
-| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`), rooms found by name in the list's order (`find_rooms`: the terminal's filter and Enter, the screens' "Find a room"); `ClientState::sidebar` builds the `Sidebar` |
+| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, unfold all, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`), rooms found by name in the list's order (`find_rooms`: the terminal's filter and Enter, the screens' "Find a room"); `ClientState::sidebar` builds the `Sidebar` |
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
 | `emoji.rs` | finding emoji by short name (`:name`), all of them by group (`all_groups`), a picker's search (`search`, `rank`: every word typed, whole words before starts before insides, favourites first among equals; the terminal's picker and the screens' emoji page, through `find_emoji`), and `Usage`: the ones the user takes most (`emoji.json`) |
@@ -416,7 +416,7 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   message can also arrive before its key: event handlers do not see it
   again once it decrypts later.
 - **The room list changes through `ClientState`** (`room_list.rs`): a
-  front end maps a key or an action onto `fold`, `set_unread_only`,
+  front end maps a key or an action onto `fold`, `unfold_all`, `set_unread_only`,
   `keep_section_unread`, `show_account`, `put_into_section`,
   `move_in_section`, `set_favourite` and words what came of it. A line
   says what can be done to it (`Line::foldable`, `Line::own`), so the
