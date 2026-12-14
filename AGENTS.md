@@ -596,7 +596,10 @@ could only be tested here.
   inverted `List`: where its `header` and bottom padding end up), a
   room's row pulled sideways (`SwipeRow`), the room's name in the bar
   as a button (`headerTitle`), "next unread" over the conversation, the
-  search field above the keyboard. Marking a room unread
+  search field above the keyboard. Quick Look presented by UIKit
+  (`QuickLook` in `MothrixApp.swift`, 2026-12-14, for closing a picture
+  by pulling it down) was written where Swift cannot be compiled and
+  never seen. Marking a room unread
   (`Command::MarkUnread`) was not tried against a server.
 - **The terminal's accounts dialog** lists the accounts that run. One
   that did not start is named in the status bar at the start and removed

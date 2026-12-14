@@ -75,7 +75,7 @@ struct Root: View {
                 // The screens made with nsh (ui/), signing in included;
                 // attachments open over them.
                 NshScreen().ignoresSafeArea()
-                    .quickLookPreview($store.mediaFile)
+                    .background(QuickLook(file: $store.mediaFile))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -86,6 +86,76 @@ struct Root: View {
 }
 
 /// Push: permission, the token, and taps on notifications.
+/// Quick Look over the screens, presented by UIKit: a picture pulled
+/// down closes it, as in the system's apps (SwiftUI's
+/// `quickLookPreview` showed it without that). Shown while `file` is
+/// set; closing it by hand sets it to nil.
+struct QuickLook: UIViewControllerRepresentable {
+    @Binding var file: URL?
+
+    func makeCoordinator() -> Shown { Shown(file: $file) }
+
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        let shown = context.coordinator
+        guard let file else {
+            // Taken away from outside: closed.
+            if let preview = shown.preview {
+                shown.preview = nil
+                shown.url = nil
+                preview.dismiss(animated: true)
+            }
+            return
+        }
+        if shown.url == file { return }
+        shown.url = file
+        if let preview = shown.preview {
+            // Another file while one is shown: in its place.
+            preview.reloadData()
+            return
+        }
+        // After this update: the host is in its window then.
+        DispatchQueue.main.async {
+            guard shown.preview == nil, shown.url != nil else { return }
+            var top = host.view.window?.rootViewController
+            while let presented = top?.presentedViewController { top = presented }
+            guard let top else {
+                // Nothing to show it over: not left set, so that the next
+                // file opens.
+                shown.url = nil
+                shown.file.wrappedValue = nil
+                return
+            }
+            let preview = QLPreviewController()
+            preview.dataSource = shown
+            preview.delegate = shown
+            shown.preview = preview
+            top.present(preview, animated: true)
+        }
+    }
+
+    final class Shown: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+        let file: Binding<URL?>
+        var url: URL?
+        weak var preview: QLPreviewController?
+
+        init(file: Binding<URL?>) { self.file = file }
+
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { url == nil ? 0 : 1 }
+
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+            (url ?? URL(fileURLWithPath: "/dev/null")) as NSURL
+        }
+
+        func previewControllerDidDismiss(_ controller: QLPreviewController) {
+            preview = nil
+            url = nil
+            file.wrappedValue = nil
+        }
+    }
+}
+
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     weak var store: Store?
     /// The room of a notification tapped before `store` was set.
