@@ -57,8 +57,9 @@ jobs:
           xcodegen --version
           true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           # TestFlight's notes are the commits since the build before
           # (ios/testflight.py): the history and the tags for those.
           fetch-depth: ${{ inputs.testflight && '0' || '1' }}
@@ -280,8 +281,9 @@ jobs:
     runs-on: macos
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Hand the newest build to the testers
         env:

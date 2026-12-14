@@ -1,4 +1,5 @@
 /target
+__pycache__/
 
 # Pictures dropped into the root to work from (the logo sources); they
 # live in assets/ once used.

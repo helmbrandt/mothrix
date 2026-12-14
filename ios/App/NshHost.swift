@@ -27,27 +27,38 @@ final class NshBridge {
         ready = false
         view.handle("act") { [weak store] data, reply in
             if let json = data as? String {
-                store?.act(json: json)
+                // An action that names a file on this phone comes only
+                // from the pickers and the recorder below (which go to
+                // the store themselves), never from the screens: they
+                // could send any file the app can read. (As the desktop
+                // GUI's engine refuses them, `lines.rs`.)
+                if let kind = Self.namesFile(json) {
+                    store?.tell("Not done (\(kind)): a file is chosen in the app's pickers.")
+                } else {
+                    store?.act(json: json)
+                }
             }
             reply.resolve()
         }
         // What the screens cannot do themselves: the system's pickers and
         // share sheet. What is picked goes to the conversation it was
-        // asked for in (the store's, as when it was asked).
-        view.handle("pickPhoto") { [weak self, weak store] _, reply in
+        // asked for in, which the screens say (`room`, `thread`): the
+        // store's may be another by the time their sheet was answered,
+        // and Rust refuses what was begun in one that is shown no more.
+        view.handle("pickPhoto") { [weak self, weak store] data, reply in
             guard let store else { return reply.resolve() }
-            self?.pickPhoto(for: store, in: store.conversation)
+            self?.pickPhoto(for: store, in: Self.askedIn(data) ?? store.conversation)
             reply.resolve()
         }
-        view.handle("pickFile") { [weak self, weak store] _, reply in
+        view.handle("pickFile") { [weak self, weak store] data, reply in
             guard let store else { return reply.resolve() }
-            self?.pickFile(for: store, in: store.conversation)
+            self?.pickFile(for: store, in: Self.askedIn(data) ?? store.conversation)
             reply.resolve()
         }
         // A photo taken now, into the conversation it was asked in.
-        view.handle("camera") { [weak self, weak store] _, reply in
+        view.handle("camera") { [weak self, weak store] data, reply in
             guard let store else { return reply.resolve() }
-            self?.takePhoto(for: store, in: store.conversation)
+            self?.takePhoto(for: store, in: Self.askedIn(data) ?? store.conversation)
             reply.resolve()
         }
         // A voice message: started (answered with whether it records),
@@ -81,10 +92,15 @@ final class NshBridge {
             self?.pickAvatar(for: store, account: asked["account"] as? Int ?? 0, room: asked["room"] as? String)
             reply.resolve()
         }
-        view.handle("share") { [weak self] data, reply in
+        // A file Rust kept (an attachment, in the shared folder's cache),
+        // through the share sheet: no other file of the app's.
+        view.handle("share") { [weak self, weak store] data, reply in
             if let path = data as? String {
-                self?.present(UIActivityViewController(
-                    activityItems: [URL(fileURLWithPath: path)], applicationActivities: nil))
+                if let file = Self.fetchedFile(path) {
+                    self?.present(UIActivityViewController(activityItems: [file], applicationActivities: nil))
+                } else {
+                    store?.tell("Not shared: that is no file mothrix fetched.")
+                }
             }
             reply.resolve()
         }
@@ -92,7 +108,11 @@ final class NshBridge {
         // Look (the app's root presents `store.mediaFile`).
         view.handle("openFile") { [weak store] data, reply in
             if let path = data as? String {
-                store?.mediaFile = URL(fileURLWithPath: path)
+                if let file = Self.fetchedFile(path) {
+                    store?.mediaFile = file
+                } else {
+                    store?.tell("Not opened: that is no file mothrix fetched.")
+                }
             }
             reply.resolve()
         }
@@ -123,6 +143,55 @@ final class NshBridge {
             store?.refresh()
             reply.resolve()
         }
+    }
+
+    /// The conversation a host call was made in, as the screens say it
+    /// with the call (`{"room": …, "thread": …}`, the thread null in the
+    /// room itself); nil where they said none.
+    nonisolated private static func askedIn(_ data: Any?) -> Conversation? {
+        guard let asked = data as? [String: Any], let room = asked["room"] as? String else { return nil }
+        return Conversation(room: room, thread: asked["thread"] as? String)
+    }
+
+    /// The kind of an action of the screens that names a file by its path
+    /// (`upload_path`, `send_voice`, `set_avatar` with a `path`), which
+    /// they may not; nil for every other, and for what is no JSON object
+    /// (Rust says what is wrong with that).
+    nonisolated private static func namesFile(_ json: String) -> String? {
+        guard let action = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+              let kind = action["type"] as? String
+        else { return nil }
+        switch kind {
+        case "upload_path", "send_voice":
+            return kind
+        case "set_avatar":
+            guard let path = action["path"], !(path is NSNull) else { return nil }
+            return kind
+        default:
+            return nil
+        }
+    }
+
+    /// The file at `path`, if it lies where Rust puts what it fetched for
+    /// the screens (the shared folder's `cache`) or in the temporary
+    /// folder; nil for any other path. Links and `..` are followed first.
+    nonisolated private static func fetchedFile(_ path: String) -> URL? {
+        func parts(_ url: URL) -> [String] {
+            url.standardizedFileURL.resolvingSymlinksInPath().pathComponents.filter { $0 != "/" }
+        }
+        let file = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+        let named = parts(file)
+        let folders = [
+            sharedFolder().appendingPathComponent("cache", isDirectory: true),
+            FileManager.default.temporaryDirectory,
+        ]
+        for folder in folders {
+            let inside = parts(folder)
+            if !inside.isEmpty, named.count > inside.count, Array(named.prefix(inside.count)) == inside {
+                return file
+            }
+        }
+        return nil
     }
 
     private var pickerDelegate: PickerDelegate?
@@ -302,9 +371,15 @@ final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocument
         }
         let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) })
             ?? .image
-        provider.loadFileRepresentation(for: type) { url, _, _ in
+        provider.loadFileRepresentation(for: type) { url, _, error in
             // (The file is gone when this returns: copied or read here.)
-            guard let url else { return }
+            // None: it could not be fetched (from iCloud, for one).
+            let what = type.conforms(to: .image) ? "picture" : "film"
+            guard let url else {
+                let why = error.map { " (\($0.localizedDescription))" } ?? ""
+                Task { @MainActor in self.problem?("Not sent: the \(what) could not be loaded\(why).") }
+                return
+            }
             guard type.conforms(to: .image) else {
                 guard let kept = keptForUpload(url, moving: false) else {
                     Task { @MainActor in self.problem?("Not sent: the film could not be kept.") }
@@ -313,7 +388,14 @@ final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocument
                 Task { @MainActor in self.file(kept) }
                 return
             }
-            guard let data = try? Data(contentsOf: url) else { return }
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch {
+                let why = error.localizedDescription
+                Task { @MainActor in self.problem?("Not sent: the picture could not be loaded (\(why)).") }
+                return
+            }
             // Drawn anew as JPEG, as the other ways a photo is sent: no
             // location or other metadata of it goes out, and every client
             // can show it (not HEIC). One that cannot be drawn is not

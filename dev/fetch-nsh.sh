@@ -21,7 +21,7 @@ mkdir -p "$sdk"
 fetch() {
   local name=$1 want=$2
   if [ ! -f "$sdk/$name" ]; then
-    curl -fsSL -o "$sdk/$name.part" \
+    curl -fsSL --max-time 600 -o "$sdk/$name.part" \
       "https://github.com/longbridge/nsh/releases/download/$version/$name"
     local got
     got=$(sha256sum "$sdk/$name.part" | cut -d' ' -f1)
@@ -30,14 +30,36 @@ fetch() {
   fi
 }
 
+# unpack FOLDER COMMAND…: what an archive holds as $sdk/FOLDER, unpacked
+# by COMMAND (run in an empty folder beside it) and moved into place when
+# all of it is there: an unpacking that was interrupted is not taken for
+# a whole one by the next run.
+unpack() {
+  local folder=$1
+  shift
+  local part=${sdk:?}/${folder:?}.part
+  rm -rf "${part:?}" "${sdk:?}/${folder:?}"
+  mkdir "$part"
+  (cd "$part" && "$@")
+  mv "$part/$folder" "$sdk/$folder"
+  rm -rf "${part:?}"
+}
+
 fetch nsh-linux-x86_64.tar.gz d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200
-[ -x "$sdk/nsh/bin/nsh" ] || tar -xzf "$sdk/nsh-linux-x86_64.tar.gz" -C "$sdk"
+[ -x "$sdk/nsh/bin/nsh" ] || unpack nsh tar -xzf "$sdk/nsh-linux-x86_64.tar.gz"
 
 if [ "${1:-}" = windows ]; then
   fetch nsh-windows-x86_64.zip 2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4
   runner=$sdk/nsh/x86_64-pc-windows-msvc/bin
-  mkdir -p "$runner"
-  unzip -o -q -j "$sdk/nsh-windows-x86_64.zip" nsh/runtime/windows/nsh-windows-app.exe -d "$runner"
+  # Beside it first, as above: a runner half written is not left there.
+  if [ ! -f "$runner/nsh-windows-app.exe" ]; then
+    rm -rf "${sdk:?}/windows.part"
+    mkdir "$sdk/windows.part"
+    unzip -o -q -j "$sdk/nsh-windows-x86_64.zip" nsh/runtime/windows/nsh-windows-app.exe -d "$sdk/windows.part"
+    mkdir -p "$runner"
+    mv "$sdk/windows.part/nsh-windows-app.exe" "$runner/nsh-windows-app.exe"
+    rm -rf "${sdk:?}/windows.part"
+  fi
 fi
 
 [ -z "${GITHUB_PATH:-}" ] || echo "$sdk/nsh/bin" >> "$GITHUB_PATH"

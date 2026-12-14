@@ -157,6 +157,8 @@ final class Store: ObservableObject {
         forgetClassicScreens()
         // Recordings of the last run: nothing is sending them any more.
         VoiceRecorder.tidy(olderThan: 0)
+        // The log written for the share sheet in the last run.
+        try? FileManager.default.removeItem(at: Store.logToSend)
         StoreKey.handOver()
         do {
             mothrix = try Mothrix(folder: sharedFolder().path, listener: sink)
@@ -366,6 +368,12 @@ final class Store: ObservableObject {
         return await Task.detached(priority: .utility) { Store.writeLog(head: head) }.value
     }
 
+    /// Where the log to send is written: it stays after the share sheet,
+    /// and goes at the next start.
+    nonisolated private static var logToSend: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("mothrix-log.txt")
+    }
+
     nonisolated private static func writeLog(head: String) -> URL? {
         let folder = sharedFolder()
         var all = head
@@ -374,7 +382,7 @@ final class Store: ObservableObject {
             else { continue }
             all += "\n===== mothrix-\(part).log =====\n" + String(decoding: tail, as: UTF8.self)
         }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("mothrix-log.txt")
+        let file = logToSend
         return (try? all.write(to: file, atomically: true, encoding: .utf8)) != nil ? file : nil
     }
 

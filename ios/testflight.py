@@ -91,14 +91,19 @@ class Api:
 
         Through curl: on the Mac Python's own connections to Apple time
         out (seen 2026-12-11) where curl's go through. What curl is told
-        goes in on its standard input, so the token is in no command line."""
+        goes in on its standard input, so the token is in no command line.
+
+        Only a GET is asked again after a timeout or a 5xx: a POST Apple
+        took whose answer did not come would be made twice, and answered
+        409 the second time."""
         url = path if path.startswith("https://") else API + path
         config = [
             f"url = {quoted(url)}",
             f"request = {quoted(method)}",
             f"header = {quoted('Authorization: Bearer ' + token(*self.key))}",
             "silent", "show-error",
-            "connect-timeout = 20", "max-time = 90", "retry = 3",
+            "connect-timeout = 20", "max-time = 90",
+            *(["retry = 3"] if method == "GET" else []),
             f"write-out = {quoted(chr(10) + '%{http_code}')}",
         ]
         if body is not None:
