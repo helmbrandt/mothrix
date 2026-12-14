@@ -3,6 +3,24 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.23.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Added
+
+- On the iPhone, the button to the next unread chat can be switched off (Settings, "Next unread chat"; next_unread_button).
+
+### Changed
+
+- On the iPhone, a message is replied to by a swipe to the left. A swipe to the right is the system's alone: back to the room list, from anywhere on a conversation.
+- A search in all chats also asks the server for what was typed with its umlauts: "mueller" and "muller" find "Müller" there, "strasse" finds "Straße". A server looks for words as they are written, and little of the other chats is loaded on this device.
+
+### Fixed
+
+- In the desktop GUI and the iPhone app, a conversation that opens is put where it starts before it shows, and kept there while its messages and pictures come; it jumped and glided about.
+- In the desktop GUI and the iPhone app, a poll with a long line of voters was wider than the screen.
+
 ## 0.22.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
