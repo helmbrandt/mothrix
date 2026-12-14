@@ -185,9 +185,10 @@ export function askPreview(url: string): void {
   act("preview_link", { url });
 }
 
-/** A file or picture to send into the open room. */
-export function pickToSend(what: "photo" | "file") {
-  platform().pickToSend(what);
+/** A file or picture to send into `where`, the conversation it was
+ * asked in. */
+export function pickToSend(what: "photo" | "file", where: Place) {
+  platform().pickToSend(what, where);
 }
 
 /** A new picture for a room, or for the account. */

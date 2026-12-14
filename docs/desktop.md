@@ -89,10 +89,15 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   Started, it unpacks them once per build into
   `~/.cache/mothrix/gui/<build>/` (`XDG_CACHE_HOME`, else the system's
   cache folder, as core's files; on Windows `%LOCALAPPDATA%`). A copy is
-  whole when its `.complete` is there, written last; one without is
-  unpacked again. The program holds a lock on that file while its GUI
-  runs, so the start of another build takes away only the copies nobody
-  runs. It puts a
+  whole when its `.complete` is there, written last, and the runner with
+  it; one that is not (the marker gone, or the runner taken by a cache
+  cleaner) is unpacked again, and unpacking that fails (a full disk)
+  leaves no folder behind. The program holds a lock on that file while
+  its GUI runs, so the start of another build takes away only the copies
+  nobody runs. Where files cannot be locked (some network file systems)
+  a whole copy is used without one, each start writes the time into its
+  marker, and another build's copy goes a day after its last start. It
+  puts a
   link to itself there as `mothrix-engine` (on Windows a copy,
   `mothrix-engine.exe`), and runs the runner with that folder first on
   its `PATH` and its own path in `MOTHRIX_GUI_EXE` (what an update

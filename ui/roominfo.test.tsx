@@ -168,3 +168,36 @@ test("the banned whom Rust lets back are let back at once", async () => {
     { type: "unban", room: "!a", user_id: "@eve:example.org", in_room: "!a" },
   ]);
 });
+
+test("what was chosen for a person of a room left meanwhile is not done", async () => {
+  // The person's sheet stays open until the test answers it.
+  let answer: (answer: { action: string }) => void = () => {};
+  const show = () => new Promise<{ action: string }>((resolve) => (answer = resolve));
+  const app = await open("App.tsx", {
+    host: { handlers: { ready: null, act: null } },
+    modules: { "nsh/base": { "AlertDialog.show": show } },
+  });
+  await app.host.send("event", JSON.stringify(snapshot));
+  await app.press("text:Info");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "room_details"));
+  const details = JSON.parse(JSON.stringify(events.find((event: { type: string }) => event.type === "room_details")));
+  details.asked = sent(app).find((action) => action.type === "room_details").asked;
+  await app.host.send("event", JSON.stringify(details));
+  await app.waitFor("text:Ben");
+  // While the sheet is open no step ends: they are begun, and the test
+  // looks for itself.
+  const pressed = app.press("text:Ben");
+  // The room goes from the list (left on another device).
+  const rooms = snapshot.snapshot.rooms.filter((room: { id: string }) => room.id !== "!a");
+  const left = app.host.send("event", JSON.stringify({ type: "rooms", rooms }));
+  const said = app.host.send("event", JSON.stringify({ type: "say", text: "left meanwhile" }));
+  for (let tries = 0; tries < 1500 && !app.shows("text:left meanwhile"); tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  expect(app.shows("text:left meanwhile")).toBe(true);
+  answer({ action: "message" });
+  await Promise.all([pressed, left, said]);
+  await app.wait(100);
+  // No chat begun (as the first account, the room's being unknown now).
+  expect(sent(app).filter((action) => action.type !== "room_details")).toEqual([]);
+});

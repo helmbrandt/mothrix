@@ -342,7 +342,11 @@ function setPref(row: PrefRow, value: unknown) {
 }
 
 /** What a press on a row does: a choice picked from a sheet, a text
- * typed in the dialog the screens draw. A switch has its own. */
+ * typed in the dialog the screens draw. A switch has its own. A secret
+ * (a key, an address with a password) comes without its text and is
+ * typed anew, so its field is empty before anything is typed: nothing
+ * typed there keeps what is stored, and clearing it is an entry of its
+ * own (the terminal's rule: Enter on the empty field, Delete on the row). */
 async function changePref(row: PrefRow) {
   if (row.kind === "choice") {
     const answer = await AlertDialog.show({
@@ -358,6 +362,20 @@ async function changePref(row: PrefRow) {
     if (choice && !choice.current) setPref(row, choice.value);
   }
   if (row.kind === "text") {
+    if (row.secret) {
+      const answer = await AlertDialog.show({
+        title: row.label,
+        description: row.note ?? undefined,
+        presentation: "actionSheet",
+        actions: [
+          { id: "change", label: "Change…" },
+          { id: "clear", label: "Clear", role: "destructive" as const },
+          { id: "cancel", label: "Cancel", role: "cancel" as const },
+        ],
+      });
+      if (answer.action === "clear") setPref(row, "");
+      if (answer.action !== "change") return;
+    }
     const typed = await ask({
       title: row.label,
       description: row.note ?? undefined,
@@ -365,7 +383,7 @@ async function changePref(row: PrefRow) {
       value: row.text,
       secret: row.secret,
     });
-    if (typed !== null) setPref(row, typed);
+    if (typed !== null && !(row.secret && typed === "")) setPref(row, typed);
   }
 }
 

@@ -170,3 +170,52 @@ test("What's new shows the releases Rust tells, this one marked", async () => {
   await app.waitFor("text:The first release.");
   await app.waitFor("text:0.1.0");
 });
+
+/** The settings with the proxy stored with a password: Rust sends such
+ * a row without its text, to be typed anew. */
+async function withSecretProxy() {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  told.snapshot.open_room = null;
+  const proxy = told.snapshot.settings.rows.find((row: { key: string }) => row.key === "proxy");
+  Object.assign(proxy, { secret: true, text: "", value: "http://amy:***@host:1" });
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:Settings");
+  await app.press("text:Settings");
+  await app.waitFor("text:http://amy:***@host:1");
+  return app;
+}
+
+const prefsSet = (app: Awaited<ReturnType<typeof open>>) => sent(app).filter((action) => action.type === "set_pref");
+
+test("OK on a secret row's empty field keeps what is stored; what is typed replaces it", async () => {
+  const app = await withSecretProxy();
+  app.onDialog((dialog) => (dialog.buttons.includes("Change…") ? "Change…" : null));
+  await app.press("text:Proxy");
+  // The field is empty before anything is typed: nothing typed is nothing new.
+  await app.waitFor("id:asked");
+  await app.press("text:OK");
+  await app.waitUntil(() => app.count("id:asked") === 0);
+  expect(prefsSet(app)).toEqual([]);
+
+  await app.press("text:Proxy");
+  await app.waitFor("id:asked");
+  await app.type("id:asked", "http://ben:pw@other:2");
+  await app.press("text:OK");
+  await app.waitUntil(() => prefsSet(app).length > 0);
+  expect(prefsSet(app).map((set) => [set.name, set.value])).toEqual([["proxy", "http://ben:pw@other:2"]]);
+});
+
+test("a secret row is cleared only by its own entry", async () => {
+  const app = await withSecretProxy();
+  let offered: string[] = [];
+  app.onDialog((dialog) => {
+    offered = dialog.buttons;
+    return dialog.buttons.includes("Clear") ? "Clear" : null;
+  });
+  await app.press("text:Proxy");
+  await app.waitUntil(() => prefsSet(app).length > 0);
+  expect(offered).toEqual(["Change…", "Clear", "Cancel"]);
+  expect(prefsSet(app).map((set) => [set.name, set.value])).toEqual([["proxy", ""]]);
+  expect(app.count("id:asked")).toBe(0);
+});

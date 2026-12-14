@@ -3794,6 +3794,8 @@ mod tests {
         }]));
         view.state.accounts[0].own_name = Some(words());
         view.state.accounts[0].label = words();
+        // What the server, or the SDK, said went wrong.
+        view.state.accounts[0].sync = SyncStatus::Error(words());
         view.act(Action::Open { room: "!a".into() });
         let poll = Poll {
             question: words(),

@@ -197,7 +197,7 @@ fn launch() -> Result<(), String> {
     let link = app.join(ENGINE);
     if !links_to(&me, &link) {
         let _ = std::fs::remove_file(&link);
-        link_to(&me, &link)
+        or_made_meanwhile(link_to(&me, &link), &me, &link)
             .map_err(|error| format!("could not link {}: {error}", link.display()))?;
     }
     let path = std::env::join_paths(
@@ -237,41 +237,108 @@ const COMPLETE: &str = ".complete";
 /// start takes.
 const LEFT_BEHIND: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
+/// Whether the copy in `dir` is whole: its marker is there, and the
+/// program it is run by (a cache cleaner or a virus scanner may have
+/// taken that and left the marker).
+fn whole(dir: &Path) -> bool {
+    dir.join(COMPLETE).exists() && dir.join("mothrix").join(RUNNER).is_file()
+}
+
+/// Whether `error` says that files cannot be locked here at all (NFS
+/// without its lock service, some network shares), not that another
+/// program holds the lock.
+fn no_locks(error: &std::io::Error) -> bool {
+    // ENOLCK, which has no kind of its own; on Windows
+    // ERROR_INVALID_FUNCTION, what a share without locks answers.
+    const NO_LOCKS: i32 = if cfg!(windows) {
+        1
+    } else if cfg!(any(target_os = "linux", target_os = "android")) {
+        37
+    } else {
+        77
+    };
+    error.kind() == std::io::ErrorKind::Unsupported || error.raw_os_error() == Some(NO_LOCKS)
+}
+
+/// Whether what `data` is of was last changed longer ago than
+/// [`LEFT_BEHIND`]; not where that cannot be known.
+fn left_behind(data: std::io::Result<std::fs::Metadata>) -> bool {
+    data.and_then(|data| data.modified())
+        .ok()
+        .and_then(|changed| changed.elapsed().ok())
+        .is_some_and(|since| since > LEFT_BEHIND)
+}
+
 /// The whole copy in `dir`, marked as used by this program until the
 /// file is dropped; none where there is no whole copy.
 fn used(dir: &Path) -> Option<std::fs::File> {
-    let marker = dir.join(COMPLETE);
-    let file = std::fs::File::open(&marker).ok()?;
     // Shared with every other start of this build. It waits only for a
     // start of another build that is just looking whether to take the
     // copy away ([`forget_other_builds`]), and then it is gone.
-    file.lock_shared().ok()?;
-    marker.exists().then_some(file)
+    used_by(dir, std::fs::File::lock_shared)
+}
+
+/// [`used`], with the marker locked by `lock`. Where files cannot be
+/// locked ([`no_locks`]) the copy is used all the same, held by nothing:
+/// its marker is given this moment as its time instead, and a start of
+/// another build leaves such a copy alone for a day after that.
+fn used_by(
+    dir: &Path,
+    lock: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> Option<std::fs::File> {
+    let marker = dir.join(COMPLETE);
+    let file = std::fs::File::open(&marker).ok()?;
+    match lock(&file) {
+        Ok(()) => {}
+        Err(error) if no_locks(&error) => {
+            if let Ok(marker) = std::fs::OpenOptions::new().write(true).open(&marker) {
+                let _ = marker.set_modified(std::time::SystemTime::now());
+            }
+        }
+        Err(_) => return None,
+    }
+    whole(dir).then_some(file)
 }
 
 /// A whole copy of `packed` in `dir`, unpacked where there is none, and
-/// held as in use ([`used`]). A folder without the marker (a start that
-/// was stopped, a disk that was full, a copy someone took files out of
-/// and the marker with them) is removed and unpacked again.
+/// held as in use ([`used`]). A folder that is not whole ([`whole`]: a
+/// start that was stopped, a disk that was full, a copy someone took
+/// files out of, the marker with them or the runner alone) is removed
+/// and unpacked again.
 fn ready(dir: &Path, packed: &[u8]) -> std::io::Result<std::fs::File> {
     if let Some(held) = used(dir) {
         return Ok(held);
     }
-    if dir.exists() {
-        // Set aside under a name of this start's own before it goes:
-        // another start of this build may have put its whole copy here
-        // since the look above, and that one is put back.
-        let aside = dir.with_file_name(format!(
-            ".{}-{}-aside",
-            dir.file_name().unwrap_or_default().to_string_lossy(),
-            std::process::id()
+    // A copy that is not whole (its runner gone) and yet held: a GUI of
+    // this build runs from it, and taking the folder away would take
+    // its engine and screens from under it. That one is closed first.
+    if let Ok(marker) = std::fs::File::open(dir.join(COMPLETE))
+        && matches!(marker.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    {
+        return Err(std::io::Error::other(
+            "its unpacked copy is damaged while another mothrix runs from it: close that one, then start again",
         ));
-        std::fs::rename(dir, &aside)?;
-        if aside.join(COMPLETE).exists() && std::fs::rename(&aside, dir).is_ok() {
-            return used(dir)
-                .ok_or_else(|| std::io::Error::other("the unpacked copy is not whole"));
+    }
+    // Set aside under a name of this start's own before it goes:
+    // another start of this build may have put its whole copy here
+    // since the look above, and that one is put back.
+    let aside = dir.with_file_name(format!(
+        ".{}-{}-aside",
+        dir.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    match std::fs::rename(dir, &aside) {
+        Ok(()) => {
+            if whole(&aside) && std::fs::rename(&aside, dir).is_ok() {
+                return used(dir)
+                    .ok_or_else(|| std::io::Error::other("the unpacked copy is not whole"));
+            }
+            std::fs::remove_dir_all(&aside)?;
         }
-        std::fs::remove_dir_all(&aside)?;
+        // Nothing there: never unpacked, or another start of this
+        // build just set it aside itself. Unpacked now either way.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
     unpack(dir, packed)?;
     used(dir).ok_or_else(|| std::io::Error::other("the unpacked copy is not whole"))
@@ -284,6 +351,17 @@ fn ready(dir: &Path, packed: &[u8]) -> std::io::Result<std::fs::File> {
 /// were markers, of which nothing says whether it runs. What a start
 /// left half done goes after a day.
 fn forget_other_builds(dir: &Path) {
+    forget_other_builds_by(dir, std::fs::File::try_lock);
+}
+
+/// [`forget_other_builds`], with a marker locked by `try_lock`. Where
+/// files cannot be locked ([`no_locks`]) nothing says whether a whole
+/// copy runs: it goes a day after it was last started ([`used_by`]
+/// gives its marker that time).
+fn forget_other_builds_by(
+    dir: &Path,
+    try_lock: impl Fn(&std::fs::File) -> Result<(), std::fs::TryLockError>,
+) {
     let Some(parent) = dir.parent() else { return };
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
@@ -298,21 +376,21 @@ fn forget_other_builds(dir: &Path) {
         // A half-unpacked copy of another start (".hash-pid"), or one
         // being taken away: that start may be at it now.
         if name.starts_with('.') {
-            let old = entry
-                .metadata()
-                .and_then(|data| data.modified())
-                .ok()
-                .and_then(|changed| changed.elapsed().ok())
-                .is_some_and(|since| since > LEFT_BEHIND);
-            if old {
+            if left_behind(entry.metadata()) {
                 let _ = std::fs::remove_dir_all(&path);
             }
             continue;
         }
         let marker = path.join(COMPLETE);
         if let Ok(file) = std::fs::File::open(&marker) {
-            if file.try_lock().is_err() {
-                continue;
+            match try_lock(&file) {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::Error(error)) if no_locks(&error) => {
+                    if !left_behind(file.metadata()) {
+                        continue;
+                    }
+                }
+                Err(_) => continue,
             }
             // Not whole from here on: a start of that build which comes
             // now unpacks it again, and takes no part of what goes.
@@ -351,19 +429,22 @@ fn unpack(dir: &Path, packed: &[u8]) -> std::io::Result<()> {
     partial.push(format!("-{}", std::process::id()));
     let partial = parent.join(partial);
     let _ = std::fs::remove_dir_all(&partial);
-    tar::Archive::new(flate2::read::GzDecoder::new(packed)).unpack(&partial)?;
-    std::fs::write(partial.join(COMPLETE), b"")?;
+    let unpacked = tar::Archive::new(flate2::read::GzDecoder::new(packed))
+        .unpack(&partial)
+        .and_then(|()| std::fs::write(partial.join(COMPLETE), b""));
+    if let Err(error) = unpacked {
+        // What was written until then (the disk was full) goes: every
+        // start would leave another such folder.
+        let _ = std::fs::remove_dir_all(&partial);
+        return Err(error);
+    }
     match std::fs::rename(&partial, dir) {
         Ok(()) => Ok(()),
         Err(error) => {
             let _ = std::fs::remove_dir_all(&partial);
             // Another start unpacked it meanwhile, whole; a folder that
             // is only there is not that.
-            if dir.join(COMPLETE).exists() {
-                Ok(())
-            } else {
-                Err(error)
-            }
+            if whole(dir) { Ok(()) } else { Err(error) }
         }
     }
 }
@@ -518,6 +599,18 @@ fn niri_focus_gui() {
     mothrix_ffi::log_warning(&format!("niri: the GUI (pid {gui}) is window {window:?}"));
 }
 
+/// What making the engine's link came to ([`link_to`]): done too where
+/// it was there already and is the right one, which another start of
+/// this build made since this one looked.
+fn or_made_meanwhile(made: std::io::Result<()>, me: &Path, link: &Path) -> std::io::Result<()> {
+    match made {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && links_to(me, link) => {
+            Ok(())
+        }
+        made => made,
+    }
+}
+
 #[cfg(unix)]
 fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
@@ -640,6 +733,53 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_that_lost_its_runner_is_unpacked_again() {
+        let parent = copies("runner");
+        let dir = parent.join("abc");
+        drop(ready(&dir, &package()).unwrap());
+        // A cache cleaner, or a virus scanner, took the program and
+        // left the marker.
+        let runner = dir.join("mothrix").join(RUNNER);
+        std::fs::remove_file(&runner).unwrap();
+        assert!(used(&dir).is_none());
+        let _held = ready(&dir, &package()).unwrap();
+        assert!(runner.exists());
+        assert!(dir.join(COMPLETE).exists());
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn a_copy_that_lost_its_runner_stays_while_a_gui_runs_from_it() {
+        let parent = copies("runner-held");
+        let dir = parent.join("abc");
+        let held = ready(&dir, &package()).unwrap();
+        std::fs::remove_file(dir.join("mothrix").join(RUNNER)).unwrap();
+        // The GUI that runs from it still has its engine and screens
+        // there: a second start says so and takes nothing.
+        assert!(ready(&dir, &package()).is_err());
+        assert!(dir.join(COMPLETE).exists());
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
+        drop(held);
+        drop(ready(&dir, &package()).unwrap());
+        assert!(dir.join("mothrix").join(RUNNER).exists());
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn a_copy_that_could_not_be_unpacked_leaves_nothing_behind() {
+        let parent = copies("failed");
+        let dir = parent.join("abc");
+        // A package that ends early, as a full disk ends the unpacking:
+        // some of it is written, then the error.
+        let package = package();
+        assert!(ready(&dir, &package[..package.len() / 2]).is_err());
+        assert!(ready(&dir, b"no package").is_err());
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 0);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
     fn a_folder_that_is_only_there_is_not_taken_for_an_unpacked_copy() {
         let parent = copies("there");
         let dir = parent.join("abc");
@@ -647,8 +787,11 @@ mod tests {
         std::fs::create_dir_all(dir.join("mothrix")).unwrap();
         std::fs::write(dir.join("mothrix").join("half"), b"").unwrap();
         assert!(unpack(&dir, &package()).is_err());
-        // One another start made whole meanwhile is.
+        // Nor is one with the marker alone.
         std::fs::write(dir.join(COMPLETE), b"").unwrap();
+        assert!(unpack(&dir, &package()).is_err());
+        // One another start made whole meanwhile is.
+        std::fs::write(dir.join("mothrix").join(RUNNER), b"runner").unwrap();
         assert!(unpack(&dir, &package()).is_ok());
         // Either way nothing half done stays.
         assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
@@ -689,6 +832,101 @@ mod tests {
         drop(in_use);
         forget_other_builds(&mine);
         assert_eq!(names(&parent), [".new-1", "mine"]);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    /// What locking answers on a file system without locks.
+    fn unsupported() -> std::io::Error {
+        std::io::ErrorKind::Unsupported.into()
+    }
+
+    /// The marker of the copy in `dir` made as old as `age`.
+    fn aged(dir: &Path, age: std::time::Duration) {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join(COMPLETE))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
+    }
+
+    #[test]
+    fn where_files_cannot_be_locked_a_whole_copy_is_used_all_the_same() {
+        let parent = copies("nolock");
+        let dir = parent.join("abc");
+        drop(ready(&dir, &package()).unwrap());
+        aged(&dir, LEFT_BEHIND * 2);
+        assert!(used_by(&dir, |_| Err(unsupported())).is_some());
+        // Used from now, as its marker's time says.
+        assert!(!left_behind(std::fs::metadata(dir.join(COMPLETE))));
+        // ENOLCK, as NFS says it, is the same.
+        let enolck = if cfg!(any(target_os = "linux", target_os = "android")) {
+            37
+        } else {
+            77
+        };
+        if cfg!(unix) {
+            assert!(used_by(&dir, |_| Err(std::io::Error::from_raw_os_error(enolck))).is_some());
+        }
+        // Any other failure is none of that, and neither is a copy
+        // without its marker, locks or not.
+        assert!(used_by(&dir, |_| Err(std::io::ErrorKind::PermissionDenied.into())).is_none());
+        std::fs::remove_file(dir.join(COMPLETE)).unwrap();
+        assert!(used_by(&dir, |_| Err(unsupported())).is_none());
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn where_files_cannot_be_locked_another_builds_copy_goes_only_a_day_after_its_last_start() {
+        let parent = copies("nolock-others");
+        let package = package();
+        let (mine, fresh, old) = (
+            parent.join("mine"),
+            parent.join("fresh"),
+            parent.join("old"),
+        );
+        for dir in [&mine, &fresh, &old] {
+            drop(ready(dir, &package).unwrap());
+        }
+        // One not started for two days; one that was, just now, though
+        // it was unpacked long before.
+        aged(&old, LEFT_BEHIND * 2);
+        aged(&fresh, LEFT_BEHIND * 2);
+        assert!(used_by(&fresh, |_| Err(unsupported())).is_some());
+        let names = |parent: &Path| {
+            let mut names: Vec<String> = std::fs::read_dir(parent)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let no_locks = |_: &std::fs::File| Err(std::fs::TryLockError::Error(unsupported()));
+        forget_other_builds_by(&mine, no_locks);
+        assert_eq!(names(&parent), ["fresh", "mine"]);
+        assert!(fresh.join(COMPLETE).exists());
+        // A lock another holds is as ever: the copy stays, however old.
+        aged(&fresh, LEFT_BEHIND * 2);
+        forget_other_builds_by(&mine, |_| Err(std::fs::TryLockError::WouldBlock));
+        assert_eq!(names(&parent), ["fresh", "mine"]);
+        forget_other_builds_by(&mine, no_locks);
+        assert_eq!(names(&parent), ["mine"]);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_engines_link_another_start_made_meanwhile_is_taken() {
+        let parent = copies("link");
+        let (me, other, link) = (parent.join("me"), parent.join("other"), parent.join(ENGINE));
+        // Another start of this build made it since this one looked.
+        link_to(&me, &link).unwrap();
+        assert!(or_made_meanwhile(link_to(&me, &link), &me, &link).is_ok());
+        // One that is there and another's is not that.
+        std::fs::remove_file(&link).unwrap();
+        link_to(&other, &link).unwrap();
+        let made = or_made_meanwhile(link_to(&me, &link), &me, &link);
+        assert_eq!(made.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         std::fs::remove_dir_all(&parent).unwrap();
     }
 

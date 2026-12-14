@@ -24,6 +24,7 @@ use std::ops::Deref;
 
 use mothrix_core::{
     accounts::Account,
+    matrix::SyncStatus,
     member::Question,
     message,
     model::{
@@ -174,8 +175,9 @@ words!(Poll {
     question, answers;
     max_selections, is_ended, results_visible, voter_count, format,
 });
-// The label is the user's or the profile; the own name the server's.
-words!(Account { label, own_name; profile, user_id, sync, verified, iserv });
+// The label is the user's or the profile; the own name the server's,
+// and so is what went wrong with the sync.
+words!(Account { label, own_name, sync; profile, user_id, verified, iserv });
 // The target is a room key or a fold key, which the screens hand back.
 words!(Line { row, label; indent, unread, mentions, folded, foldable, own, target });
 words!(Question { title, detail, yes; });
@@ -249,6 +251,16 @@ impl Words for ItemKind {
             | Self::Undecryptable
             | Self::DateDivider
             | Self::ReadMarker => self,
+        }
+    }
+}
+
+impl Words for SyncStatus {
+    fn cleaned(self) -> Self {
+        match self {
+            // What the server, or the SDK, said.
+            Self::Error(why) => Self::Error(why.cleaned()),
+            Self::Connecting | Self::Online | Self::Offline => self,
         }
     }
 }

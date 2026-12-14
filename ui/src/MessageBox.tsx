@@ -317,12 +317,21 @@ export function MessageBox(props: { model: Composer; onPage: (page: Subpage) => 
   effect(() => {
     if (lifecycle() !== "active") untracked(() => model.leave());
   });
-  cleanup(() => model.dispose());
+  // Gone (another conversation is shown): what is answered after that
+  // has no box to show it.
+  let gone = false;
+  cleanup(() => {
+    gone = true;
+    model.dispose();
+  });
   const recording = signal(false);
   const send = () => {
     if (model.send()) props.sent();
   };
   const attach = async () => {
+    // The sheet takes its time: what is picked after it is for the
+    // conversation of this box, whatever is shown by then.
+    const where = model.place;
     const answer = await AlertDialog.show({
       presentation: "actionSheet",
       // A camera and voice messages where the platform has them (not
@@ -337,15 +346,18 @@ export function MessageBox(props: { model: Composer; onPage: (page: Subpage) => 
         { id: "cancel", label: "Cancel", role: "cancel" as const },
       ],
     });
-    if (answer.action === "photo") pickToSend("photo");
-    if (answer.action === "camera") platform().camera?.();
-    if (answer.action === "file") pickToSend("file");
+    if (answer.action === "photo") pickToSend("photo", where);
+    if (answer.action === "camera") platform().camera?.(where);
+    if (answer.action === "file") pickToSend("file", where);
     if (answer.action === "poll") props.onPage({ name: "poll" });
     if (answer.action === "emoji") model.askEmoji();
     if (answer.action === "voice") {
       // The platform answers once the microphone records (or says why not).
       const started = (await platform().voiceStart?.()) ?? false;
-      if (started) recording.set(true);
+      // Asking for the microphone takes its time too: a box that went
+      // meanwhile shows no recording, so nobody could end it.
+      if (started && gone) platform().voiceEnd?.(false);
+      else if (started) recording.set(true);
     }
   };
   return (

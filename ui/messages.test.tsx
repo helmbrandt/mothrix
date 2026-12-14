@@ -356,3 +356,63 @@ test("a voice message being recorded is thrown away when its box goes, and only 
   await app.waitUntil(() => ended().length > 0);
   expect(ended().map((call) => call.name)).toEqual(["voiceCancel"]);
 });
+
+/** Waits in real time for what the test reads itself: while an answer
+ * the app waits for is still out (a sheet's, the host's), its steps do
+ * not end, so they are begun and not awaited. */
+async function until(held: () => boolean) {
+  for (let tries = 0; tries < 1500 && !held(); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(held()).toBe(true);
+}
+
+const otherRoom = JSON.stringify({ type: "opened", room: "work/!b", thread: null, pinned: false, draft: "" });
+
+test("a voice message whose start is answered after its box went is thrown away", async () => {
+  // The microphone's permission is asked first: the answer takes its time.
+  let answer: (started: boolean) => void = () => {};
+  const voiceStart = () => new Promise<boolean>((resolve) => (answer = resolve));
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null, voiceStart, voiceSend: null, voiceCancel: null } } });
+  await app.host.send("event", JSON.stringify(snapshot));
+  await app.waitFor("text:Yes!");
+  const ended = () => app.host.calls().filter((call) => call.name === "voiceCancel" || call.name === "voiceSend");
+  app.onDialog((dialog) => (dialog.buttons.includes("Voice message") ? "Voice message" : null));
+  const pressed = app.press("text:+");
+  await until(() => app.host.calls().some((call) => call.name === "voiceStart"));
+  // Another room opened meanwhile: the box that asked is gone.
+  const opened = app.host.send("event", otherRoom);
+  await until(() => !app.shows("text:Yes!"));
+  expect(ended()).toEqual([]);
+  answer(true);
+  await Promise.all([pressed, opened]);
+  // No box shows a recording that nobody could end: it is ended.
+  await app.waitUntil(() => ended().length > 0);
+  expect(ended().map((call) => call.name)).toEqual(["voiceCancel"]);
+  expect(app.shows("text:Send")).toBe(false);
+});
+
+for (const [action, name] of [
+  ["file", "pickFile"],
+  ["photo", "pickPhoto"],
+  ["camera", "camera"],
+]) {
+  test(`what "${action}" of the + sheet picks after another room opened is for the room it was asked in`, async () => {
+    // The sheet stays open until the test answers it.
+    let answer: (answer: { action: string }) => void = () => {};
+    const show = () => new Promise<{ action: string }>((resolve) => (answer = resolve));
+    const app = await open("App.tsx", {
+      host: { handlers: { ready: null, act: null, pickFile: null, pickPhoto: null, camera: null } },
+      modules: { "nsh/base": { "AlertDialog.show": show } },
+    });
+    await app.host.send("event", JSON.stringify(snapshot));
+    await app.waitFor("text:Yes!");
+    const pressed = app.press("text:+");
+    const opened = app.host.send("event", otherRoom);
+    await until(() => !app.shows("text:Yes!"));
+    answer({ action });
+    await Promise.all([pressed, opened]);
+    await app.waitUntil(() => app.host.calls().length > 0);
+    const picks = app.host.calls();
+    // Rust refuses it there: what is picked does not go into the room shown now.
+    expect(picks.map((call) => [call.name, call.data])).toEqual([[name, { room: "!a", thread: null }]]);
+  });
+}

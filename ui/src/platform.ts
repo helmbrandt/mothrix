@@ -7,6 +7,7 @@
 // (`desktop/engine.ts`). `bridge.ts` uses the one set before `start`.
 
 import { host } from "nsh";
+import type { Place } from "./bridge";
 import type { About } from "./protocol";
 
 /** How actions reach Rust, its events come back, and what the platform does. */
@@ -23,8 +24,10 @@ export interface Transport {
   notify?(room: string, title: string, body: string): void;
   /** Bring the window to the front (a notification of the engine's was clicked). */
   raise?(): void;
-  /** A file or picture to send into the open room. */
-  pickToSend(what: "photo" | "file"): void;
+  /** A file or picture to send into `where`: the conversation it was
+   * asked in, which may be shown no more once one is picked (Rust
+   * refuses it then). */
+  pickToSend(what: "photo" | "file", where: Place): void;
   /** A new picture for a room, or for the account. */
   pickAvatar(target: { room: string } | { account: number }): void;
   /** The file the user asked to open is on disk (the desktop's engine
@@ -32,8 +35,8 @@ export interface Transport {
   showFile(path: string): void;
   /** A file saved and not opened (a kind the platform does not show). */
   keptFile(path: string): void;
-  /** Take a photo to send (the iPhone's camera). */
-  camera?(): void;
+  /** Take a photo to send into `where` (the iPhone's camera). */
+  camera?(where: Place): void;
   /** Record a voice message: true once the microphone records. */
   voiceStart?(): Promise<boolean>;
   /** The recording ends, sent or not. */
@@ -58,13 +61,15 @@ export const swiftHost: Transport = {
     // The host answers with a fresh snapshot.
     host.post("ready");
   },
-  pickToSend: (what) => call(what === "photo" ? "pickPhoto" : "pickFile"),
+  // The host is told the conversation ({room, thread}): its own may be
+  // another by the time the sheet before the picker was answered.
+  pickToSend: (what, where) => call(what === "photo" ? "pickPhoto" : "pickFile", where),
   pickAvatar: (target) => call("pickAvatar", target),
   // Quick Look.
   showFile: (path) => call("openFile", path),
   // The share sheet.
   keptFile: (path) => call("share", path),
-  camera: () => call("camera"),
+  camera: (where) => call("camera", where),
   voiceStart: () => host.call<boolean>("voiceStart").catch(() => false),
   voiceEnd: (send) => call(send ? "voiceSend" : "voiceCancel"),
   // A JSON string: {"version", "source"}.

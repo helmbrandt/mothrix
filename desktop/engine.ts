@@ -72,8 +72,9 @@ export const engineTransport: Transport = {
   },
   raise: () => raise?.(),
   // The engine opens the system's file dialog and sends what was picked
-  // into the conversation this was asked in (`in_room`, `in_thread`).
-  pickToSend: (what) => act("pick", { what }),
+  // into the conversation this was asked in (`in_room`, `in_thread`:
+  // `where`, not the one shown by now).
+  pickToSend: (what, where) => act("pick", { what }, where),
   pickAvatar: (target) => act("pick", { what: "avatar", ...target }),
   // The engine opened it already.
   showFile: () => {},
