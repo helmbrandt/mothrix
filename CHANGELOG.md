@@ -3,6 +3,32 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.19.3
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+A second full review of the source; these are its fixes.
+
+### Fixed
+
+- In the settings of the desktop GUI and the iPhone app, OK on the empty field of the LanguageTool key or of a proxy with a password wiped it. A press on such a row now offers "Change…" and "Clear"; OK on the empty field keeps what is stored.
+- While the iPhone app was in the background, a picture's download could still start. It now waits until the app is back.
+- In the terminal, "+ poll" and "+ file" replaced what was written in the message box, and a message being edited. They now only work on an empty box.
+- Pasting a picture or dropping a file while editing a message in the terminal no longer sends it into the room.
+- Deleting an own section in the terminal asks first.
+- A room's settings, or a forward dialog, in a terminal too low to show them no longer act on what you cannot see.
+- The search could show a message of an encrypted room that had come unencrypted, or the server's version of an edit, as if it were the room's own. It now finds only what was decrypted here.
+- A file or a voice message started in one conversation of the app or the GUI no longer goes into another one opened meanwhile.
+- A forwarded copy names its writer as the room showed them, with their Matrix id where the name alone could be mistaken.
+- kitty kept every wide picture's bytes for the whole run; it now keeps at most 32 MiB of them.
+- The desktop GUI's start no longer takes away an unpacked copy another running GUI uses, on file systems without locks either, and cleans up after an unpacking that failed.
+- On the iPhone, the screens can only send files the app itself made ready, and only open or share files it fetched.
+
+### Changed
+
+- Someone without a display name is shown by their whole Matrix id (`@amy:example.org`), no longer by its first part, which anyone on another server can have too.
+- A display name that contains what looks like someone else's Matrix id is shown with the real id behind it.
+
 ## 0.19.2
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
