@@ -128,6 +128,9 @@ test("the unread view grows from the bottom only where the preference says so", 
   const y = (selector: string) => bottom.layout(selector)?.y ?? NaN;
   expect(y("text:PEOPLE") < y("text:!a")).toBe(true);
   expect(y("text:!a") > y("text:work/!b")).toBe(true);
+  // And above the bar, not behind it.
+  const row = bottom.layout("text:!a")!;
+  expect(row.y + row.height <= y("label:Settings")).toBe(true);
 });
 
 test("the bar has no New where every account is in IServ mode", async () => {

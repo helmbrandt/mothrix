@@ -492,6 +492,9 @@ function BarButton(props: { icon: string; label: () => string; on?: () => boolea
   );
 }
 
+/** The bar's height (its class says the same). */
+const BAR_HEIGHT = 62;
+
 /** What is done from the room list, in reach of the thumb. */
 function BottomBar(props: { onSettings: () => void; onSearch: () => void }) {
   const insets = safeAreaInsets();
@@ -560,6 +563,7 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
   const unreadOnly = () => settings()?.unread_only ?? false;
   // The unread view from the bottom up (the preference, the iPhone's):
   // its first chat just above the bar, where the thumb is.
+  const insets = safeAreaInsets();
   const bottomUp = () => !onDesktop() && unreadOnly() && settings()?.prefs.unread_from_bottom === true;
   const row = (line: () => Line) => () => {
     const l = line();
@@ -608,19 +612,22 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
       {/* Two lists: which end a list grows from is fixed when it is made. */}
       {() =>
         bottomUp() ? (
-          <List
-            testID="rooms-from-bottom"
-            inverted
-            each={fromBottom(shown())}
-            class="flex-1"
-            contentStyle={{ paddingBottom: 110 }}
-            estimatedItemSize={64}
-            header={accountLine}
-            keyExtractor={rowKey}
-            empty={empty()}
-          >
-            {row}
-          </List>
+          // The list ends above the bar: an inverted list's padding is
+          // not at the end the bar covers, so its lowest chat was behind it.
+          <View class="flex-1" style={{ paddingBottom: Math.max(insets().bottom, 12) + 4 + BAR_HEIGHT + 6 }}>
+            <List
+              testID="rooms-from-bottom"
+              inverted
+              each={fromBottom(shown())}
+              class="flex-1"
+              estimatedItemSize={64}
+              header={accountLine}
+              keyExtractor={rowKey}
+              empty={empty()}
+            >
+              {row}
+            </List>
+          </View>
         ) : (
           <List
             each={shown()}
