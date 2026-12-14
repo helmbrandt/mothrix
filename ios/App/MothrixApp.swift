@@ -5,6 +5,7 @@
 
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 import UserNotifications
 
 @main
@@ -75,7 +76,16 @@ struct Root: View {
                 // The screens made with nsh (ui/), signing in included;
                 // attachments open over them.
                 NshScreen().ignoresSafeArea()
-                    .background(QuickLook(file: $store.mediaFile))
+                    .quickLookPreview(Binding(
+                        get: { ShownPicture(store.mediaFile) == nil ? store.mediaFile : nil },
+                        set: { store.mediaFile = $0 }
+                    ))
+                    .fullScreenCover(item: Binding(
+                        get: { ShownPicture(store.mediaFile) },
+                        set: { if $0 == nil { store.mediaFile = nil } }
+                    )) { picture in
+                        PictureViewer(file: picture.file) { store.mediaFile = nil }
+                    }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -86,73 +96,110 @@ struct Root: View {
 }
 
 /// Push: permission, the token, and taps on notifications.
-/// Quick Look over the screens, presented by UIKit: a picture pulled
-/// down closes it, as in the system's apps (SwiftUI's
-/// `quickLookPreview` showed it without that). Shown while `file` is
-/// set; closing it by hand sets it to nil.
-struct QuickLook: UIViewControllerRepresentable {
-    @Binding var file: URL?
+/// A picture the screens asked for, over them: pulled down (or with ✕)
+/// it closes, pinched or tapped twice it is larger, and it can be
+/// shared. Quick Look, which showed pictures before, moves a picture
+/// that is pulled down and stays (seen in the simulator, iOS 27.2);
+/// every other kind of file is still its.
+struct PictureViewer: View {
+    let file: URL
+    let close: () -> Void
+    @State private var image: UIImage?
+    /// While it is pulled down, at its usual size.
+    @State private var pulled: CGFloat = 0
+    @State private var scale: CGFloat = 1
+    @State private var pinching: CGFloat = 1
+    /// Where a larger picture was moved to, and is being moved.
+    @State private var moved: CGSize = .zero
+    @State private var moving: CGSize = .zero
 
-    func makeCoordinator() -> Shown { Shown(file: $file) }
+    /// Pulled down this far (points), or let go on its way there, it closes.
+    private static let closes: CGFloat = 110
 
-    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
-
-    func updateUIViewController(_ host: UIViewController, context: Context) {
-        let shown = context.coordinator
-        guard let file else {
-            // Taken away from outside: closed.
-            if let preview = shown.preview {
-                shown.preview = nil
-                shown.url = nil
-                preview.dismiss(animated: true)
+    var body: some View {
+        ZStack {
+            Color.black.opacity(1 - min(pulled / 500, 0.6)).ignoresSafeArea()
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale * pinching)
+                    .offset(x: moved.width + moving.width, y: moved.height + moving.height + pulled)
+                    .accessibilityIdentifier("picture")
             }
-            return
         }
-        if shown.url == file { return }
-        shown.url = file
-        if let preview = shown.preview {
-            // Another file while one is shown: in its place.
-            preview.reloadData()
-            return
-        }
-        // After this update: the host is in its window then.
-        DispatchQueue.main.async {
-            guard shown.preview == nil, shown.url != nil else { return }
-            var top = host.view.window?.rootViewController
-            while let presented = top?.presentedViewController { top = presented }
-            guard let top else {
-                // Nothing to show it over: not left set, so that the next
-                // file opens.
-                shown.url = nil
-                shown.file.wrappedValue = nil
-                return
+        .contentShape(Rectangle())
+        .gesture(drag)
+        .simultaneousGesture(pinch)
+        .onTapGesture(count: 2) {
+            withAnimation(.spring(duration: 0.25)) {
+                scale = scale > 1 ? 1 : 2.5
+                moved = .zero
             }
-            let preview = QLPreviewController()
-            preview.dataSource = shown
-            preview.delegate = shown
-            shown.preview = preview
-            top.present(preview, animated: true)
         }
+        .overlay(alignment: .top) {
+            HStack {
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.body.weight(.semibold)).padding(12)
+                }
+                .accessibilityLabel("Close")
+                Spacer()
+                ShareLink(item: file) {
+                    Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).padding(12)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .opacity(pulled > 0 ? 0 : 1)
+        }
+        .presentationBackground(.clear)
+        .task { image = UIImage(contentsOfFile: file.path) }
     }
 
-    final class Shown: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
-        let file: Binding<URL?>
-        var url: URL?
-        weak var preview: QLPreviewController?
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if scale > 1 {
+                    moving = value.translation
+                } else {
+                    pulled = max(0, value.translation.height)
+                }
+            }
+            .onEnded { value in
+                if scale > 1 {
+                    moved.width += value.translation.width
+                    moved.height += value.translation.height
+                    moving = .zero
+                } else if value.translation.height > Self.closes
+                    || value.predictedEndTranslation.height > Self.closes * 3 {
+                    close()
+                } else {
+                    withAnimation(.spring(duration: 0.25)) { pulled = 0 }
+                }
+            }
+    }
 
-        init(file: Binding<URL?>) { self.file = file }
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { pinching = $0.magnification }
+            .onEnded { value in
+                scale = min(max(scale * value.magnification, 1), 6)
+                pinching = 1
+                if scale == 1 { withAnimation(.spring(duration: 0.25)) { moved = .zero } }
+            }
+    }
+}
 
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { url == nil ? 0 : 1 }
+/// A picture to show in `PictureViewer`: a still image this device can
+/// draw. An animated one (a GIF) and every other file are Quick Look's.
+struct ShownPicture: Identifiable {
+    let file: URL
+    var id: URL { file }
 
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-            (url ?? URL(fileURLWithPath: "/dev/null")) as NSURL
-        }
-
-        func previewControllerDidDismiss(_ controller: QLPreviewController) {
-            preview = nil
-            url = nil
-            file.wrappedValue = nil
-        }
+    init?(_ file: URL?) {
+        guard let file, let kind = UTType(filenameExtension: file.pathExtension),
+              kind.conforms(to: .image), !kind.conforms(to: .gif) else { return nil }
+        self.file = file
     }
 }
 

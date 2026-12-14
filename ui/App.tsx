@@ -4,7 +4,7 @@
 // room info, search and settings on a native navigation stack. Rust
 // decides what is open; these only show and ask.
 
-import { mount, Text, View } from "nsh";
+import { computed, mount, Text, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import moth from "./assets/moth.png";
 import { accounts, start, started } from "./src/bridge";
@@ -28,6 +28,11 @@ function App() {
   followOpened(nav, root);
   showRecoveryKey(nav, () => nav.push({ name: "settings" }));
 
+  // Only whether there is an account: the accounts are told anew with
+  // every change of one (its sync's state, so each time the app comes
+  // back), and read as they are here, every page was made again then,
+  // the conversation shown with them.
+  const signedOut = computed(() => accounts().length === 0);
   return (
     <View class="flex-1 bg-background">
       {() =>
@@ -36,7 +41,7 @@ function App() {
             <Text class="text-3xl font-semibold text-primary">mothrix</Text>
             <Text class="text-muted-foreground">starting…</Text>
           </View>
-        ) : accounts().length === 0 ? (
+        ) : signedOut() ? (
           <Welcome />
         ) : (
           <NavStack

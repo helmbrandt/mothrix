@@ -5,7 +5,7 @@
 // accounts run in mothrix-engine (crates/mothrix-gui), the transport of
 // `engine.ts`.
 
-import { effect, mount, Text, untracked, View } from "nsh";
+import { computed, effect, mount, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
 import moth from "./assets/moth.png";
@@ -91,6 +91,11 @@ function Desktop() {
     next_room: () => act("open_neighbour", { down: true }),
   });
 
+  // Only whether there is an account: the accounts are told anew with
+  // every change of one (its sync's state, so each time the app comes
+  // back), and read as they are here, every page was made again then,
+  // the conversation shown with them.
+  const signedOut = computed(() => accounts().length === 0);
   return (
     <View class="flex-1 bg-background">
       {() =>
@@ -99,7 +104,7 @@ function Desktop() {
             <Text class="text-3xl font-semibold text-primary">mothrix</Text>
             <Text class="text-muted-foreground">starting…</Text>
           </View>
-        ) : accounts().length === 0 ? (
+        ) : signedOut() ? (
           <Welcome />
         ) : (
           <View class="flex-1 flex-row">
