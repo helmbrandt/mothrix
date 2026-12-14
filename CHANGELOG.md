@@ -3,6 +3,18 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.22.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Added
+
+- What is typed finds a word or a name whatever marks its letters have: "noel" finds Noël, "muller" and "mueller" find Müller, "strasse" finds Straße. In the message search, where a room is found by its name, in the rooms to forward to and for @-mentions. (A server's own search, for unencrypted history this device has not loaded, matches as the server does.)
+
+### Fixed
+
+- On the iPhone, the button to the next unread chat covered the newest messages. It is in a line of its own over the message box now.
+
 ## 0.21.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
