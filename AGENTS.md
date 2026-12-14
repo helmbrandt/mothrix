@@ -447,6 +447,18 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   another device or by a kick has no update of its own (it only goes
   from the list, which also happens while lists are incomplete): its
   drafts stay.
+- **A shell's root reads only what it must.** What the function at the
+  top of `App.tsx` reads, it is run again for, and with it every page
+  is made anew (the conversation shown: unmounted and mounted, its
+  scroll place and what was typed in pages above gone). It read
+  `accounts()`, which is told again with every change of an account's
+  sync state. Read a `computed` there (`signedOut`), never a list.
+- **iOS screens are tried in the simulator** (`dev/sim.sh`, then
+  `dev/nsh-sync.sh start` for the screens live; `console.log` lands in
+  `~/nsh-dev.log` on the Mac; `xcrun simctl io … recordVideo` and
+  `ffmpeg … tile` show what a moment looked like). The Mac's copy
+  (`~/mothrix`) keeps files the repository dropped: a build that fails
+  on one is that.
 - **Fold state** of sidebar sections is kept per account when there are
   several. Only `Folds` (core `sidebar.rs`) knows how it is keyed: a click
   hands back the `action` of a `SidebarLine`, and renaming or removing an
