@@ -778,10 +778,20 @@ export function Conversation(props: {
   // A conversation Rust opened anew (back from a thread) starts at its
   // newest message, once its messages are there.
   let shownFor = -1;
+  // Whether its messages were gone since it was placed: another
+  // conversation's are (the state empties them), the same one's told
+  // again are not.
+  let emptied = true;
   effect(() => {
     const count = opened();
+    if (!items().length) emptied = true;
     if (count !== shownFor && items().length) {
       shownFor = count;
+      // The conversation that is shown, told again (the app coming back
+      // from another one): it stays as it is, where the user left it,
+      // and is not hidden to be placed anew, which showed as a flash.
+      if (!emptied) return;
+      emptied = false;
       // Not when a message is to be shown instead (a search hit).
       if (untracked(reveal)) return;
       // With unread messages, at the line over them (some of what was

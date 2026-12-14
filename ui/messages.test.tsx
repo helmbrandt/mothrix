@@ -479,3 +479,23 @@ test("a poll with a long line of voters is no wider than the screen", async () =
   const pane = app.layout("id:messages");
   expect(card && pane && card.x >= 0 && card.x + card.width <= pane.width).toBe(true);
 });
+
+test("the conversation shown, opened again as it is (the app coming back), stays where it was scrolled to", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  const text = told.snapshot.items[1];
+  told.snapshot.items = Array.from({ length: 60 }, (_, n) => ({ ...text, key: `k${n}`, event_id: `$m${n}`, body: `message ${n}`, copy: `message ${n}`, blocks: [], continues: false }));
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:message 59");
+  await app.wait(800);
+  // Scrolled up by hand, then told again: not put back at its end.
+  await app.drag("id:messages", { y: 900 });
+  await app.wait(300);
+  const y = () => app.layout("text:message 59")?.y ?? NaN;
+  const before = y();
+  const s = told.snapshot;
+  await app.host.send("event", JSON.stringify({ type: "opened", room: s.open_room, thread: s.thread ?? null, pinned: false, draft: "" }));
+  await app.wait(900);
+  expect(before > (app.layout("id:composer")?.y ?? NaN)).toBe(true);
+  expect(y()).toBe(before);
+});
