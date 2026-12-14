@@ -10,7 +10,7 @@ GUI's (`ui/`, made with [nsh](https://nsh.dev); see
 It has the room list with sections, pins and several accounts;
 conversations with Markdown, pictures, files, voice messages, replies,
 reactions, threads and polls; search, room info, verification and key
-backup; drafts per chat. Polls show who voted for what. Swipe a message
+backup; drafts per chat. Polls show who voted for what. Swipe a message to the left
 to answer it, double tap to react, hold it for the menu and who reacted;
 hold a room to pin it, mark it read, make it low priority or move it
 into a section (its notifications, muted too, are in its info). Photos

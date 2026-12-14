@@ -471,27 +471,28 @@ function tappable(body: JSX.Element, m: Message, picture: string | undefined, ru
  * messages when a conversation opens at it (points). */
 const MARKER_ABOVE = 96;
 
-/** Pulled right by more than this (points), a message is replied to. */
+/** Pulled left by more than this (points), a message is replied to. */
 const SWIPE_TO_REPLY = 60;
 
-/** `child` on the iPhone, pulled right to reply (as one does in other
- * messengers): it follows the finger, an arrow shows behind it, and it
- * springs back. Only a drag mostly to the right starts it, so scrolling
- * stays the list's. */
+/** `child` on the iPhone, pulled left to reply: it follows the finger,
+ * an arrow shows behind it, and it springs back. Only a drag mostly to
+ * the left starts it, so scrolling stays the list's, and a swipe to the
+ * right is the system's alone: back to the room list, from anywhere on
+ * a conversation full of messages. */
 function SwipeToReply(props: { children: JSX.Element; onReply: () => void }) {
   const x = createAnimatedValue(0);
-  const moved = x.interpolate({ inputRange: [0, 90], outputRange: [0, 90], extrapolate: "clamp" });
+  const moved = x.interpolate({ inputRange: [-90, 0], outputRange: [-90, 0], extrapolate: "clamp" });
   return (
     <View
       testID="swipe-to-reply"
       pan={{ x }}
-      panActivation={{ direction: "right", activeOffsetX: 14, failOffsetY: 12 }}
+      panActivation={{ direction: "left", activeOffsetX: 14, failOffsetY: 12 }}
       onPanEnd={(e) => {
-        if (!e.cancelled && e.translation.x > SWIPE_TO_REPLY) props.onReply();
+        if (!e.cancelled && e.translation.x < -SWIPE_TO_REPLY) props.onReply();
         void x.spring(0);
       }}
     >
-      <View class="absolute left-0 top-0 bottom-0 justify-center pl-1" style={{ opacity: x.interpolate({ inputRange: [16, SWIPE_TO_REPLY], outputRange: [0, 1] }) }}>
+      <View class="absolute right-0 top-0 bottom-0 justify-center pr-1" style={{ opacity: x.interpolate({ inputRange: [-SWIPE_TO_REPLY, -16], outputRange: [1, 0], extrapolate: "clamp" }) }}>
         <Text class="text-[20px] text-primary">↩</Text>
       </View>
       <View style={{ transform: [{ translateX: moved }] }}>{props.children}</View>
@@ -649,6 +650,24 @@ export function Conversation(props: {
   cleanup(() => ending && clearTimeout(ending));
   // Where the line over the unread messages is in the scroll view.
   let markerTop: number | undefined;
+  // A conversation that opens is shown once it is where it starts (its
+  // end, or the line over what is unread), not while it gets there: its
+  // messages are laid out from the top first, and showed there for a
+  // moment before they jumped.
+  const seen = createAnimatedValue(1);
+  let showing: ReturnType<typeof setTimeout> | undefined;
+  const hideUntilPlaced = () => {
+    seen.set(0);
+    if (showing) clearTimeout(showing);
+    // At the latest: never left unseen.
+    showing = setTimeout(show, 700);
+  };
+  const show = () => {
+    if (showing) clearTimeout(showing);
+    showing = undefined;
+    void seen.timing(1, { duration: 90 });
+  };
+  cleanup(() => showing && clearTimeout(showing));
   // To the newest message: the ↓ button, and the desktop's shortcut for
   // the conversation shown last.
   const toNewest = () => {
@@ -690,6 +709,7 @@ export function Conversation(props: {
       shownFor = count;
       // Not when a message is to be shown instead (a search hit).
       if (untracked(reveal)) return;
+      hideUntilPlaced();
       // With unread messages, at the line over them (some of what was
       // read above it), not at the end, which would pass them by.
       if (untracked(items).some((m) => m.kind === "ReadMarker")) {
@@ -701,6 +721,7 @@ export function Conversation(props: {
           if (ending) clearTimeout(ending);
           ending = undefined;
           scroller?.scrollTo({ y: Math.max(0, markerTop - MARKER_ABOVE), animated: false });
+          setTimeout(show, 60);
           return true;
         };
         let tries = 0;
@@ -710,6 +731,7 @@ export function Conversation(props: {
           if (tries++ < 10) return void setTimeout(jump, 100);
           atEnd.set(true);
           toEnd(false);
+          setTimeout(show, 140);
         };
         setTimeout(jump, 50);
         // Again once the rows settled, unless the user went elsewhere.
@@ -717,7 +739,11 @@ export function Conversation(props: {
         return;
       }
       atEnd.set(true);
-      setTimeout(() => scroller?.scrollToEnd({ animated: false }), 50);
+      setTimeout(() => {
+        scroller?.scrollToEnd({ animated: false });
+        // Shown once the rows that were laid out since are followed too.
+        setTimeout(show, 140);
+      }, 50);
       // Again once the rows settled (pictures, polls: the desktop lays
       // them out later).
       setTimeout(() => isAtEnd() && scroller?.scrollToEnd({ animated: false }), 500);
@@ -809,7 +835,7 @@ export function Conversation(props: {
             onMomentumEnd={() => (userScrolls = false)}
           >
             {/* Grown (rows laid out, pictures come), the end stays in view. */}
-            <View onLayout={({ bounds }) => {
+            <View style={{ opacity: seen }} onLayout={({ bounds }) => {
               if (bounds.size.height !== contentHeight) {
                 contentHeight = bounds.size.height;
                 if (isAtEnd()) toEnd(false);
