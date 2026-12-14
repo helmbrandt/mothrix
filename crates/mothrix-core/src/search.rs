@@ -32,6 +32,42 @@ pub const MAX_HITS: usize = 200;
 const SERVER_PAGE: u32 = 50;
 const SERVER_PAGES: usize = 4;
 
+/// What `typed` may stand for where it was typed without umlauts, for a
+/// server that looks for words as they are written: ae, oe, ue as ä, ö,
+/// ü (and with ss as ß, and that alone); where none of these is in it,
+/// ss as ß and each of a, o, u as its umlaut. Lower case; only those that differ from what was typed, each
+/// once. A guess: every place is changed at once, which is right for
+/// most words ("mueller", "spaeter", "strasse", "muller").
+fn as_written(typed: &str) -> Vec<String> {
+    let typed = typed.to_lowercase();
+    let umlauts = typed
+        .replace("ae", "ä")
+        .replace("oe", "ö")
+        .replace("ue", "ü");
+    // Spelled out, the umlauts are known; else each vowel may be one.
+    let guesses = if umlauts != typed {
+        vec![
+            umlauts.clone(),
+            umlauts.replace("ss", "ß"),
+            typed.replace("ss", "ß"),
+        ]
+    } else {
+        vec![
+            typed.replace("ss", "ß"),
+            typed.replace('u', "ü"),
+            typed.replace('a', "ä"),
+            typed.replace('o', "ö"),
+        ]
+    };
+    let mut written: Vec<String> = Vec::new();
+    for guess in guesses {
+        if guess != typed && !written.contains(&guess) {
+            written.push(guess);
+        }
+    }
+    written
+}
+
 /// The words of a query, folded ([`crate::fold`]: lower case, base
 /// letters). A message matches when it contains all of them, in any
 /// order, whatever marks its letters have: "noel" finds "Noël".
@@ -313,32 +349,43 @@ pub async fn search(
         // page: a server answers with a few hits at a time (ten, where
         // nothing else is said) and by rank, so its first page for all
         // chats left out what a search in one of them found.
-        let mut next_batch = None;
-        for _ in 0..SERVER_PAGES {
-            let mut criteria = Criteria::new(query.trim().to_owned());
-            criteria.filter.rooms = Some(asked.clone());
-            criteria.filter.limit = Some(SERVER_PAGE.into());
-            criteria.order_by = Some(OrderBy::Recent);
-            let mut categories = Categories::new();
-            categories.room_events = Some(criteria);
-            let mut request = Request::new(categories);
-            request.next_batch = next_batch.take();
-            let Ok(response) = client.send(request).await else {
-                break;
-            };
-            let found = response.search_categories.room_events;
-            let events: Vec<Value> = (found.results)
-                .into_iter()
-                .filter_map(|result| serde_json::from_str(result.result?.json().get()).ok())
-                .collect();
-            for hit in hits_from_server(&events, &names, &plain, &terms) {
-                if seen.insert(hit.event_id.clone()) {
-                    hits.push(hit);
+        // Asked for the words as typed, and for what they may stand for
+        // with umlauts (`as_written`): a server looks for the words as
+        // they are written, and one typed without its umlaut would find
+        // nothing there. The first asks on for more pages, the others
+        // take one.
+        let typed = query.trim().to_owned();
+        let mut asks = vec![(typed.clone(), SERVER_PAGES)];
+        asks.extend(as_written(&typed).into_iter().map(|words| (words, 1)));
+        'asks: for (words, pages) in asks {
+            let mut next_batch = None;
+            for _ in 0..pages {
+                let mut criteria = Criteria::new(words.clone());
+                criteria.filter.rooms = Some(asked.clone());
+                criteria.filter.limit = Some(SERVER_PAGE.into());
+                criteria.order_by = Some(OrderBy::Recent);
+                let mut categories = Categories::new();
+                categories.room_events = Some(criteria);
+                let mut request = Request::new(categories);
+                request.next_batch = next_batch.take();
+                let Ok(response) = client.send(request).await else {
+                    // No search on this server, or no way to it.
+                    break 'asks;
+                };
+                let found = response.search_categories.room_events;
+                let events: Vec<Value> = (found.results)
+                    .into_iter()
+                    .filter_map(|result| serde_json::from_str(result.result?.json().get()).ok())
+                    .collect();
+                for hit in hits_from_server(&events, &names, &plain, &terms) {
+                    if seen.insert(hit.event_id.clone()) {
+                        hits.push(hit);
+                    }
                 }
-            }
-            next_batch = found.next_batch;
-            if next_batch.is_none() || events.is_empty() || hits.len() >= MAX_HITS {
-                break;
+                next_batch = found.next_batch;
+                if next_batch.is_none() || events.is_empty() || hits.len() >= MAX_HITS {
+                    break;
+                }
             }
         }
     }
@@ -401,6 +448,20 @@ mod tests {
         // The snippet is cut around the word as it is written.
         let long = format!("{} Noël was here {}", "x".repeat(60), "y".repeat(60));
         assert!(snippet(&long, &terms("noel"), 30).contains("Noël was"));
+    }
+
+    #[test]
+    fn a_server_is_asked_for_the_words_with_their_umlauts_too() {
+        assert_eq!(as_written("Mueller"), ["müller"]);
+        assert_eq!(as_written("muessen"), ["müssen", "müßen", "mueßen"]);
+        assert_eq!(as_written("strasse"), ["straße", "strässe"]);
+        assert_eq!(as_written("muller"), ["müller"]);
+        assert_eq!(
+            as_written("spater kommen"),
+            ["später kommen", "spater kömmen"]
+        );
+        // Nothing to guess: asked once, as typed.
+        assert!(as_written("bitte").is_empty());
     }
 
     #[test]

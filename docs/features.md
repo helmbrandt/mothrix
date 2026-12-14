@@ -214,7 +214,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   marks its letters have, here and wherever a room or a person is found
   by name: "noel" finds Noël, "muller" and "mueller" Müller, "strasse"
   Straße (the server's own search, for unencrypted history this device
-  has not loaded, matches as the server does). On the iPhone the search lists the chats whose
+  has not loaded, looks for words as they are written: it is asked for
+  what was typed and for what that may be with umlauts, "müller" for
+  "mueller" or "muller", so a name with another mark, like Noël, is
+  found there only once its messages are loaded). On the iPhone the search lists the chats whose
   name has the words too, as they are typed (also those the unread view
   leaves out)
 
