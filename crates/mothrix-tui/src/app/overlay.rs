@@ -314,6 +314,12 @@ impl App {
 
     /// Hand pasted text to the dialog on top. False when none is open.
     pub(super) fn overlay_paste(&mut self, text: &str) -> bool {
+        // As a key: nobody saw the field of a dialog the last frame
+        // could not show, so nothing is put into it.
+        if self.overlay_unseen && !self.overlays.is_empty() {
+            self.notice = Some(crate::ui::TOO_SMALL.trim().to_owned());
+            return true;
+        }
         match self.overlays.0.last_mut() {
             Some(top) => {
                 top.paste(text);
@@ -503,6 +509,24 @@ mod tests {
             assert!(app.composer.is_empty(), "{overlay:?}");
             assert!(!app.overlays.is_empty(), "{overlay:?}");
         }
+    }
+
+    #[test]
+    fn pasted_text_does_not_go_into_a_dialog_nobody_sees() {
+        let mut app = app();
+        app.overlays.open(Search::default());
+        // Too low for the dialog: drawing says so.
+        crate::ui::render_to_text(&mut app, 100, 5);
+        assert!(app.overlay_unseen);
+        app.on_event(Event::Paste("pizza".into()));
+        assert_eq!(app.overlays.get::<Search>().unwrap().input.text(), "");
+        assert!(app.composer.is_empty());
+        assert_eq!(app.notice.as_deref(), Some(crate::ui::TOO_SMALL.trim()));
+        // Seen again, it is typed into.
+        crate::ui::render_to_text(&mut app, 100, 24);
+        assert!(!app.overlay_unseen);
+        app.on_event(Event::Paste("pizza".into()));
+        assert_eq!(app.overlays.get::<Search>().unwrap().input.text(), "pizza");
     }
 
     #[test]

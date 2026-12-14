@@ -54,6 +54,10 @@ pub struct SectionManager {
     /// can take away or move sections under the open field, and the
     /// row it stood in is then another section's.
     pub renamed: String,
+    /// The section whose removal was asked about (by its name: rows move
+    /// under the question too); the same key or click again, or `y`,
+    /// removes it, anything else takes the question back.
+    pub removing: Option<String>,
 }
 
 /// A change made in the section manager, to the section at this position.
@@ -327,6 +331,7 @@ impl App {
             cursor: at.min(self.state.sections.len() - 1),
             renaming: None,
             renamed: String::new(),
+            removing: None,
         });
     }
 
@@ -349,6 +354,14 @@ impl App {
             return;
         };
         let mut renaming = None;
+        // Asked about before this click or key: only a second "delete"
+        // of the same section is the answer, anything else takes the
+        // question back.
+        let asked = self
+            .overlays
+            .get_mut::<SectionManager>()
+            .and_then(|manager| manager.removing.take());
+        let mut removing = None;
         match edit {
             SectionEdit::Select(_) => {}
             SectionEdit::Up(_) | SectionEdit::Down(_) => {
@@ -363,8 +376,16 @@ impl App {
                 renaming = Some(input);
             }
             // Its chats, and those of its subsections, go back to the
-            // general list.
-            SectionEdit::Delete(_) => self.state.remove_section(&name),
+            // general list, on the account's other devices too: asked
+            // first (unless nothing would go with it).
+            SectionEdit::Delete(_) => {
+                if asked.as_deref() == Some(name.as_str()) || self.removal_question(&name).is_none()
+                {
+                    self.state.remove_section(&name);
+                } else {
+                    removing = Some(name.clone());
+                }
+            }
             SectionEdit::Unread(_) => {
                 // One section, by core's rule, as the app's screens do; a
                 // subsection listed with its parent has nothing to change.
@@ -402,7 +423,41 @@ impl App {
             cursor,
             renaming,
             renamed,
+            removing,
         });
+    }
+
+    /// What is asked before the own section `name` is removed: what goes
+    /// with it. Nothing for a section without chats and subsections,
+    /// which is removed at once: `OwnSections` keeps none (a section is
+    /// there only while it holds something), so that is no more than
+    /// what happens where one is met all the same.
+    pub fn removal_question(&self, name: &str) -> Option<String> {
+        let sub = |other: &str| crate::sections::parent_name(other) == Some(name);
+        let (mut subsections, mut chats) = (0, 0);
+        for section in self.state.sections.iter() {
+            if section.name == name {
+                chats += section.rooms.len();
+            } else if sub(&section.name) {
+                subsections += 1;
+                chats += section.rooms.len();
+            }
+        }
+        if subsections == 0 && chats == 0 {
+            return None;
+        }
+        let label = crate::sections::label(name);
+        let with = match subsections {
+            0 => String::new(),
+            1 => " and its subsection".to_owned(),
+            n => format!(" and its {n} subsections"),
+        };
+        let back = match chats {
+            0 => String::new(),
+            1 => " Its chat goes back to the general list.".to_owned(),
+            n => format!(" Their {n} chats go back to the general list."),
+        };
+        Some(format!("Remove \"{label}\"{with}?{back}"))
     }
 
     /// Give the section at `index` a new name; "Parent/Name" makes it a
@@ -458,6 +513,7 @@ impl App {
                                 cursor,
                                 renaming: None,
                                 renamed: String::new(),
+                                removing: None,
                             });
                         }
                         Err(reason) => self.notice = Some(reason),
@@ -466,6 +522,25 @@ impl App {
                 _ => {
                     input.edit(key);
                 }
+            }
+            return;
+        }
+        // A removal asked about: the same key again or `y` is yes (for
+        // the section asked about, wherever it is by now), any other key
+        // only takes the question back.
+        if let Some(asked) = manager.removing.clone() {
+            let yes = matches!(
+                key.code,
+                KeyCode::Delete | KeyCode::Char('d') | KeyCode::Char('y')
+            );
+            match self
+                .state
+                .sections
+                .iter()
+                .position(|section| section.name == asked)
+            {
+                Some(at) if yes => self.edit_section(SectionEdit::Delete(at)),
+                _ => manager.removing = None,
             }
             return;
         }
@@ -1692,11 +1767,79 @@ mod tests {
         assert!(app.state.folded.contains("Job") && !app.state.folded.contains("Work"));
         assert_eq!(app.state.sections[1].rooms, ["!a"]);
 
-        // Remove it: the chat goes back to the general list.
+        // Remove it: asked first, since a chat goes back to the general
+        // list; the same key again is yes.
         app.on_event(key(KeyCode::Char('d')));
+        assert_eq!(names(&app), ["Family", "Job"]);
+        app.on_event(key(KeyCode::Char('d')));
+        assert_eq!(names(&app), ["Family"]);
+        // The button's click asks and answers the same way.
+        app.edit_section(SectionEdit::Delete(0));
         assert_eq!(names(&app), ["Family"]);
         app.edit_section(SectionEdit::Delete(0));
         assert!(!app.overlays.is_open::<SectionManager>() && app.state.sections.is_empty());
+    }
+
+    #[test]
+    fn removing_a_section_that_holds_something_is_asked_and_any_other_key_keeps_it() {
+        let mut app = chat();
+        app.assign_section(&RoomKey::from("!a"), Some("Work"));
+        app.assign_section(&RoomKey::from("!b"), Some("Work/Clients"));
+        app.assign_section(&RoomKey::from("!c"), Some("Family"));
+        let names = |app: &App| -> Vec<String> {
+            app.state
+                .sections
+                .iter()
+                .map(|section| section.name.clone())
+                .collect()
+        };
+        let asked = |app: &App| {
+            app.overlays
+                .get::<SectionManager>()
+                .and_then(|manager| manager.removing.clone())
+        };
+        let before = names(&app);
+        let work = before.iter().position(|name| name == "Work").unwrap();
+        app.open_section_manager(work);
+
+        assert_eq!(
+            app.removal_question("Work").as_deref(),
+            Some("Remove \"Work\" and its subsection? Their 2 chats go back to the general list.")
+        );
+        assert_eq!(
+            app.removal_question("Family").as_deref(),
+            Some("Remove \"Family\"? Its chat goes back to the general list.")
+        );
+        for code in [KeyCode::Char('d'), KeyCode::Delete] {
+            // Any other key is no, and does nothing else: the cursor
+            // stays, the dialog too.
+            for other in [
+                KeyCode::Down,
+                KeyCode::Char('n'),
+                KeyCode::Esc,
+                KeyCode::Enter,
+            ] {
+                app.on_event(key(code));
+                assert_eq!(names(&app), before, "{code:?} only asks");
+                assert_eq!(asked(&app).as_deref(), Some("Work"));
+                app.on_event(key(other));
+                assert_eq!(asked(&app), None, "{other:?}");
+                assert_eq!(names(&app), before, "{other:?}");
+                let manager = app.overlays.get::<SectionManager>().unwrap();
+                assert_eq!(manager.cursor, work, "{other:?}");
+                assert!(manager.renaming.is_none(), "{other:?}");
+            }
+        }
+        // No longer asked: the key asks anew, and does not remove.
+        app.on_event(key(KeyCode::Char('d')));
+        assert_eq!(names(&app), before);
+        // `y` is yes: the subsection goes with it.
+        app.on_event(key(KeyCode::Char('y')));
+        assert_eq!(names(&app), ["Family"]);
+        assert_eq!(asked(&app), None);
+        // `y` alone removes nothing.
+        app.on_event(key(KeyCode::Char('y')));
+        assert_eq!(names(&app), ["Family"]);
     }
 
     #[test]

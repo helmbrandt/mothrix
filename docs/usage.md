@@ -43,7 +43,8 @@ press turns your own order on), `U` lists only unread
 chats (or all again), `a` goes through the
 accounts, `m` mixes rooms and people into one list, `g` chooses its
 section, `G` manages the sections (`u` there: the unread view lists the
-section too, read or not), `z` folds the current section and leaves the
+section too, read or not; `d` removes one, and asks first when chats or
+subsections go with it: `d` again or `y` is yes), `z` folds the current section and leaves the
 cursor on its header, where `z` or `Enter` unfolds it again, `J` and `K`
 go to the next and the previous section's header, `Z` unfolds all. In
 the unread view `z` folds the sections it keeps, apart from the list of

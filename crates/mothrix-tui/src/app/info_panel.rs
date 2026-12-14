@@ -63,6 +63,9 @@ pub fn columns(width: u16, prefs: &Prefs) -> Columns {
 /// none of the room's people.
 const PEOPLE_UNSEEN: &str = "The terminal is too low for the room's people: enlarge it, or Esc";
 
+/// The same while it shows the settings without the one under the cursor.
+const SETTING_UNSEEN: &str = "The terminal is too low for the room's settings: enlarge it, or Esc";
+
 /// The room info beside the conversation: the info, and the settings
 /// while they are open over it.
 #[derive(Clone, Debug)]
@@ -203,11 +206,17 @@ impl App {
         key: crossterm::event::KeyEvent,
         commands: &mut Vec<Command>,
     ) {
+        let esc = key.code == crossterm::event::KeyCode::Esc;
         match &self.panel {
+            // The setting under the cursor is out of sight: Enter would
+            // change what nobody sees. Esc goes back to the room info.
+            Some(panel) if panel.settings.is_some() && self.panel_unseen && !esc => {
+                self.notice = Some(SETTING_UNSEEN.to_owned());
+            }
             Some(panel) if panel.settings.is_some() => self.on_room_settings_key(key, commands),
             // The people are out of sight (a low terminal): a key is
             // about nobody the user sees. Esc gives the keys back.
-            Some(_) if self.panel_unseen && key.code != crossterm::event::KeyCode::Esc => {
+            Some(_) if self.panel_unseen && !esc => {
                 self.notice = Some(PEOPLE_UNSEEN.to_owned());
             }
             Some(_) => self.on_room_info_key(key, commands),

@@ -2829,6 +2829,11 @@ fn draw_forward(frame: &mut Frame, app: &mut App, area: Rect, forward: Forward) 
     frame.set_cursor_position((inner.x + 3 + column, inner.y));
 
     let rows = inner.height.saturating_sub(4) as usize;
+    // Enter forwards to the room under the cursor: not to one of a list
+    // without a line.
+    if rows == 0 && !targets.is_empty() {
+        unseen(frame, app, area);
+    }
     let cursor = app.forward_cursor();
     let first = cursor.unwrap_or(0).saturating_sub(rows.saturating_sub(1));
     for (offset, (index, (name, is_dm, key))) in targets
@@ -2936,15 +2941,12 @@ fn draw_info_panel(frame: &mut Frame, app: &mut App, area: Rect) {
         width: inner.width.saturating_sub(2),
         ..inner
     };
-    // (No dialog, so nothing is said over it: with the people out of
-    // sight, `on_panel_key` takes only Esc and says why, and no button
-    // is there to be clicked.)
+    // (No dialog, so nothing is said over it: with the people, or the
+    // setting under the cursor, out of sight, `on_panel_key` takes only
+    // Esc and says why, and no button is there to be clicked.)
     let hits = app.hits.len();
     app.panel_unseen = match &panel.settings {
-        Some(settings) => {
-            room_settings_content(frame, app, inner, settings, 3);
-            false
-        }
+        Some(settings) => !room_settings_content(frame, app, inner, settings, 3),
         None => !room_info_content(frame, app, inner, &panel.info),
     };
     if app.panel_unseen {
@@ -3296,19 +3298,26 @@ fn draw_room_settings(
     let Some(inner) = dialog(frame, app, area, "Room settings", width, height) else {
         return;
     };
-    room_settings_content(frame, app, inner, state, 2);
+    // Enter changes the row under the cursor: where that is not drawn,
+    // nobody sees what.
+    let hits = app.hits.len();
+    if !room_settings_content(frame, app, inner, state, 2) {
+        app.hits.truncate(hits);
+        unseen(frame, app, area);
+    }
 }
 
 /// What the room settings show, inside `inner`: the dialog's or the
 /// panel's. The hint below takes `hint_lines`, whatever it says, so that
-/// the rows do not move.
+/// the rows do not move. False where it is too low to draw the row under
+/// the cursor, which its keys are about: then they must not be taken.
 fn room_settings_content(
     frame: &mut Frame,
     app: &mut App,
     inner: Rect,
     state: &crate::app::RoomSettingsDialog,
     hint_lines: u16,
-) {
+) -> bool {
     let theme = app.theme;
     let dim = Style::new().fg(theme.dim);
     let rows = state.rows();
@@ -3342,6 +3351,7 @@ fn room_settings_content(
     let visible = inner.height.saturating_sub(hint_lines + button_lines + 2);
     let slots = usize::from(visible / per);
     let first = state.cursor.saturating_sub(slots.saturating_sub(2));
+    let mut cursor_shown = false;
     for (index, row) in rows.iter().enumerate().skip(first) {
         if index == 3 || (index == first && index > 3) {
             put(
@@ -3359,6 +3369,7 @@ fn room_settings_content(
         }
         let label = row.label.as_str();
         let selected = index == state.cursor;
+        cursor_shown |= selected;
         let changeable = !row.choices.is_empty();
         let chosen = selected && state.chosen.is_some();
         let value = state.value(index);
@@ -3439,6 +3450,7 @@ fn room_settings_content(
             row,
         );
     }
+    cursor_shown
 }
 
 /// The versions of an edited message, oldest first, each under when it
@@ -3654,15 +3666,27 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
     let theme = app.theme;
     // What each can do, by core's rules.
     let sections = app.state.sections.rows(&app.state.prefs);
+    // A removal asked about: what goes with it, over two lines above
+    // the keys (a section the question names need not be in view).
+    let question = manager
+        .removing
+        .as_deref()
+        .and_then(|name| app.removal_question(name));
+    let foot: u16 = if question.is_some() { 3 } else { 1 };
     let Some(inner) = dialog(
         frame,
         app,
         area,
         "Sections",
         72,
-        rows_for(sections.len(), 5),
+        rows_for(sections.len(), 4 + foot),
     ) else {
         return;
+    };
+    // Where the list is, with one row of help under it.
+    let list = Rect {
+        height: inner.height.saturating_sub(foot - 1),
+        ..inner
     };
     let dim = Style::new().fg(theme.dim);
     type MakeEdit = fn(usize) -> SectionEdit;
@@ -3681,7 +3705,7 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
             .map(|(label, _, _)| label.width())
             .sum::<usize>();
 
-    let first = first_shown(inner, manager.cursor);
+    let first = first_shown(list, manager.cursor);
     for (index, section) in sections.iter().enumerate().skip(first) {
         let row = Rect {
             y: inner.y + 1 + (index - first) as u16,
@@ -3689,7 +3713,7 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
             ..inner
         };
         // The last row is the help's.
-        if row.y >= inner.bottom().saturating_sub(1) {
+        if row.y >= list.bottom().saturating_sub(1) {
             break;
         }
         if let Some(input) = manager
@@ -3772,7 +3796,30 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
         height: 1,
         ..inner
     };
-    let text = if manager.renaming.is_some() {
+    if let Some(question) = &question {
+        let asked = Rect {
+            y: inner.bottom().saturating_sub(3),
+            height: 2,
+            ..inner
+        };
+        let lines = wrap(question, (asked.width as usize).saturating_sub(1));
+        for (offset, line) in lines.into_iter().take(2).enumerate() {
+            let line = format!(" {line}");
+            let row = Rect {
+                y: asked.y + offset as u16,
+                height: 1,
+                ..asked
+            };
+            put(
+                frame,
+                Paragraph::new(Span::styled(line, Style::new().fg(theme.unread))),
+                row,
+            );
+        }
+    }
+    let text = if question.is_some() {
+        " d or y remove it · any other key keeps it"
+    } else if manager.renaming.is_some() {
         " new name; Parent/Name nests it · Enter save · Esc cancel"
     } else {
         " ↑↓ choose · J K move · r rename · d delete · u in unread view · Esc"
@@ -4397,6 +4444,181 @@ mod tests {
         render_to_text(&mut app, 160, 30);
         app.on_event(key(KeyCode::Char('x')));
         assert!(matches!(mode(&app), Some(InfoMode::Confirm(_))));
+    }
+
+    #[test]
+    fn room_settings_that_do_not_show_the_row_under_the_cursor_change_nothing() {
+        use crate::app::{RoomInfo, RoomSettingsDialog};
+        use crossterm::event::{KeyCode, KeyEvent};
+        let key = |code| Event::Key(KeyEvent::from(code));
+
+        // The dialog, over the room info.
+        let mut app = sample();
+        let room = app.state.rooms[0].id.clone();
+        app.open_room_info(room, &mut Vec::new());
+        info_about_amy(&mut app);
+        app.on_event(key(KeyCode::Char('s')));
+        assert!(app.overlays.is_open::<RoomSettingsDialog>());
+        let chosen = |app: &App| {
+            app.overlays
+                .get::<RoomSettingsDialog>()
+                .and_then(|dialog| dialog.chosen)
+        };
+        let (mut low, mut tall) = (0, 0);
+        for height in 8..=30 {
+            let screen = render_to_text(&mut app, 100, height);
+            if !screen.contains("Room settings") {
+                // Too low for the dialog at all, which says so itself.
+                assert!(app.overlay_unseen, "{height}\n{screen}");
+                continue;
+            }
+            if screen.contains("Who may join") {
+                tall += 1;
+                assert!(!app.overlay_unseen, "{height}\n{screen}");
+                continue;
+            }
+            low += 1;
+            assert!(app.overlay_unseen, "{height}\n{screen}");
+            assert!(
+                !app.hits.iter().any(|hit| matches!(
+                    hit.action,
+                    HitAction::RoomSetting(_) | HitAction::RoomSettingSet
+                )),
+                "{height}\n{screen}"
+            );
+            // Enter would choose the row's next value, and set it.
+            for _ in 0..2 {
+                let commands = app.on_event(key(KeyCode::Enter));
+                assert!(commands.is_empty(), "{height}: {commands:?}");
+                assert_eq!(chosen(&app), None, "{height}");
+            }
+        }
+        assert!(low > 0 && tall > 0, "{low} {tall}");
+        // Seen again, Enter is taken.
+        render_to_text(&mut app, 100, 30);
+        app.on_event(key(KeyCode::Enter));
+        assert!(chosen(&app).is_some());
+        app.on_event(key(KeyCode::Esc));
+        app.on_event(key(KeyCode::Esc));
+        app.on_event(key(KeyCode::Esc));
+        assert!(!app.overlays.is_open::<RoomInfo>());
+
+        // The panel's second page.
+        let mut app = sample();
+        app.state.open_room = Some(app.state.rooms[0].id.clone());
+        render_to_text(&mut app, 160, 30);
+        app.show_room_info(app.state.rooms[0].id.clone(), &mut Vec::new());
+        info_about_amy(&mut app);
+        app.on_event(key(KeyCode::Char('s')));
+        let chosen = |app: &App| {
+            let panel = app.panel.as_ref().expect("the panel");
+            panel.settings.as_ref().expect("its settings").chosen
+        };
+        let (mut low, mut tall) = (0, 0);
+        for height in 6..=30 {
+            let screen = render_to_text(&mut app, 160, height);
+            if screen.contains("Who may join") {
+                tall += 1;
+                assert!(!app.panel_unseen, "{height}\n{screen}");
+                continue;
+            }
+            low += 1;
+            assert!(app.panel_unseen, "{height}\n{screen}");
+            assert!(
+                !app.hits.iter().any(|hit| matches!(
+                    hit.action,
+                    HitAction::RoomSetting(_) | HitAction::RoomSettingSet
+                )),
+                "{height}\n{screen}"
+            );
+            for _ in 0..2 {
+                let commands = app.on_event(key(KeyCode::Enter));
+                assert!(commands.is_empty(), "{height}: {commands:?}");
+                assert_eq!(chosen(&app), None, "{height}");
+            }
+            assert!(
+                app.notice.as_deref().is_some_and(|n| n.contains("too low")),
+                "{:?}",
+                app.notice
+            );
+        }
+        assert!(low > 0 && tall > 0, "{low} {tall}");
+        // Esc still goes back to the room info; seen again, Enter is taken.
+        render_to_text(&mut app, 160, 30);
+        app.on_event(key(KeyCode::Enter));
+        assert!(chosen(&app).is_some());
+        render_to_text(&mut app, 160, 6);
+        app.on_event(key(KeyCode::Esc));
+        app.on_event(key(KeyCode::Esc));
+        assert!(app.panel.as_ref().unwrap().settings.is_none());
+    }
+
+    #[test]
+    fn a_forward_dialog_that_lists_no_room_forwards_to_none() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let key = |code| Event::Key(KeyEvent::from(code));
+        let mut app = sample();
+        open_lunch(&mut app);
+        app.overlays.open(crate::app::Forward {
+            event_id: "$1".into(),
+            filter: Default::default(),
+            on: Some("!dev".into()),
+        });
+        // At eight rows the dialog is there, without a line for rooms.
+        let screen = render_to_text(&mut app, 100, 8);
+        assert!(screen.contains("Forward to"), "{screen}");
+        let listed = |app: &App| {
+            app.hits
+                .iter()
+                .filter(|hit| matches!(hit.action, HitAction::ForwardTo(_)))
+                .count()
+        };
+        assert_eq!(listed(&app), 0, "{screen}");
+        assert!(app.overlay_unseen, "{screen}");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(commands.is_empty(), "{commands:?}");
+        assert!(app.overlays.is_open::<crate::app::Forward>());
+
+        // One more and the room under the cursor shows: Enter forwards.
+        let screen = render_to_text(&mut app, 100, 9);
+        assert_eq!(listed(&app), 1, "{screen}");
+        assert!(screen.contains("@ Dev Chat") || screen.contains("# Dev Chat"));
+        assert!(!app.overlay_unseen, "{screen}");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(&commands[..], [Command::Forward { to, .. }] if *to == "!dev"),
+            "{commands:?}"
+        );
+
+        // No room by that name: nothing to forward to, so it is typed on.
+        let mut app = sample();
+        open_lunch(&mut app);
+        let mut filter = crate::input::Input::default();
+        filter.set("no such room");
+        app.overlays.open(crate::app::Forward {
+            event_id: "$1".into(),
+            filter,
+            on: None,
+        });
+        render_to_text(&mut app, 100, 8);
+        assert!(!app.overlay_unseen);
+    }
+
+    #[test]
+    fn a_template_button_clicked_over_a_message_being_written_leaves_it() {
+        let mut app = sample();
+        open_lunch(&mut app);
+        app.composer.set("half a thought");
+        for button in ["+ poll", "+ file"] {
+            let screen = render_to_text(&mut app, 110, 34);
+            click(&mut app, button, &screen);
+            assert_eq!(app.composer.text(), "half a thought", "{button}");
+            let screen = render_to_text(&mut app, 110, 34);
+            assert!(
+                screen.contains("The message box is not empty: send or clear it first."),
+                "{screen}"
+            );
+        }
     }
 
     #[test]
@@ -5088,6 +5310,44 @@ mod tests {
         assert!(screen.contains("▾ Work"), "{screen}");
         assert!(screen.contains("Dev Chat"), "{screen}");
         assert!(screen.contains("▾ UNREAD"), "{screen}");
+    }
+
+    #[test]
+    fn deleting_a_section_with_chats_asks_first_and_a_second_click_removes_it() {
+        let mut app = sample();
+        app.assign_section(&RoomKey::from("!dev"), Some("Work"));
+        app.assign_section(&RoomKey::from("!lunch"), Some("Work/Clients"));
+        app.open_section_manager(0);
+        let screen = render_to_text(&mut app, 100, 24);
+        click(&mut app, "delete", &screen);
+        assert_eq!(app.state.sections.len(), 2, "asked first");
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(
+            screen.contains("Remove \"Work\" and its subsection?"),
+            "{screen}"
+        );
+        assert!(screen.contains("Their 2 chats go back to the"), "{screen}");
+        assert!(screen.contains("general list."), "{screen}");
+        assert!(screen.contains("d or y remove it"), "{screen}");
+        // Another row's button takes the question back.
+        app.on_hit(
+            HitAction::SectionEdit(SectionEdit::Select(1)),
+            &mut Vec::new(),
+        );
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(!screen.contains("Remove \"Work\""), "{screen}");
+        assert_eq!(app.state.sections.len(), 2);
+        // Asked again, and answered by the same button.
+        app.on_hit(
+            HitAction::SectionEdit(SectionEdit::Select(0)),
+            &mut Vec::new(),
+        );
+        let screen = render_to_text(&mut app, 100, 24);
+        click(&mut app, "delete", &screen);
+        let screen = render_to_text(&mut app, 100, 24);
+        click(&mut app, "delete", &screen);
+        assert!(app.state.sections.is_empty());
+        assert!(!app.overlays.is_open::<SectionManager>());
     }
 
     #[test]

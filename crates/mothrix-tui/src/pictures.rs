@@ -6,7 +6,7 @@
 //! be written to the terminal for them. Nothing else asks which
 //! protocol is in use to show a picture.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use ratatui::{
     buffer::Buffer,
@@ -66,6 +66,12 @@ pub enum Drawn {
     Painted { rows: usize, columns: usize },
 }
 
+/// How many bytes of pictures are kept at most for kitty's smaller
+/// copies ([`Pictures::fit_kitty`]). A conversation's pictures are some
+/// hundred KB each and stay until it is left, and a copy is asked for
+/// only where the conversation is narrower than a picture.
+const KITTY_KEPT_MAX: usize = 32 * 1024 * 1024;
+
 #[derive(Debug)]
 pub struct Pictures {
     /// The way in use: what the setting asks for and the terminal can do.
@@ -85,8 +91,15 @@ pub struct Pictures {
     next_kitty_id: u32,
     /// What those were made of, to send a picture again for a smaller
     /// box of cells ([`Pictures::fit_kitty`]). Not the logo's, which
-    /// only shows where it fits.
+    /// only shows where it fits. No more than `kitty_kept_max` bytes of
+    /// them: past that the oldest go, and a picture whose bytes went is
+    /// not made smaller any more (a copy it has stays as it is; without
+    /// one a room narrower than it shows its left part).
     kitty_made_of: HashMap<String, Vec<u8>>,
+    /// Their keys, the oldest first, and how many bytes they are.
+    kitty_kept: VecDeque<String>,
+    kitty_kept_bytes: usize,
+    kitty_kept_max: usize,
     /// Smaller copies the terminal has of those: the size each was
     /// sent for last (columns, rows), and its id there.
     kitty_fitted: HashMap<String, ((usize, usize), u32)>,
@@ -125,6 +138,9 @@ impl Default for Pictures {
             kitty_ids: HashMap::new(),
             next_kitty_id: 1,
             kitty_made_of: HashMap::new(),
+            kitty_kept: VecDeque::new(),
+            kitty_kept_bytes: 0,
+            kitty_kept_max: KITTY_KEPT_MAX,
             kitty_fitted: HashMap::new(),
             kitty_to_write: String::new(),
             sixel: HashMap::new(),
@@ -172,6 +188,9 @@ impl Pictures {
         }
         let mut sequence = None;
         if !preview.png.is_empty() {
+            // A picture under a key that had one: the terminal lets go
+            // of the one before and of its smaller copy.
+            let before = self.forget_kitty(&key);
             match self.graphics {
                 Graphics::Sixel => {
                     if let Some(sixel) = crate::sixel::for_preview(
@@ -201,16 +220,56 @@ impl Pictures {
                     ));
                     self.kitty_ids.insert(key.clone(), id);
                     if key != crate::logo::KEY {
-                        self.kitty_made_of.insert(key.clone(), preview.png.clone());
+                        self.keep_for_kitty(&key, preview.png.clone());
                     }
                 }
                 Graphics::Blocks | Graphics::Off => {}
+            }
+            if !before.is_empty() {
+                sequence = Some(before + sequence.as_deref().unwrap_or_default());
             }
         }
         // The terminal has its copy now (or does not want one).
         preview.png = Vec::new();
         self.previews.insert(key, preview);
         sequence
+    }
+
+    /// Keep what the picture under `key` was made of, for a smaller copy
+    /// of it, and let the oldest kept go where that is more than may be
+    /// (one that alone is more is not kept, and the others stay).
+    fn keep_for_kitty(&mut self, key: &str, png: Vec<u8>) {
+        if png.len() > self.kitty_kept_max {
+            return;
+        }
+        self.kitty_kept_bytes += png.len();
+        self.kitty_made_of.insert(key.to_owned(), png);
+        self.kitty_kept.push_back(key.to_owned());
+        while self.kitty_kept_bytes > self.kitty_kept_max {
+            let Some(oldest) = self.kitty_kept.pop_front() else {
+                break;
+            };
+            if let Some(png) = self.kitty_made_of.remove(&oldest) {
+                self.kitty_kept_bytes -= png.len();
+            }
+        }
+    }
+
+    /// Forget what kitty has of the picture under `key`: the picture, its
+    /// smaller copy, what it was made of. Returns what to write to the
+    /// terminal so that it lets go of them.
+    fn forget_kitty(&mut self, key: &str) -> String {
+        if let Some(png) = self.kitty_made_of.remove(key) {
+            self.kitty_kept_bytes -= png.len();
+            self.kitty_kept.retain(|kept| kept != key);
+        }
+        let whole = self.kitty_ids.remove(key);
+        let copy = self.kitty_fitted.remove(key).map(|(_, id)| id);
+        whole
+            .into_iter()
+            .chain(copy)
+            .map(crate::kitty::delete)
+            .collect()
     }
 
     /// Let go of the conversation's pictures (the logo stays). Returns
@@ -231,6 +290,8 @@ impl Pictures {
         // The smaller copies go with them; one not written yet is not
         // written any more.
         self.kitty_made_of.clear();
+        self.kitty_kept.clear();
+        self.kitty_kept_bytes = 0;
         self.kitty_to_write.clear();
         let copies: Vec<u32> = self.kitty_fitted.drain().map(|(_, (_, id))| id).collect();
         gone.iter()
@@ -462,9 +523,12 @@ impl Pictures {
         self.sixel_fitted.get(key).map(|(_, sixel)| sixel)
     }
 
-    /// What to write to the terminal when mothrix leaves it.
+    /// What to write to the terminal when mothrix leaves it: kitty lets
+    /// go of what it was sent, also after the setting changed to another
+    /// way of drawing (its copies are still there).
     pub fn leave(&self) -> Option<String> {
-        (self.graphics == Graphics::Kitty).then(crate::kitty::delete_all)
+        let sent = !self.kitty_ids.is_empty() || !self.kitty_fitted.is_empty();
+        (sent || self.graphics == Graphics::Kitty).then(crate::kitty::delete_all)
     }
 }
 
@@ -727,6 +791,95 @@ mod tests {
         assert_eq!(gone, [crate::kitty::delete(1), crate::kitty::delete(3)]);
         pictures.fit_kitty(20);
         assert_eq!(pictures.take_kitty(), None);
+    }
+
+    #[test]
+    fn what_kitty_s_pictures_were_made_of_is_kept_up_to_a_limit_the_oldest_going_first() {
+        let mut pictures = pictures(Graphics::Kitty);
+        pictures.kitty_kept_max = 250;
+        let wide = |bytes: usize| Preview {
+            png: vec![7; bytes],
+            png_columns: 60,
+            png_rows: 18,
+            ..preview()
+        };
+        pictures.add("$a".into(), wide(100));
+        pictures.add("$b".into(), wide(100));
+        assert_eq!(pictures.kitty_kept_bytes, 200);
+        // One more is over the limit: the oldest one's bytes go.
+        pictures.add("$c".into(), wide(100));
+        assert_eq!(pictures.kitty_kept_bytes, 200);
+        let mut kept: Vec<&str> = pictures.kitty_made_of.keys().map(String::as_str).collect();
+        kept.sort();
+        assert_eq!(kept, ["$b", "$c"]);
+        assert_eq!(pictures.kitty_kept, ["$b", "$c"]);
+        // That one is still shown, but not made smaller: its left part.
+        pictures.fit_kitty(30);
+        let copies = pictures.take_kitty().expect("copies of the two kept");
+        assert_eq!(copies.matches("c=30,r=9").count(), 2, "{copies:?}");
+        let (r, g, b) = crate::kitty::id_color(1);
+        assert_eq!(
+            placeholders(pictures.drawn("$a", 30)),
+            (vec![Color::Rgb(r, g, b)], 18, 30)
+        );
+        assert_eq!(placeholders(pictures.drawn("$b", 30)).1, 9);
+        // One larger than all that may be kept is not kept at all, and
+        // the others stay.
+        pictures.add("$d".into(), wide(300));
+        assert_eq!(pictures.kitty_kept_bytes, 200);
+        assert_eq!(pictures.kitty_kept, ["$b", "$c"]);
+        pictures.add("$e".into(), wide(100));
+        assert_eq!(pictures.kitty_kept_bytes, 200);
+        assert_eq!(pictures.kitty_kept, ["$c", "$e"]);
+        // Leaving the room: nothing is counted any more.
+        pictures.clear();
+        assert_eq!(pictures.kitty_kept_bytes, 0);
+        assert!(pictures.kitty_kept.is_empty());
+        // What is kept without being told otherwise.
+        assert_eq!(Pictures::default().kitty_kept_max, 32 * 1024 * 1024);
+    }
+
+    #[test]
+    fn a_picture_that_comes_again_under_its_key_takes_the_place_of_the_one_before() {
+        let mut pictures = pictures(Graphics::Kitty);
+        let wide = |bytes: usize| Preview {
+            png: vec![7; bytes],
+            png_columns: 60,
+            png_rows: 18,
+            ..preview()
+        };
+        pictures.add("$a".into(), wide(100));
+        pictures.fit_kitty(30);
+        assert!(pictures.take_kitty().is_some());
+        // Again: the terminal lets go of the first and of its smaller
+        // copy before it gets the new one, and only that one is counted.
+        let again = pictures.add("$a".into(), wide(40)).expect("sent");
+        let gone = crate::kitty::delete(1) + crate::kitty::delete(2).as_str();
+        assert!(again.starts_with(&gone), "{again:?}");
+        assert!(again.contains("i=3,c=60,r=18"), "{again:?}");
+        assert_eq!(pictures.kitty_kept_bytes, 40);
+        assert_eq!(pictures.kitty_kept, ["$a"]);
+        assert!(pictures.kitty_fitted.is_empty());
+        // A copy is made of the new one.
+        pictures.fit_kitty(30);
+        let copy = pictures.take_kitty().expect("a copy of the new one");
+        assert_eq!(copy, crate::kitty::transmit(4, &[7; 40], 30, 9));
+        let mut gone = pictures.clear();
+        gone.sort();
+        assert_eq!(gone, [crate::kitty::delete(3), crate::kitty::delete(4)]);
+    }
+
+    #[test]
+    fn kitty_is_told_to_let_go_at_the_end_of_whatever_it_was_sent() {
+        // Sent as kitty graphics, then the setting changed: its copies
+        // are still in the terminal.
+        let mut pictures = pictures(Graphics::Kitty);
+        pictures.add("$a".into(), preview());
+        pictures.graphics = Graphics::Blocks;
+        assert_eq!(pictures.leave(), Some(crate::kitty::delete_all()));
+        // Nothing of it left (the room was left): nothing to say.
+        pictures.clear();
+        assert_eq!(pictures.leave(), None);
     }
 
     #[test]

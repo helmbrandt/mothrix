@@ -1555,6 +1555,11 @@ impl App {
             ForFrontEnd::PastedImage(path) => {
                 if self.state.open_room.is_none() {
                     self.notice = Some("Open a room first.".to_owned());
+                } else if matches!(self.compose, Compose::Edit { .. }) {
+                    // Enter would make the line the edited message's text.
+                    self.notice = Some(
+                        "Send the edit or give it up first, then paste the picture.".to_owned(),
+                    );
                 } else if self.composer.is_empty() {
                     self.composer.set(&format!("/file {path}"));
                     self.focus = Focus::Composer;
@@ -1614,7 +1619,12 @@ impl App {
                 self.focus = Focus::Composer;
                 // Dropping a file onto the terminal pastes its path.
                 match dropped_file(&text) {
-                    Some(path) if self.composer.is_empty() => {
+                    // (Not into an edit: Enter would send the line as
+                    // the message's new text. There the path is text.)
+                    Some(path)
+                        if self.composer.is_empty()
+                            && !matches!(self.compose, Compose::Edit { .. }) =>
+                    {
                         self.composer.set(&format!("/file {path}"));
                         self.notice = Some("Press Enter to send this file.".to_owned());
                     }
@@ -2295,6 +2305,26 @@ impl App {
         }
     }
 
+    /// Whether a command line may be put into the message box for the
+    /// user (a button's template, a pasted picture's `/file`): only into
+    /// an empty box, which would else lose what is written there, and
+    /// not while a message is edited, where Enter would send the line as
+    /// the message's new text. Says why not.
+    fn box_takes_command(&mut self) -> bool {
+        if matches!(self.compose, Compose::Edit { .. }) {
+            self.notice = Some(
+                "You are editing a message: send the edit (Enter) or give it up (Esc) first."
+                    .to_owned(),
+            );
+            return false;
+        }
+        if !self.composer.is_empty() {
+            self.notice = Some("The message box is not empty: send or clear it first.".to_owned());
+            return false;
+        }
+        true
+    }
+
     /// Enter where it needs a room and none is open: what was typed stays
     /// in the message box for when one is.
     fn no_room(&mut self, typed: &str) {
@@ -2498,6 +2528,8 @@ impl App {
             HitAction::ToggleExpand(event_id) => self.toggle_expand(&event_id),
             HitAction::SpellLanguage(row) => self.choose_language(row),
             HitAction::KeyRow(row) => self.listen_for_key(row, Listening::Instead),
+            HitAction::PollTemplate if !self.box_takes_command() => {}
+            HitAction::FileTemplate if !self.box_takes_command() => {}
             HitAction::PollTemplate => {
                 self.composer.set("/poll Question? | Answer 1 | Answer 2");
                 self.focus = Focus::Composer;
@@ -4731,6 +4763,83 @@ mod tests {
         assert!(
             matches!(&commands[..], [Command::PasteImage { into }] if *into == Conversation::new(RoomKey::from("!a"), None))
         );
+    }
+
+    #[test]
+    fn a_template_button_leaves_what_is_in_the_message_box() {
+        for button in [HitAction::PollTemplate, HitAction::FileTemplate] {
+            // An unsent message stays.
+            let mut app = chat();
+            type_text(&mut app, "half a thought");
+            app.on_hit(button.clone(), &mut Vec::new());
+            assert_eq!(app.composer.text(), "half a thought", "{button:?}");
+            assert_eq!(
+                app.notice.as_deref(),
+                Some("The message box is not empty: send or clear it first.")
+            );
+
+            // An edit stays an edit of that message, even with its text
+            // taken out: Enter must not send a template as its new text.
+            let mut app = chat();
+            app.select("$2".into());
+            app.on_bar(BarAction::Edit, &mut Vec::new());
+            for emptied in [false, true] {
+                if emptied {
+                    app.composer.clear();
+                }
+                app.notice = None;
+                app.on_hit(button.clone(), &mut Vec::new());
+                let expected = if emptied { "" } else { "mine" };
+                assert_eq!(app.composer.text(), expected, "{button:?}");
+                assert!(
+                    app.notice
+                        .as_deref()
+                        .is_some_and(|notice| notice.starts_with("You are editing a message")),
+                    "{:?}",
+                    app.notice
+                );
+            }
+            let commands = app.on_event(key(KeyCode::Enter));
+            assert!(
+                !commands
+                    .iter()
+                    .any(|command| matches!(command, Command::Edit { .. })),
+                "{commands:?}"
+            );
+
+            // An answer not yet begun takes it, as it takes a typed command.
+            let mut app = chat();
+            app.select("$1".into());
+            app.on_bar(BarAction::Reply, &mut Vec::new());
+            app.on_hit(button.clone(), &mut Vec::new());
+            assert!(app.composer.text().starts_with('/'), "{button:?}");
+        }
+    }
+
+    #[test]
+    fn a_pasted_picture_or_dropped_file_is_no_command_line_in_an_edit() {
+        let mut app = chat();
+        app.select("$2".into());
+        app.on_bar(BarAction::Edit, &mut Vec::new());
+        app.composer.clear();
+        app.tell(Update::PastedImage("/tmp/p.png".into()));
+        assert_eq!(app.composer.text(), "");
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("Send the edit")),
+            "{:?}",
+            app.notice
+        );
+        // A dropped file's path is text there, as any paste.
+        let file = std::env::temp_dir().join(format!("mothrix-dropped-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let dropped = file.to_string_lossy().into_owned();
+        assert_eq!(dropped_file(&dropped), Some(dropped.clone()));
+        app.on_event(Event::Paste(dropped.clone()));
+        std::fs::remove_file(&file).ok();
+        assert_eq!(app.composer.text(), dropped);
+        assert!(matches!(app.compose, Compose::Edit { .. }));
     }
 
     #[test]
