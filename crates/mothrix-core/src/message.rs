@@ -256,7 +256,8 @@ pub fn mentions_kept(text: &str, mentions: Vec<Member>) -> Vec<Member> {
 }
 
 /// The `@word` written right before the cursor (`before`: the text up to
-/// it): the char index of its `@`, and the word after it in lower case.
+/// it): the char index of its `@`, and the word after it, folded
+/// ([`crate::fold`]: lower case, base letters, so "@noel" is for Noël).
 /// Only at the start or after a space, so that an e-mail address is none.
 pub fn mention_query(before: &str) -> Option<(usize, String)> {
     let at = before.rfind('@')?;
@@ -268,7 +269,7 @@ pub fn mention_query(before: &str) -> Option<(usize, String)> {
     if !boundary || query.contains(char::is_whitespace) {
         return None;
     }
-    Some((before[..at].chars().count(), query.to_lowercase()))
+    Some((before[..at].chars().count(), crate::fold::fold(query)))
 }
 
 /// Who of `members` an @-word (`query`, in lower case, without the `@`)
@@ -280,10 +281,10 @@ pub fn mention_matches(members: &[Member], query: &str, own: &str) -> Vec<Member
         .iter()
         .filter(|member| member.user_id != own)
         .filter_map(|member| {
-            let name = member.name.to_lowercase();
-            let local = member.user_id.trim_start_matches('@').to_lowercase();
-            let starts = name.starts_with(query) || local.starts_with(query);
-            (starts || name.contains(query)).then_some((!starts, member))
+            let local = member.user_id.trim_start_matches('@');
+            let starts =
+                crate::fold::starts(&member.name, query) || crate::fold::starts(local, query);
+            (starts || crate::fold::has(&member.name, query)).then_some((!starts, member))
         })
         .collect();
     matches.sort_by_key(|(not_prefix, member)| (*not_prefix, member.name.to_lowercase()));
@@ -871,6 +872,11 @@ mod tests {
         );
         assert_eq!(names(mention_matches(&members, "bo", "@me:x")), ["Bob"]);
         assert_eq!(names(mention_matches(&members, "", "@me:x")).len(), 4);
+        // Typed without the letter's marks, a name with them is found.
+        let marked = [member("@n:x", "Noël"), member("@j:x", "Jürgen")];
+        assert_eq!(names(mention_matches(&marked, "noe", "@me:x")), ["Noël"]);
+        assert_eq!(names(mention_matches(&marked, "jue", "@me:x")), ["Jürgen"]);
+        assert_eq!(mention_query("@Noë"), Some((0, "noe".into())));
 
         // The word right before the cursor, from its `@`.
         assert_eq!(mention_query("hi @An"), Some((3, "an".into())));

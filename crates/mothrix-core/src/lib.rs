@@ -18,6 +18,7 @@ pub mod convert;
 pub mod drafts;
 pub mod emoji;
 pub mod features;
+pub mod fold;
 pub mod folders;
 pub mod format;
 pub mod forward;

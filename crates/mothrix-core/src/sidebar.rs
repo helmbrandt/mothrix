@@ -326,7 +326,7 @@ impl Sidebar<'_> {
     /// subsections with it. With several accounts, each one's rooms come
     /// under a line of their own, unless only one account is shown.
     pub fn rows(&self) -> Vec<Row> {
-        let needle = self.filter.trim().to_lowercase();
+        let needle = crate::fold::fold(self.filter.trim());
         if self.unread_view() {
             return self.unread_rows(&needle);
         }
@@ -336,7 +336,7 @@ impl Sidebar<'_> {
                 .enumerate()
                 .filter(|(_, room)| !room.is_space || room.is_invite)
                 .filter(|(_, room)| account.is_none_or(|account| room.account == account))
-                .filter(|(_, room)| needle.is_empty() || room.name.to_lowercase().contains(&needle))
+                .filter(|(_, room)| needle.is_empty() || crate::fold::has(&room.name, &needle))
                 .map(|(index, room)| (index, self.section_of(room)))
                 .collect()
         };
@@ -373,7 +373,7 @@ impl Sidebar<'_> {
             .iter()
             .enumerate()
             .filter(|(_, room)| !room.is_space || room.is_invite)
-            .filter(|(_, room)| needle.is_empty() || room.name.to_lowercase().contains(needle));
+            .filter(|(_, room)| needle.is_empty() || crate::fold::has(&room.name, needle));
         let mut kept = Vec::new();
         let mut unread = Vec::new();
         for (index, room) in shown {

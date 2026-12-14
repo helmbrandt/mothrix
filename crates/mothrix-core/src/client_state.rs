@@ -804,12 +804,12 @@ impl ClientState {
     /// (`filter`). Spaces and invitations are none.
     pub fn forward_targets(&self, filter: &str) -> Vec<&RoomEntry> {
         let account = self.active_account(None);
-        let needle = filter.trim().to_lowercase();
+        let needle = crate::fold::fold(filter.trim());
         let mut targets: Vec<&RoomEntry> = self
             .rooms
             .iter()
             .filter(|room| !room.is_space && !room.is_invite)
-            .filter(|room| needle.is_empty() || room.name.to_lowercase().contains(&needle))
+            .filter(|room| needle.is_empty() || crate::fold::has(&room.name, &needle))
             .collect();
         targets.sort_by_key(|room| room.account != account);
         targets

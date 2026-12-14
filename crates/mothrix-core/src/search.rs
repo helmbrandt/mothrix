@@ -32,18 +32,18 @@ pub const MAX_HITS: usize = 200;
 const SERVER_PAGE: u32 = 50;
 const SERVER_PAGES: usize = 4;
 
-/// The lowercase words of a query. A message matches when it contains all
-/// of them, in any order.
+/// The words of a query, folded ([`crate::fold`]: lower case, base
+/// letters). A message matches when it contains all of them, in any
+/// order, whatever marks its letters have: "noel" finds "Noël".
 pub fn terms(query: &str) -> Vec<String> {
-    query.split_whitespace().map(str::to_lowercase).collect()
+    query.split_whitespace().map(crate::fold::fold).collect()
 }
 
 pub fn matches(text: &str, terms: &[String]) -> bool {
     if terms.is_empty() {
         return false;
     }
-    let text = text.to_lowercase();
-    terms.iter().all(|term| text.contains(term))
+    terms.iter().all(|term| crate::fold::has(text, term))
 }
 
 /// One line of `text` around the first matching word, at most `width`
@@ -62,8 +62,8 @@ pub fn snippet(text: &str, terms: &[String], width: usize) -> String {
     if width < 3 {
         return "…".repeat(width.min(1));
     }
-    let lower: String = flat.iter().flat_map(|c| c.to_lowercase().next()).collect();
-    let lower: Vec<char> = lower.chars().collect();
+    // A character each, so that a place in it is one in `flat`.
+    let lower: Vec<char> = flat.iter().map(|c| crate::fold::fold_each(*c)).collect();
     // Character position of the earliest matching word.
     let first = terms
         .iter()
@@ -389,6 +389,18 @@ mod tests {
         assert!(matches("On friday we get pizza", &terms));
         assert!(!matches("On friday we get sushi", &terms));
         assert!(!matches("anything", &super::terms("   ")));
+    }
+
+    #[test]
+    fn a_word_is_found_whatever_marks_its_letters_have() {
+        let found = |text: &str, query: &str| matches(text, &terms(query));
+        assert!(found("Ask Noël about the Straße", "noel strasse"));
+        assert!(found("Ask Noel", "noël"));
+        assert!(found("Herr Müller kommt später", "mueller spater"));
+        assert!(!found("Ask Noël", "nol"));
+        // The snippet is cut around the word as it is written.
+        let long = format!("{} Noël was here {}", "x".repeat(60), "y".repeat(60));
+        assert!(snippet(&long, &terms("noel"), 30).contains("Noël was"));
     }
 
     #[test]

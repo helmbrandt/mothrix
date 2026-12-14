@@ -3263,6 +3263,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "unicode-normalization",
  "unicode-width",
  "url",
  "winreg",

@@ -786,6 +786,28 @@ mod tests {
     }
 
     #[test]
+    fn a_room_is_found_by_its_name_typed_without_the_marks_of_its_letters() {
+        let mut state = state();
+        state.rooms[3].name = "Café Müller".into();
+        let found = |state: &ClientState, query: &str| -> Vec<String> {
+            state
+                .find_rooms(query)
+                .into_iter()
+                .map(|room| room.id.as_str().to_owned())
+                .collect()
+        };
+        assert_eq!(found(&state, "cafe"), ["!x"]);
+        assert_eq!(found(&state, "mueller"), ["!x"]);
+        assert_eq!(found(&state, "MULLER"), ["!x"]);
+        let targets: Vec<&str> = state
+            .forward_targets("cafe mul")
+            .into_iter()
+            .map(|room| room.id.as_str())
+            .collect();
+        assert_eq!(targets, ["!x"]);
+    }
+
+    #[test]
     fn the_next_room_goes_round_and_passes_over_invitations() {
         let mut state = state();
         // Listed: Team (!a, !b, !c), then !x, which is an invitation.

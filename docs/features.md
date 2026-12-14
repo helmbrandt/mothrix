@@ -210,7 +210,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
   `Enter` on a result jumps to the message. It searches what this device
   has loaded (encrypted rooms included) plus the server's search for
   unencrypted history. An edited message is found by its words as last
-  edited, not by those edited away. On the iPhone the search lists the chats whose
+  edited, not by those edited away. What is typed finds a word whatever
+  marks its letters have, here and wherever a room or a person is found
+  by name: "noel" finds Noël, "muller" and "mueller" Müller, "strasse"
+  Straße (the server's own search, for unencrypted history this device
+  has not loaded, matches as the server does). On the iPhone the search lists the chats whose
   name has the words too, as they are typed (also those the unread view
   leaves out)
 
