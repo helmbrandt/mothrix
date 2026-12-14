@@ -165,6 +165,10 @@ mostly; until then App Store Connect refuses it with a 404 about the
 build), it adds it to the external group "void" (there is an internal
 "void" too, which gets every build by itself). Started by hand with
 "hand_out", the workflow does only this, for the newest build.
+The testers get no mail or push about a build (the script switches the
+build's "notify testers" off before it hands it out; it is in their
+TestFlight app all the same). With `NOTIFY_TESTERS=true` in the step's
+environment they are told as Apple does.
 Each build's notes end with "Built from" and its commit: that is where
 the next build's notes start (before there is one, after the last release
 tag).

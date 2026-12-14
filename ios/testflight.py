@@ -10,6 +10,8 @@ with ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file),
 UPLOAD_STARTED (when the upload began, ISO 8601 with its offset: the
 build is the newest one uploaded since; without it the newest one),
 BUNDLE_ID and GROUP (the external group's name) in the environment.
+The testers get no mail or push about the build (it is in their
+TestFlight app all the same), unless NOTIFY_TESTERS is `true`.
 
 Each build's notes end with the commit it was built from, which is how
 the next build knows where its notes start. Before there is one (or when
@@ -367,6 +369,8 @@ def hand_out(api, app, build, name):
     if not groups:
         sys.exit(f"No external TestFlight group called {name}.")
 
+    quiet(api, build)
+
     # External testers get a build only after Apple's beta review, and
     # until then App Store Connect will not put it into an external group
     # (it answers 404, "no resource of type builds"). So: review first.
@@ -401,6 +405,31 @@ def hand_out(api, app, build, name):
         api.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
                  {"data": [{"type": "builds", "id": build}]})
         print(f"Added to the group {group['attributes'].get('name')}.", flush=True)
+
+
+def quiet(api, build):
+    """No mail and no push to the testers about this build (TestFlight's
+    "notify testers" of the build, on by itself): it is in their
+    TestFlight app all the same. With NOTIFY_TESTERS=true in the
+    environment they are told as Apple does. Said before the build is
+    handed out; a refusal does not keep it from the testers."""
+    if os.environ.get("NOTIFY_TESTERS", "").lower() == "true":
+        return
+    detail = (api.get(f"/builds/{build}/buildBetaDetail").get("data") or {})
+    if not detail.get("id"):
+        print("Testers' notification: no beta detail to switch it off in.", flush=True)
+        return
+    if (detail.get("attributes") or {}).get("autoNotifyEnabled") is False:
+        print("Testers are not notified of this build.", flush=True)
+        return
+    answer = api.call("PATCH", f"/buildBetaDetails/{detail['id']}", {"data": {
+        "type": "buildBetaDetails", "id": detail["id"],
+        "attributes": {"autoNotifyEnabled": False},
+    }}, ok_codes=(403, 404, 409, 422))
+    if answer and answer.get("status"):
+        print(f"Testers' notification stays on ({answer['status']}): {apple_said(answer)}", flush=True)
+    else:
+        print("Testers are not notified of this build.", flush=True)
 
 
 def apple_said(answer):
