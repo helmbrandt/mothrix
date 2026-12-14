@@ -35,6 +35,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 from datetime import datetime
 import urllib.parse
 
@@ -160,6 +161,23 @@ def changelog_section(version, text):
     return section.replace("**", "").replace("`", "").strip()
 
 
+def taken(text):
+    """`text` without what TestFlight refuses in "What to Test" (409,
+    "contains invalid characters", seen for ✕ on 2026-12-14): symbols
+    and emoji (Unicode's "other symbol", and all past the basic plane).
+    A cross or a tick is the letter or word for it, the rest goes."""
+    words = {"✕": "x", "✖": "x", "✗": "x", "✓": "ok", "✔": "ok"}
+    out = []
+    for c in text:
+        if c in words:
+            out.append(words[c])
+        elif ord(c) > 0xFFFF or unicodedata.category(c) in ("So", "Cs", "Co", "Cn"):
+            continue
+        else:
+            out.append(c)
+    return "".join(out)
+
+
 def notes(since, head, changelog, built=True):
     """What changed from `since` (a commit, or None: everything) to
     `head`: the subjects of the commits that touch the app (newest
@@ -176,11 +194,11 @@ def notes(since, head, changelog, built=True):
         if re.fullmatch(r"\d+\.\d+\.\d+", subject):
             # A release: its notes, where it has a section (a version
             # tagged and never released has none, and says nothing).
-            section = changelog_section(subject, changelog)
+            section = taken(changelog_section(subject, changelog) or "")
             if section:
                 entries.append(f"Release {subject}:\n{section}")
         else:
-            entries.append("• " + subject)
+            entries.append("• " + taken(subject))
     end = "\n\n" + MARK + head[:12] if built else ""
     if not entries:
         return "Nothing changed for the app since the last build." + end
