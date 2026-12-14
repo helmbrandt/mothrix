@@ -3,6 +3,23 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.21.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Added
+
+- In the unread view, a chat that was read stays among the unread ones while it is open, and after that for as many seconds as the new setting "A chat read" says (`unread_linger`; at once by default). Going on to the next unread chat then does not find the list moved.
+
+### Changed
+
+- In the desktop GUI and the iPhone app, a conversation with unread messages opens at the line over them, not at its end.
+
+### Fixed
+
+- A search in all chats left out messages that a search in one chat found: of a server's hits (unencrypted rooms) only its first few were taken. They are now asked for newest first, page after page.
+- In the desktop GUI and the iPhone app, a new message coming in at the end of a conversation could make it stutter.
+
 ## 0.20.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
