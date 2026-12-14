@@ -635,10 +635,31 @@ mod tests {
             ])
         );
 
-        // The rest of the unread on top; then pinned rooms, read or not,
-        // and an own section with its subsection, each under its header.
+        // What is unread on top, the chats of the kept sections among
+        // it (none indented there); then pinned rooms that are read.
         app.state.prefs.unread_pinned = true;
         app.state.prefs.keep_section_unread("Team", true);
+        assert_eq!(
+            labels(&app),
+            owned(&[
+                ("UNREAD", false),
+                ("Pager · Work", false),
+                ("Standup · Work", false),
+                ("News · default", false),
+                ("PINNED", false),
+                ("Family · default", false),
+            ])
+        );
+
+        // Read, they are back in their section, with its subsection,
+        // each under its header.
+        let mut read = app.state.rooms.clone();
+        for room in &mut read {
+            if room.name != "News" {
+                (room.unread, room.mentions) = (0, 0);
+            }
+        }
+        app.tell(Update::Rooms(read));
         assert_eq!(
             labels(&app),
             owned(&[
@@ -661,7 +682,6 @@ mod tests {
             labels(&app),
             owned(&[
                 ("UNREAD", false),
-                ("Standup · Work", false),
                 ("News · default", false),
                 ("Team", false),
                 ("Ops", true),

@@ -48,7 +48,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   something new, from all accounts and sections in one list, mentions
   first. It can list pinned rooms (settings, "Unread view") and own
   sections you mark (`u` in the sections dialog, `G`) too, read or not,
-  each under its header below the unread ones; this is kept per device. In the
+  each under its header below the unread ones: a chat of theirs with
+  something new is up among the unread ones, and back in its section
+  once it is read; this is kept per device. In the
   iPhone app and the desktop GUI: "Unread view" in the settings for the
   pinned rooms, and for a section "Also in the unread view" in its menu
   under "Own sections" there (marked `●`). The view is on again at the

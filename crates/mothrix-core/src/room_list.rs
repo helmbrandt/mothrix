@@ -361,19 +361,21 @@ mod tests {
 
         // Team kept: its header folds there, under a key of its own.
         state.keep_section_unread("Team", true);
-        let (kept, foldable) = header(&state, 2);
+        let (kept, foldable) = header(&state, 3);
         assert_eq!(kept, ":unread:Team");
         assert!(foldable);
         assert!(state.fold(&kept));
         let lines = state.sidebar("").lines();
-        assert!(lines[2].folded);
-        // What else is unread (!x) on top, then its header, folded.
+        assert!(lines[3].folded);
+        // What is unread on top, Team's unread chat (!a) among it, then
+        // its header, folded over the ones read.
         let rooms: Vec<&str> = lines.iter().map(|line| line.label.as_str()).collect();
-        assert_eq!(rooms, ["UNREAD", "X", "Team"]);
+        assert_eq!(rooms, ["UNREAD", "A", "X", "Team"]);
         assert_eq!(
-            state.sidebar("").room_fold_key(&state.rooms[0]).as_deref(),
+            state.sidebar("").room_fold_key(&state.rooms[1]).as_deref(),
             Some(":unread:Team")
         );
+        assert_eq!(state.sidebar("").room_fold_key(&state.rooms[0]), None);
         assert_eq!(state.sidebar("").room_fold_key(&state.rooms[3]), None);
 
         // The list of all chats is as it was, and folds on its own.
@@ -387,6 +389,35 @@ mod tests {
         assert_eq!(state.folded.keys(), [":unread:Crew", "Crew"]);
         state.folded.forget_section("Crew", &accounts);
         assert!(state.folded.is_empty());
+    }
+
+    #[test]
+    fn a_kept_section_s_unread_chat_is_among_the_unread_ones_until_it_is_read() {
+        let mut state = state();
+        // Pinned rooms are kept by default: !x is pinned, Team is kept too.
+        state.rooms[3].favourite = true;
+        state.keep_section_unread("Team", true);
+        state.set_unread_only(true);
+        let labels = |state: &ClientState| -> Vec<String> {
+            state
+                .sidebar("")
+                .lines()
+                .into_iter()
+                .map(|line| line.label)
+                .collect()
+        };
+        assert_eq!(labels(&state), ["PINNED", "X", "Team", "A", "B", "C"]);
+        // Something new in a pinned room and in one of Team: both up,
+        // a mention first; the others stay in their sections.
+        state.rooms[3].unread = 1;
+        state.rooms[1].mentions = 1;
+        assert_eq!(labels(&state), ["UNREAD", "B", "X", "Team", "A", "C"]);
+        // Read, the open one too: back where it was.
+        state.open_room = Some("!b".into());
+        state.rooms[1].mentions = 0;
+        assert_eq!(labels(&state), ["UNREAD", "X", "Team", "A", "B", "C"]);
+        state.rooms[3].unread = 0;
+        assert_eq!(labels(&state), ["PINNED", "X", "Team", "A", "B", "C"]);
     }
 
     #[test]
@@ -409,7 +440,6 @@ mod tests {
     fn a_subsection_the_unread_view_keeps_shows_under_a_parent_folded_in_the_list() {
         let mut state = ClientState::new(vec![account("default")]);
         state.rooms = ["!a", "!b"].map(room).into();
-        state.rooms[1].unread = 1;
         state.sections = OwnSections::new(vec![
             Section {
                 name: "Work".into(),

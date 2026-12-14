@@ -290,7 +290,8 @@ impl Sidebar<'_> {
                 let section = self.section_of(room);
                 Line {
                     label,
-                    indent: section.contains('/') && (!self.unread_view() || self.kept(&section)),
+                    indent: section.contains('/')
+                        && (!self.unread_view() || self.under_kept(room, &section)),
                     unread: room.unread as usize,
                     mentions: room.mentions as usize,
                     folded: false,
@@ -374,7 +375,7 @@ impl Sidebar<'_> {
         let mut unread = Vec::new();
         for (index, room) in shown {
             let section = self.section_of(room);
-            if self.kept(&section) {
+            if self.under_kept(room, &section) {
                 kept.push((index, section));
             } else if room.unread > 0
                 || room.mentions > 0
@@ -395,6 +396,14 @@ impl Sidebar<'_> {
         // Under them, as in the list, folded apart from it.
         rows.extend(self.section_rows(&kept, None, needle, true));
         rows
+    }
+
+    /// Whether the unread view lists `room` under the header of its
+    /// section `title`, which it keeps: while the room is read. One with
+    /// something new is among the unread ones, and back in its section
+    /// once it is read (there it stays listed, open or not).
+    fn under_kept(&self, room: &RoomEntry, title: &str) -> bool {
+        self.kept(title) && room.unread == 0 && room.mentions == 0
     }
 
     /// Whether the unread view lists the section `title` whole: pinned
@@ -469,10 +478,11 @@ impl Sidebar<'_> {
     }
 
     /// The fold key of the section `room` is listed in, where it can be
-    /// folded: in the unread view only a section it keeps.
+    /// folded: in the unread view only a section it keeps, and there
+    /// only for a chat that is read (an unread one is among the unread).
     pub fn room_fold_key(&self, room: &RoomEntry) -> Option<String> {
         let title = self.section_of(room);
-        if self.unread_view() && !self.kept(&title) {
+        if self.unread_view() && !self.under_kept(room, &title) {
             return None;
         }
         Some(self.section_fold_key(Some(room.account), &title))
