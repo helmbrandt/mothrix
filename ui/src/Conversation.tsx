@@ -357,6 +357,9 @@ const bubbleClass = (own: boolean) =>
 /** How wide a bubble may be. */
 const bubbleWidth = () => Math.round(Math.min(paneWidth(), 900) * 0.78);
 
+/** A poll's card: most of the pane's width (its row's padding off). */
+const pollWidth = () => Math.round((Math.min(paneWidth(), 900) - 24) * 0.85);
+
 /** A picture filling its bubble; a tap shows it whole. */
 function Picture(props: { message: Message; row: Row; src: string; marked: boolean }) {
   const m = props.message;
@@ -384,7 +387,10 @@ function PollCard(props: { message: Message; row: Row; poll: Poll; vote: boolean
   const total = Math.max(1, poll.voter_count);
   const shown = poll.results_visible || poll.is_ended;
   return (
-    <View class="w-[85%] rounded-[20px] bg-card border border-border p-3.5 gap-2">
+    // A width in points: around it are views as wide as what they hold
+    // (the menu, the swipe), where a share of the width is none, and a
+    // long line of voters made the card wider than the screen.
+    <View testID="poll" class="rounded-[20px] bg-card border border-border p-3.5 gap-2" style={{ width: pollWidth() }}>
       <Text class="text-[12px] font-semibold" style={{ color: props.message.sender_color }}>
         {props.message.sender_name} ·{" "}
         {poll.is_ended ? "poll ended" : poll.max_selections > 1 ? "poll, several answers" : "poll"}

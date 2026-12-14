@@ -465,3 +465,17 @@ test("a conversation with unread messages opens at the line over them, not at it
   expect(y("text:message 29") < y("text:NEW")).toBe(true);
   expect(y("text:message 59") > box).toBe(true);
 });
+
+test("a poll with a long line of voters is no wider than the screen", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  const poll = told.snapshot.items.find((item: { kind: unknown }) => typeof item.kind === "object").kind.Poll;
+  poll.results_visible = true;
+  poll.voter_count = 12;
+  poll.answers[0].voters = Array.from({ length: 12 }, (_, n) => `Somebody With A Long Name ${n}`);
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("id:poll");
+  const card = app.layout("id:poll");
+  const pane = app.layout("id:messages");
+  expect(card && pane && card.x >= 0 && card.x + card.width <= pane.width).toBe(true);
+});
