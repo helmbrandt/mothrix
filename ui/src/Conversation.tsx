@@ -479,9 +479,8 @@ const MARKER_ABOVE = 96;
 /** An opening conversation shows once its layout was quiet this long
  * (ms), at the latest after `PLACED_LATEST`; it is kept where it starts
  * as its rows and pictures come for `PLACING`. */
-/** How long the messages last shown stay where the state has none (ms),
- * and how many of the newest say that a list is the same conversation's. */
-const HELD_MS = 1500;
+/** How many of the newest messages say that a list is the same
+ * conversation's as the one shown. */
 const SAME_TAIL = 8;
 const PLACED_QUIET = 90;
 const PLACED_LATEST = 600;
@@ -624,24 +623,11 @@ export function Conversation(props: {
   // that did not change): a message whose picture came is a copy with
   // it, made once for that message and picture.
   const withPicture = new WeakMap<Message, Message>();
-  // The messages last shown stay for a moment where the state has none
-  // (told anew: the app back from another one, its account syncing
-  // again), so that the same ones coming back are no empty screen
-  // between. Another conversation's replace them when they come.
+  // The messages shown last: the same ones told again are not placed anew.
   let last: Message[] = [];
-  const gone = signal(false);
-  effect(() => {
-    if (items().length) return void gone.set(false);
-    const timer = setTimeout(() => gone.set(true), HELD_MS);
-    return () => clearTimeout(timer);
-  });
-  const held = computed(() => {
-    const list = items();
-    return list.length || gone() ? list : last;
-  });
   const shown = computed(() => {
     const got = pictures();
-    return held().map((m) => {
+    return items().map((m) => {
       const url = m.image ? got[m.event_id] : undefined;
       if (!url) return m;
       const made = withPicture.get(m);

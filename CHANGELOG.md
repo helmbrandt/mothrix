@@ -3,6 +3,22 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.24.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Added
+
+- On the iPhone, a picture opens in a viewer of the app's own: pulled down (or with ✕) it closes, pinched or tapped twice it is larger, and it can be shared. Other files open in Quick Look as before.
+
+### Changed
+
+- Testers of the iPhone app get no mail about each new TestFlight build; it is in their TestFlight app all the same.
+
+### Fixed
+
+- In the desktop GUI and the iPhone app, every page was made anew whenever an account's sync state changed, the conversation shown with it: its messages went and came back, each time the app came to the front, and it could jump while a room opened.
+
 ## 0.23.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
