@@ -470,6 +470,12 @@ function tappable(body: JSX.Element, m: Message, picture: string | undefined, ru
 /** How much of what was read shows above the line over the unread
  * messages when a conversation opens at it (points). */
 const MARKER_ABOVE = 96;
+/** An opening conversation shows once its layout was quiet this long
+ * (ms), at the latest after `PLACED_LATEST`; it is kept where it starts
+ * as its rows and pictures come for `PLACING`. */
+const PLACED_QUIET = 90;
+const PLACED_LATEST = 600;
+const PLACING = 2500;
 
 /** Pulled left by more than this (points), a message is replied to. */
 const SWIPE_TO_REPLY = 60;
@@ -638,6 +644,14 @@ export function Conversation(props: {
   let glide = false;
   let glidesUntil = 0;
   const toEnd = (animated: boolean) => {
+    // A conversation still being placed is put where it starts, at once.
+    if (placing) return void place();
+    // Nothing gliding: at once, so that what grew is not seen out of
+    // place until a timer runs.
+    if (!animated && !glide && Date.now() >= glidesUntil) {
+      scroller?.scrollToEnd({ animated: false });
+      return;
+    }
     glide ||= animated || Date.now() < glidesUntil;
     if (ending) clearTimeout(ending);
     ending = setTimeout(() => {
@@ -650,24 +664,78 @@ export function Conversation(props: {
   cleanup(() => ending && clearTimeout(ending));
   // Where the line over the unread messages is in the scroll view.
   let markerTop: number | undefined;
-  // A conversation that opens is shown once it is where it starts (its
-  // end, or the line over what is unread), not while it gets there: its
-  // messages are laid out from the top first, and showed there for a
-  // moment before they jumped.
+  // A conversation that opens is placed where it starts (its end, or
+  // the line over what is unread) and shown once it is there. Its
+  // messages come in parts and are laid out from the top, and their
+  // pictures after them: every layout while it is being placed puts it
+  // there again at once, without a glide, and it shows (fading in) when
+  // the layout has been quiet for a moment. Placing ends when the user
+  // scrolls, or some seconds after the opening.
+  let placing: "end" | "marker" | undefined;
   const seen = createAnimatedValue(1);
-  let showing: ReturnType<typeof setTimeout> | undefined;
-  const hideUntilPlaced = () => {
-    seen.set(0);
-    if (showing) clearTimeout(showing);
-    // At the latest: never left unseen.
-    showing = setTimeout(show, 700);
-  };
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  let latest: ReturnType<typeof setTimeout> | undefined;
+  let placed: ReturnType<typeof setTimeout> | undefined;
+  let hidden = false;
   const show = () => {
-    if (showing) clearTimeout(showing);
-    showing = undefined;
-    void seen.timing(1, { duration: 90 });
+    if (quiet) clearTimeout(quiet);
+    if (latest) clearTimeout(latest);
+    quiet = latest = undefined;
+    if (!hidden) return;
+    hidden = false;
+    void seen.timing(1, { duration: 160 });
   };
-  cleanup(() => showing && clearTimeout(showing));
+  const place = () => {
+    if (!placing) return;
+    if (placing === "marker") {
+      // Not laid out yet: its row's layout places again.
+      if (markerTop === undefined) return;
+      scroller?.scrollTo({ y: Math.max(0, markerTop - MARKER_ABOVE), animated: false });
+    } else {
+      scroller?.scrollToEnd({ animated: false });
+    }
+    if (hidden) {
+      if (quiet) clearTimeout(quiet);
+      quiet = setTimeout(show, PLACED_QUIET);
+    }
+  };
+  const stopPlacing = () => {
+    placing = undefined;
+    if (placed) clearTimeout(placed);
+    placed = undefined;
+    show();
+  };
+  const startPlacing = (at: "end" | "marker") => {
+    if (ending) clearTimeout(ending);
+    ending = undefined;
+    glide = false;
+    glidesUntil = 0;
+    placing = at;
+    atEnd.set(at === "end");
+    hidden = true;
+    seen.set(0);
+    if (latest) clearTimeout(latest);
+    // At the latest: never left unseen. A line over the unread ones that
+    // was never laid out: the end, as without it.
+    latest = setTimeout(() => {
+      if (placing === "marker" && markerTop === undefined) {
+        placing = "end";
+        atEnd.set(true);
+      }
+      place();
+      show();
+    }, PLACED_LATEST);
+    if (placed) clearTimeout(placed);
+    placed = setTimeout(() => {
+      placed = undefined;
+      placing = undefined;
+    }, PLACING);
+    // What is laid out already.
+    setTimeout(place, 0);
+  };
+  cleanup(() => {
+    for (const timer of [quiet, latest, placed]) if (timer) clearTimeout(timer);
+  });
   // To the newest message: the ↓ button, and the desktop's shortcut for
   // the conversation shown last.
   const toNewest = () => {
@@ -691,7 +759,8 @@ export function Conversation(props: {
     const last = list.length ? keyOf(list[list.length - 1]) : "";
     if (last === newest) return;
     newest = last;
-    if (isAtEnd()) toEnd(true);
+    // No glide while the conversation is placed: its messages coming.
+    if (isAtEnd()) toEnd(!placing);
   });
   // The keyboard coming or going changes what fits, and so does the
   // line that names the next unread chat: the end stays in view.
@@ -709,44 +778,10 @@ export function Conversation(props: {
       shownFor = count;
       // Not when a message is to be shown instead (a search hit).
       if (untracked(reveal)) return;
-      hideUntilPlaced();
       // With unread messages, at the line over them (some of what was
       // read above it), not at the end, which would pass them by.
-      if (untracked(items).some((m) => m.kind === "ReadMarker")) {
-        atEnd.set(false);
-        const toMarker = () => {
-          if (markerTop === undefined) return false;
-          // What asked for the end before this was known (the first
-          // messages coming) is not to pass the line by.
-          if (ending) clearTimeout(ending);
-          ending = undefined;
-          scroller?.scrollTo({ y: Math.max(0, markerTop - MARKER_ABOVE), animated: false });
-          setTimeout(show, 60);
-          return true;
-        };
-        let tries = 0;
-        // Once it is laid out; never laid out: the end, as without it.
-        const jump = () => {
-          if (toMarker()) return;
-          if (tries++ < 10) return void setTimeout(jump, 100);
-          atEnd.set(true);
-          toEnd(false);
-          setTimeout(show, 140);
-        };
-        setTimeout(jump, 50);
-        // Again once the rows settled, unless the user went elsewhere.
-        setTimeout(() => !userScrolls && !isAtEnd() && toMarker(), 500);
-        return;
-      }
-      atEnd.set(true);
-      setTimeout(() => {
-        scroller?.scrollToEnd({ animated: false });
-        // Shown once the rows that were laid out since are followed too.
-        setTimeout(show, 140);
-      }, 50);
-      // Again once the rows settled (pictures, polls: the desktop lays
-      // them out later).
-      setTimeout(() => isAtEnd() && scroller?.scrollToEnd({ animated: false }), 500);
+      markerTop = undefined;
+      startPlacing(untracked(items).some((m) => m.kind === "ReadMarker") ? "marker" : "end");
     }
   });
   // Where each message is in the scroll view (its rows' layout), to jump to.
@@ -825,7 +860,11 @@ export function Conversation(props: {
               // to stay where it stopped.
               if (now !== isAtEnd() && (now || userScrolls)) atEnd.set(now);
             }}
-            onScrollDragStart={() => (userScrolls = true)}
+            onScrollDragStart={() => {
+              userScrolls = true;
+              // The user's hand ends the placing.
+              stopPlacing();
+            }}
             onScrollDragEnd={(e: { offset: { y: number } }) => {
               userScrolls = false;
               // Dragged at the very top: the messages before these.
@@ -838,7 +877,8 @@ export function Conversation(props: {
             <View style={{ opacity: seen }} onLayout={({ bounds }) => {
               if (bounds.size.height !== contentHeight) {
                 contentHeight = bounds.size.height;
-                if (isAtEnd()) toEnd(false);
+                if (placing) place();
+                else if (isAtEnd()) toEnd(false);
               }
             }}>
             {() =>
@@ -855,7 +895,10 @@ export function Conversation(props: {
                     return (
                       <View
                         onLayout={({ bounds }) => {
-                          if (item().kind === "ReadMarker") markerTop = bounds.origin.y;
+                          if (item().kind === "ReadMarker" && markerTop !== bounds.origin.y) {
+                            markerTop = bounds.origin.y;
+                            if (placing === "marker") place();
+                          }
                           if (item().event_id) rowTop.set(item().event_id, bounds.origin.y);
                         }}
                       >
