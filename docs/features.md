@@ -376,7 +376,7 @@ Everything the terminal client can do, by topic. Keys and commands are in
   bottom); a room's row pulled to the left is read (or, with nothing
   new in it, marked unread), pulled to the right pinned or unpinned;
   in a conversation the room's name in the bar opens its info, and a
-  button beside the newest messages opens the next chat with something
+  button over the message box opens the next chat with something
   unread, without going back to the list; the search has its field at
   the bottom, above the keyboard, and what it finds grows upwards from
   it

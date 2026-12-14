@@ -674,9 +674,11 @@ export function Conversation(props: {
     newest = last;
     if (isAtEnd()) toEnd(true);
   });
-  // The keyboard coming or going changes what fits: the end stays in view.
+  // The keyboard coming or going changes what fits, and so does the
+  // line that names the next unread chat: the end stays in view.
   effect(() => {
     keyboardFrame();
+    nextUnread();
     if (isAtEnd()) toEnd(false);
   });
   // A conversation Rust opened anew (back from a thread) starts at its
@@ -783,6 +785,7 @@ export function Conversation(props: {
             few hundred at most. Dragging down at the top loads older ones. */}
         <View class="flex-1">
           <Scroll
+            testID="messages"
             ref={(ref: ScrollRef) => (scroller = ref)}
             class="flex-1"
             contentClass="pb-2 grow justify-end"
@@ -864,25 +867,28 @@ export function Conversation(props: {
               </View>
             )
           }
-          {/* The next chat with something unread, without going back to
-              the list (the desktop has the list beside it). */}
-          {() => {
-            const next = onDesktop() ? undefined : roomOf(nextUnread());
-            return next ? (
+        </View>
+        {/* The next chat with something unread, without going back to
+            the list (the desktop has the list beside it): in a line of
+            its own over the message box, so that it covers no message. */}
+        {() => {
+          const next = onDesktop() ? undefined : roomOf(nextUnread());
+          return next ? (
+            <View class="flex-row px-3 pt-1 pb-1.5">
               <View
                 testID="next-unread"
                 role="button"
                 accessibilityLabel={`Next unread: ${next.name}`}
                 onPress={() => act("open", { room: next.id })}
-                class="absolute left-3 bottom-3 h-10 max-w-[70%] flex-row items-center gap-2 px-4 rounded-full bg-card border border-border shadow-md active:opacity-60"
+                class="h-8 max-w-[80%] flex-row items-center gap-2 px-3.5 rounded-full bg-card border border-border active:opacity-60"
               >
                 <View class="w-2 h-2 rounded-full bg-primary" />
                 <Text class="shrink text-[14px] font-semibold text-foreground line-clamp-1">{next.name}</Text>
                 <Text class="text-[16px] text-primary">›</Text>
               </View>
-            ) : null;
-          }}
-        </View>
+            </View>
+          ) : null;
+        }}
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
         {box ? <MessageBox model={box} onPage={props.onPage} sent={toNewest} /> : null}
       </View>

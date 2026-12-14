@@ -428,6 +428,12 @@ test("the next unread chat is offered beside the message box as Rust names it, a
   expect(app.count("id:next-unread")).toBe(0);
   await app.host.send("event", JSON.stringify({ type: "next_unread", room: "work/!b" }));
   await app.waitFor("id:next-unread");
+  // In a line of its own between the messages and the box: over no message.
+  const edge = (selector: string) => app.layout(selector)!;
+  const [pill, newest, box] = [edge("id:next-unread"), edge("text:Yes!"), edge("id:composer")];
+  expect(pill.y + pill.height <= box.y).toBe(true);
+  expect(app.layout("id:messages")!.y + app.layout("id:messages")!.height <= pill.y).toBe(true);
+  expect(newest.y < pill.y).toBe(true);
   await app.press("id:next-unread");
   await app.waitUntil(() => sent(app).some((action) => action.type === "open"));
   expect(sent(app).find((action) => action.type === "open").room).toBe("work/!b");
