@@ -3,6 +3,25 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.20.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Changed
+
+- In the unread view, a chat of a section it keeps (the pinned rooms, an own section picked for it) is up among the unread ones while it has something new, and back under its section once it is read. In the terminal, the desktop GUI and the iPhone app alike.
+
+### Added
+
+- A room can be marked unread, from its menu in the room list of the desktop GUI and the iPhone app ("Mark as unread"); reading it clears the mark.
+- The iPhone app, in reach of the thumb:
+  - The unread view can list its chats from the bottom up, the first one just above the bar (Settings, "Unread chats": at the bottom).
+  - A room's row pulled to the left is read (or, with nothing new in it, marked unread); pulled to the right it is pinned or unpinned.
+  - In a conversation, a button at the bottom names the next chat with something unread and opens it, without going back to the list.
+  - The search has its field at the bottom, above the keyboard; what it finds grows upwards from it.
+  - The room's name at the top of a conversation opens its info.
+  - The bar of the room list has no "New" where every account is in IServ mode.
+
 ## 0.19.3
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
