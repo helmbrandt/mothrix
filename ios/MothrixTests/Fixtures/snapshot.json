@@ -8448,6 +8448,7 @@
         "link_previews": false,
         "long_messages": 15,
         "mixed_list": false,
+        "next_unread_button": true,
         "notification_text": true,
         "notifications": true,
         "proxy": "",
@@ -8576,6 +8577,15 @@
           "label": "Unread chats",
           "note": "At the bottom: the unread view lists its chats upwards from the bar, in reach of the thumb.",
           "value": "at the top"
+        },
+        {
+          "group": "Room list",
+          "key": "next_unread_button",
+          "kind": "switch",
+          "label": "Next unread chat",
+          "note": "In a conversation, a button over the message box opens the next chat with something unread.",
+          "on": true,
+          "value": "offered"
         },
         {
           "choices": [

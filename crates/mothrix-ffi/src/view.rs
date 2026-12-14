@@ -1704,6 +1704,10 @@ impl View {
     }
 
     fn next_unread(&self) -> Option<RoomKey> {
+        // Not offered (the preference): none to name.
+        if !self.state.prefs.next_unread_button {
+            return None;
+        }
         self.state.next_unread().map(|room| room.id.clone())
     }
 
@@ -5808,6 +5812,20 @@ mod tests {
         assert_eq!(told(&mut view), Some(Some("!c".into())));
         view.tell(rooms([0, 0, 0]));
         assert_eq!(told(&mut view), Some(None));
+        // Not offered (the preference): none is named; offered again, it is.
+        view.tell(rooms([0, 0, 3]));
+        assert_eq!(told(&mut view), Some(Some("!c".into())));
+        let offered = |view: &mut View, value: bool| {
+            view.act(Action::SetPref {
+                name: "next_unread_button".into(),
+                value: serde_json::json!(value),
+            });
+        };
+        offered(&mut view, false);
+        assert_eq!(told(&mut view), Some(None));
+        assert_eq!(view.snapshot().next_unread, None);
+        offered(&mut view, true);
+        assert_eq!(told(&mut view), Some(Some("!c".into())));
     }
 
     #[test]

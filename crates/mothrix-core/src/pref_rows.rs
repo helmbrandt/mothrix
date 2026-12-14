@@ -109,6 +109,15 @@ pub const DEFS: &[Def] = &[
         &[Iphone],
     ),
     def(
+        "next_unread_button",
+        "Next unread chat",
+        Some(
+            "In a conversation, a button over the message box opens the next chat with something unread.",
+        ),
+        ROOM_LIST,
+        &[Iphone],
+    ),
+    def(
         "mixed_list",
         "Rooms and people",
         None,
@@ -511,6 +520,7 @@ fn row(def: &Def, prefs: &Prefs, sections: &[Section]) -> PrefRow {
             )
         }
         "unread_from_bottom" => yes_no(prefs.unread_from_bottom, "at the bottom", "at the top"),
+        "next_unread_button" => switch(prefs.next_unread_button, "offered", "not offered"),
         "mixed_list" => yes_no(prefs.mixed_list, "one list", "separate sections"),
         "spaces" => switch(prefs.spaces, "group the room list", "not used"),
         "unread_pinned" => {

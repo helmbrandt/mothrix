@@ -84,7 +84,9 @@ no settings until the file is put right.
   with on the iPhone; empty, the default: nothing); for the iPhone app
   only: `unread_from_bottom` (`true`: the unread view lists its chats
   from the bottom up, the first one just above the bar; the default
-  `false`: from the top)
+  `false`: from the top) and `next_unread_button` (`false`: no button
+  to the next unread chat over a conversation's message box; the
+  default `true`: offered)
 - `proxy = "http://proxy:3128"` for networks without a direct way out:
   every connection goes through it (`https://` and `socks5://`,
   `socks5h://`, `socks4://` proxies work too; `socks://`, as some

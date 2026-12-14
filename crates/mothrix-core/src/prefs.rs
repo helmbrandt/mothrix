@@ -165,6 +165,10 @@ pub struct Prefs {
     /// from the top, as the whole list).
     #[serde(default)]
     pub unread_from_bottom: bool,
+    /// The iPhone app: in a conversation, a button over the message box
+    /// names the next chat with something unread and opens it.
+    #[serde(default = "default_true")]
+    pub next_unread_button: bool,
     /// How many seconds a chat that was read stays among the unread ones
     /// of the unread view after it is no longer the open one, before it
     /// goes (back to its section, where the view keeps that): time to go
