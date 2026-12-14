@@ -479,6 +479,10 @@ const MARKER_ABOVE = 96;
 /** An opening conversation shows once its layout was quiet this long
  * (ms), at the latest after `PLACED_LATEST`; it is kept where it starts
  * as its rows and pictures come for `PLACING`. */
+/** How long the messages last shown stay where the state has none (ms),
+ * and how many of the newest say that a list is the same conversation's. */
+const HELD_MS = 1500;
+const SAME_TAIL = 8;
 const PLACED_QUIET = 90;
 const PLACED_LATEST = 600;
 const PLACING = 2500;
@@ -620,9 +624,24 @@ export function Conversation(props: {
   // that did not change): a message whose picture came is a copy with
   // it, made once for that message and picture.
   const withPicture = new WeakMap<Message, Message>();
+  // The messages last shown stay for a moment where the state has none
+  // (told anew: the app back from another one, its account syncing
+  // again), so that the same ones coming back are no empty screen
+  // between. Another conversation's replace them when they come.
+  let last: Message[] = [];
+  const gone = signal(false);
+  effect(() => {
+    if (items().length) return void gone.set(false);
+    const timer = setTimeout(() => gone.set(true), HELD_MS);
+    return () => clearTimeout(timer);
+  });
+  const held = computed(() => {
+    const list = items();
+    return list.length || gone() ? list : last;
+  });
   const shown = computed(() => {
     const got = pictures();
-    return items().map((m) => {
+    return held().map((m) => {
       const url = m.image ? got[m.event_id] : undefined;
       if (!url) return m;
       const made = withPicture.get(m);
@@ -711,15 +730,17 @@ export function Conversation(props: {
     placed = undefined;
     show();
   };
-  const startPlacing = (at: "end" | "marker") => {
+  const startPlacing = (at: "end" | "marker", hide: boolean) => {
     if (ending) clearTimeout(ending);
     ending = undefined;
     glide = false;
     glidesUntil = 0;
     placing = at;
     atEnd.set(at === "end");
-    hidden = true;
-    seen.set(0);
+    if (hide) {
+      hidden = true;
+      seen.set(0);
+    }
     if (latest) clearTimeout(latest);
     // At the latest: never left unseen. A line over the unread ones that
     // was never laid out: the end, as without it.
@@ -778,27 +799,31 @@ export function Conversation(props: {
   // A conversation Rust opened anew (back from a thread) starts at its
   // newest message, once its messages are there.
   let shownFor = -1;
-  // Whether its messages were gone since it was placed: another
-  // conversation's are (the state empties them), the same one's told
-  // again are not.
-  let emptied = true;
   effect(() => {
     const count = opened();
-    if (!items().length) emptied = true;
-    if (count !== shownFor && items().length) {
-      shownFor = count;
-      // The conversation that is shown, told again (the app coming back
-      // from another one): it stays as it is, where the user left it,
-      // and is not hidden to be placed anew, which showed as a flash.
-      if (!emptied) return;
-      emptied = false;
-      // Not when a message is to be shown instead (a search hit).
-      if (untracked(reveal)) return;
-      // With unread messages, at the line over them (some of what was
-      // read above it), not at the end, which would pass them by.
-      markerTop = undefined;
-      startPlacing(untracked(items).some((m) => m.kind === "ReadMarker") ? "marker" : "end");
+    const list = items();
+    if (!list.length) return;
+    // The messages shown before, or told anew: the newest of those are
+    // among these.
+    const ids = new Set(list.slice(-SAME_TAIL).map((m) => m.event_id).filter(Boolean));
+    const same = last.slice(-SAME_TAIL).some((m) => ids.has(m.event_id));
+    last = list;
+    if (count === shownFor) return;
+    shownFor = count;
+    // Not when a message is to be shown instead (a search hit).
+    if (untracked(reveal)) return;
+    // The conversation that is shown, told again (the app coming back
+    // from another one): it is not hidden to be placed anew, which
+    // showed as a flash. At its end it stays there; scrolled elsewhere,
+    // where the user left it.
+    if (same) {
+      if (isAtEnd()) startPlacing("end", false);
+      return;
     }
+    // With unread messages, at the line over them (some of what was
+    // read above it), not at the end, which would pass them by.
+    markerTop = undefined;
+    startPlacing(list.some((m) => m.kind === "ReadMarker") ? "marker" : "end", true);
   });
   // Where each message is in the scroll view (its rows' layout), to jump to.
   const rowTop = new Map<string, number>();
@@ -890,7 +915,7 @@ export function Conversation(props: {
             onMomentumEnd={() => (userScrolls = false)}
           >
             {/* Grown (rows laid out, pictures come), the end stays in view. */}
-            <View style={{ opacity: seen }} onLayout={({ bounds }) => {
+            <View testID="messages-content" style={{ opacity: seen }} onLayout={({ bounds }) => {
               if (bounds.size.height !== contentHeight) {
                 contentHeight = bounds.size.height;
                 if (placing) place();

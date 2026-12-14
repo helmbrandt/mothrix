@@ -499,3 +499,21 @@ test("the conversation shown, opened again as it is (the app coming back), stays
   expect(before > (app.layout("id:composer")?.y ?? NaN)).toBe(true);
   expect(y()).toBe(before);
 });
+
+test("the conversation shown, closed and opened again at once with the same messages, is never empty", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:Yes!");
+  await app.wait(800);
+  const s = told.snapshot;
+  const opened = { type: "opened", room: s.open_room, thread: null, pinned: false, draft: "" };
+  // As an account syncing again may tell it: no timeline, then the same one.
+  await app.host.send("event", JSON.stringify({ type: "timeline", room: s.open_room, thread: null, items: [] }));
+  await app.host.send("event", JSON.stringify(opened));
+  await app.wait(100);
+  expect(app.shows("text:Yes!")).toBe(true);
+  await app.host.send("event", JSON.stringify({ type: "timeline", room: s.open_room, thread: null, items: s.items }));
+  await app.wait(50);
+  expect(app.shows("text:Yes!")).toBe(true);
+});
