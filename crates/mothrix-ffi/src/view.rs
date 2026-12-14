@@ -1697,6 +1697,12 @@ impl View {
         }
     }
 
+    /// When the room list changes by itself next
+    /// ([`ClientState::lingering_until`]).
+    pub fn lingering_until(&self) -> Option<std::time::Instant> {
+        self.state.lingering_until()
+    }
+
     fn next_unread(&self) -> Option<RoomKey> {
         self.state.next_unread().map(|room| room.id.clone())
     }

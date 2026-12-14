@@ -27,7 +27,7 @@ pub enum Setting {
 
 impl Setting {
     /// The rows in display order.
-    pub const ALL: [Setting; 25] = [
+    pub const ALL: [Setting; 26] = [
         Self::Theme,
         Self::Pref("sort"),
         Self::Pref("images"),
@@ -38,6 +38,7 @@ impl Setting {
         Self::Pref("room_events"),
         Self::Pref("mixed_list"),
         Self::Pref("unread_pinned"),
+        Self::Pref("unread_linger"),
         Self::Pref("room_list_width"),
         Self::Pref("info_panel_width"),
         Self::Keys,

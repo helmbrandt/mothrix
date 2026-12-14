@@ -50,7 +50,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   sections you mark (`u` in the sections dialog, `G`) too, read or not,
   each under its header below the unread ones: a chat of theirs with
   something new is up among the unread ones, and back in its section
-  once it is read; this is kept per device. In the
+  once it is read; this is kept per device. A chat that was read stays
+  among the unread ones while it is open, and after that for as many
+  seconds as the settings say ("A chat read"; at once by default), so
+  that going on to the next unread one does not find the list moved. In the
   iPhone app and the desktop GUI: "Unread view" in the settings for the
   pinned rooms, and for a section "Also in the unread view" in its menu
   under "Own sections" there (marked `●`). The view is on again at the

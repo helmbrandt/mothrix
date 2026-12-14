@@ -1353,6 +1353,7 @@ async fn run_tui(
                 write_terminal(&app.pictures.paint(shown))?;
             }
 
+            let lingering = app.state.lingering_until();
             let commands = tokio::select! {
                 () = asked_to_end.next() => {
                     ended = true;
@@ -1402,6 +1403,11 @@ async fn run_tui(
                     app.set_grammar(text, result);
                     Vec::new()
                 }
+                // A chat read a moment ago leaves the unread ones when
+                // its time is up: the list is drawn again then.
+                () = tokio::time::sleep_until(
+                    lingering.map_or_else(tokio::time::Instant::now, Into::into)
+                ), if lingering.is_some() => Vec::new(),
                 _ = tokio::time::sleep_until(
                     spelling_due.unwrap_or_else(tokio::time::Instant::now)
                 ), if spelling_due.is_some() => {

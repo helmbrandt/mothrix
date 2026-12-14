@@ -8461,6 +8461,7 @@
         "spellcheck": true,
         "typing_notices": true,
         "unread_from_bottom": false,
+        "unread_linger": 0,
         "unread_pinned": true,
         "unread_sections": [],
         "updates": true
@@ -8520,6 +8521,41 @@
           "label": "Beside each chat",
           "note": "Pictures: the room's, or in a direct chat the other person's; initials where there is none.",
           "value": "pictures"
+        },
+        {
+          "choices": [
+            {
+              "current": true,
+              "label": "leaves the unread view at once",
+              "value": 0
+            },
+            {
+              "current": false,
+              "label": "stays 5 seconds longer",
+              "value": 5
+            },
+            {
+              "current": false,
+              "label": "stays 10 seconds longer",
+              "value": 10
+            },
+            {
+              "current": false,
+              "label": "stays 30 seconds longer",
+              "value": 30
+            },
+            {
+              "current": false,
+              "label": "stays 60 seconds longer",
+              "value": 60
+            }
+          ],
+          "group": "Room list",
+          "key": "unread_linger",
+          "kind": "choice",
+          "label": "A chat read",
+          "note": "In the unread view it stays among the unread ones while it is open, and then for so long: time to go on to the next one before the list moves.",
+          "value": "leaves the unread view at once"
         },
         {
           "choices": [

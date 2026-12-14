@@ -165,6 +165,13 @@ pub struct Prefs {
     /// from the top, as the whole list).
     #[serde(default)]
     pub unread_from_bottom: bool,
+    /// How many seconds a chat that was read stays among the unread ones
+    /// of the unread view after it is no longer the open one, before it
+    /// goes (back to its section, where the view keeps that): time to go
+    /// on to the next unread one before the list moves. 0 (the default):
+    /// it goes at once.
+    #[serde(default)]
+    pub unread_linger: u64,
 }
 
 fn default_avatars() -> String {

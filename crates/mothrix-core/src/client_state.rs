@@ -269,6 +269,10 @@ pub struct ClientState {
     /// invitation when it opens, there is nothing left to ask. Each for
     /// [`INVITATION_ASKED`] at most, and until it is listed as joined.
     wanted: HashMap<RoomKey, Instant>,
+    /// The rooms that were unread and have been read, and since when
+    /// each is read and not the open one: for so long after it the
+    /// unread view keeps it among the unread ones (`unread_linger`).
+    pub(crate) read_since: HashMap<RoomKey, Instant>,
 }
 
 impl Default for ClientState {
@@ -299,6 +303,7 @@ impl Default for ClientState {
             news_waiting: HashMap::new(),
             invite_asked: None,
             wanted: HashMap::new(),
+            read_since: HashMap::new(),
         }
     }
 }
@@ -660,6 +665,7 @@ impl ClientState {
             };
         }
         let previous = self.open_room.replace(room.to_owned());
+        self.left_open(previous.as_ref());
         // Which links were asked about is the room's that was shown: an
         // account that would not look one up there (the room encrypted,
         // or not the one it followed yet) is asked again in the next.
@@ -707,7 +713,52 @@ impl ClientState {
         self.items.clear();
         self.members.clear();
         self.typing.clear();
-        self.open_room.take().is_some()
+        let previous = self.open_room.take();
+        self.left_open(previous.as_ref());
+        previous.is_some()
+    }
+
+    /// `room` is no longer the open one: if it was read while it was,
+    /// its time among the unread ones starts now.
+    fn left_open(&mut self, room: Option<&RoomKey>) {
+        if let Some(since) = room.and_then(|room| self.read_since.get_mut(room)) {
+            *since = Instant::now();
+        }
+    }
+
+    /// How long a read chat stays among the unread ones (the preference).
+    fn linger(&self) -> Duration {
+        Duration::from_secs(self.prefs.unread_linger)
+    }
+
+    /// The rooms read a moment ago that the unread view still lists
+    /// among the unread ones: one read while it was open for as long as
+    /// it is, and each for the preference's seconds after it was read or
+    /// was last the open one. So that going on to the next unread chat
+    /// does not find the list moved (a chat back in its section may be
+    /// far from the unread ones).
+    pub fn lingering(&self) -> Vec<&RoomKey> {
+        let linger = self.linger();
+        self.read_since
+            .iter()
+            .filter(|(room, since)| {
+                self.open_room.as_ref() == Some(room) || since.elapsed() < linger
+            })
+            .map(|(room, _)| room)
+            .collect()
+    }
+
+    /// When the next of them goes, so that the list is drawn again then;
+    /// none while only the open room lingers, or nothing does.
+    pub fn lingering_until(&self) -> Option<Instant> {
+        let linger = self.linger();
+        self.read_since
+            .iter()
+            .filter(|(room, since)| {
+                self.open_room.as_ref() != Some(room) && since.elapsed() < linger
+            })
+            .map(|(_, since)| *since + linger)
+            .min()
     }
 
     /// Show the thread that starts at this message of the open room (or
@@ -1004,6 +1055,22 @@ impl ClientState {
         }
         self.news_waiting
             .retain(|waiting, _| rooms.iter().any(|room| room.id == *waiting));
+        // What was unread and is read now lingers among the unread ones
+        // from now; what has something new again, or is gone, does not.
+        let unread = |room: &RoomEntry| room.unread > 0 || room.mentions > 0;
+        for room in &rooms {
+            let was = self.rooms.iter().find(|old| old.id == room.id);
+            if unread(room) {
+                self.read_since.remove(&room.id);
+            } else if was.is_some_and(unread) {
+                self.read_since.insert(room.id.clone(), Instant::now());
+            }
+        }
+        let (linger, open) = (self.linger(), self.open_room.clone());
+        self.read_since.retain(|room, since| {
+            rooms.iter().any(|listed| listed.id == *room)
+                && (open.as_ref() == Some(room) || since.elapsed() < linger)
+        });
         self.rooms = rooms;
         // A room asked for is waited for until the list calls it joined,
         // and not for long: an invitation to it that comes another day

@@ -70,7 +70,9 @@ no settings until the file is put right.
 - what the unread view lists besides what is unread, read or not:
   `unread_pinned` (`true`, the default: the pinned rooms) and `unread_sections`
   (names of your own sections, like `["Work", "Family/Kids"]`; a section
-  brings its subsections). Kept on this device only, unlike the sections
+  brings its subsections). Kept on this device only, unlike the sections;
+  `unread_linger` (seconds, `0` by default): how long a chat that was
+  read stays among the unread ones after it is no longer the open one
 - `spell_languages`, `languagetool_url`, `languagetool_languages`,
   `languagetool_username`, `languagetool_api_key` (the terminal and the
   desktop GUI; the iPhone app corrects as its keyboard is set and never

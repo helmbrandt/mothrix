@@ -91,6 +91,15 @@ pub const DEFS: &[Def] = &[
         SCREENS,
     ),
     def(
+        "unread_linger",
+        "A chat read",
+        Some(
+            "In the unread view it stays among the unread ones while it is open, and then for so long: time to go on to the next one before the list moves.",
+        ),
+        ROOM_LIST,
+        EVERYWHERE,
+    ),
+    def(
         "unread_from_bottom",
         "Unread chats",
         Some(
@@ -288,6 +297,9 @@ pub const PANEL_WIDTHS: (u16, u16) = (30, 80);
 /// The lines after which a long message folds; 0: never.
 const LONG_MESSAGE_LIMITS: [usize; 4] = [0, 8, 15, 30];
 
+/// The seconds a read chat may stay in the unread view.
+const UNREAD_LINGERS: [u64; 5] = [0, 5, 10, 30, 60];
+
 const IMAGE_MODES: [&str; 5] = ["auto", "kitty", "sixel", "blocks", "off"];
 
 /// The row `key` of `front`, if it shows there.
@@ -479,6 +491,25 @@ fn row(def: &Def, prefs: &Prefs, sections: &[Section]) -> PrefRow {
             ]
             .map(|(mode, label)| (mode, Value::from(mode), label.to_owned())),
         ),
+        "unread_linger" => {
+            let mut seconds = UNREAD_LINGERS.to_vec();
+            // One written into the config by hand is among them while
+            // it is the one set.
+            if !seconds.contains(&prefs.unread_linger) {
+                seconds.push(prefs.unread_linger);
+                seconds.sort_unstable();
+            }
+            choices(
+                &prefs.unread_linger,
+                seconds.into_iter().map(|seconds| {
+                    let words = match seconds {
+                        0 => "leaves the unread view at once".to_owned(),
+                        seconds => format!("stays {seconds} seconds longer"),
+                    };
+                    (seconds, Value::from(seconds), words)
+                }),
+            )
+        }
         "unread_from_bottom" => yes_no(prefs.unread_from_bottom, "at the bottom", "at the top"),
         "mixed_list" => yes_no(prefs.mixed_list, "one list", "separate sections"),
         "spaces" => switch(prefs.spaces, "group the room list", "not used"),

@@ -787,8 +787,14 @@ async fn run(
         for event in view.take_events() {
             emit(&*listener, &event);
         }
+        // A chat read a moment ago leaves the unread ones when its time
+        // is up: the list is told again then.
+        let lingering = view.lingering_until();
         tokio::select! {
             Some((id, update)) = accounts.updates.recv() => accounts.deliver(&mut view, id, update),
+            () = tokio::time::sleep_until(
+                lingering.map_or_else(tokio::time::Instant::now, Into::into)
+            ), if lingering.is_some() => {}
             request = incoming.recv() => {
                 let Some(request) = request else { break };
                 let commands = match request {

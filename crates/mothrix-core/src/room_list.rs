@@ -48,6 +48,7 @@ impl ClientState {
             unread_only: self.unread_only,
             account_filter: self.account_filter,
             open_room: self.open_room.as_ref(),
+            lingering: self.lingering(),
         }
     }
 
@@ -418,6 +419,76 @@ mod tests {
         assert_eq!(labels(&state), ["UNREAD", "X", "Team", "A", "B", "C"]);
         state.rooms[3].unread = 0;
         assert_eq!(labels(&state), ["PINNED", "X", "Team", "A", "B", "C"]);
+    }
+
+    #[test]
+    fn a_chat_read_stays_among_the_unread_ones_while_open_and_some_seconds_after() {
+        use std::time::{Duration, Instant};
+        let mut state = state();
+        // Team is kept; !x is in no section.
+        state.keep_section_unread("Team", true);
+        state.set_unread_only(true);
+        let labels = |state: &ClientState| -> Vec<String> {
+            state
+                .sidebar("")
+                .lines()
+                .into_iter()
+                .map(|line| line.label)
+                .collect()
+        };
+        let told = |state: &mut ClientState, unread: [u64; 4]| {
+            let mut rooms = state.rooms.clone();
+            for (room, unread) in rooms.iter_mut().zip(unread) {
+                room.unread = unread;
+            }
+            state.set_rooms(rooms);
+        };
+        // Some seconds ago, as far as the state knows.
+        let earlier = |state: &mut ClientState, room: &str, seconds: u64| {
+            *state.read_since.get_mut(room).expect("read a moment ago") =
+                Instant::now() - Duration::from_secs(seconds);
+        };
+        told(&mut state, [1, 0, 0, 1]);
+        assert_eq!(labels(&state), ["UNREAD", "A", "X", "Team", "B", "C"]);
+
+        // At once (the default): read while open, both stay as long as
+        // they are open, the one of a kept section too.
+        state.open(&"!a".into());
+        told(&mut state, [0, 0, 0, 1]);
+        assert_eq!(labels(&state), ["UNREAD", "A", "X", "Team", "B", "C"]);
+        assert_eq!(state.lingering_until(), None);
+        state.open(&"!x".into());
+        assert_eq!(labels(&state), ["UNREAD", "X", "Team", "A", "B", "C"]);
+        told(&mut state, [0, 0, 0, 0]);
+        state.close();
+        assert_eq!(labels(&state), ["Team", "A", "B", "C"]);
+
+        // Ten seconds: they stay that long after they were left.
+        state.prefs.unread_linger = 10;
+        told(&mut state, [1, 0, 0, 1]);
+        state.open(&"!a".into());
+        told(&mut state, [0, 0, 0, 1]);
+        earlier(&mut state, "!a", 60);
+        // Open for a minute: still there, and the time starts on leaving.
+        assert_eq!(labels(&state), ["UNREAD", "A", "X", "Team", "B", "C"]);
+        state.open(&"!x".into());
+        assert_eq!(labels(&state), ["UNREAD", "A", "X", "Team", "B", "C"]);
+        let until = state.lingering_until().expect("!a goes in ten seconds");
+        assert!(until > Instant::now() + Duration::from_secs(8));
+        earlier(&mut state, "!a", 10);
+        assert_eq!(labels(&state), ["UNREAD", "X", "Team", "A", "B", "C"]);
+        assert_eq!(state.lingering_until(), None);
+
+        // Read without opening it (marked read): from then.
+        told(&mut state, [0, 1, 0, 1]);
+        told(&mut state, [0, 0, 0, 1]);
+        assert_eq!(labels(&state), ["UNREAD", "B", "X", "Team", "A", "C"]);
+        // Something new again: unread as any other, and no time runs.
+        told(&mut state, [0, 2, 0, 1]);
+        assert!(!state.read_since.contains_key("!b"));
+        // A read chat that is only opened was never among them.
+        state.open(&"!c".into());
+        assert_eq!(labels(&state), ["UNREAD", "B", "X", "Team", "A", "C"]);
     }
 
     #[test]

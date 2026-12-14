@@ -204,6 +204,9 @@ pub struct Sidebar<'a> {
     pub account_filter: Option<usize>,
     /// The open room stays in the unread view once it has been read.
     pub open_room: Option<&'a RoomKey>,
+    /// The rooms read a moment ago, which stay among the unread ones of
+    /// the unread view for now ([`crate::client_state::ClientState::lingering`]).
+    pub lingering: Vec<&'a RoomKey>,
 }
 
 impl Sidebar<'_> {
@@ -381,6 +384,7 @@ impl Sidebar<'_> {
                 || room.mentions > 0
                 || room.is_invite
                 || self.open_room == Some(&room.id)
+                || self.lingering.contains(&&room.id)
             {
                 unread.push(index);
             }
@@ -401,9 +405,13 @@ impl Sidebar<'_> {
     /// Whether the unread view lists `room` under the header of its
     /// section `title`, which it keeps: while the room is read. One with
     /// something new is among the unread ones, and back in its section
-    /// once it is read (there it stays listed, open or not).
+    /// once it is read and no longer lingers (there it stays listed, open
+    /// or not).
     fn under_kept(&self, room: &RoomEntry, title: &str) -> bool {
-        self.kept(title) && room.unread == 0 && room.mentions == 0
+        self.kept(title)
+            && room.unread == 0
+            && room.mentions == 0
+            && !self.lingering.contains(&&room.id)
     }
 
     /// Whether the unread view lists the section `title` whole: pinned
