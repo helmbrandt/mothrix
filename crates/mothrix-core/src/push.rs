@@ -183,7 +183,7 @@ pub async fn notification(
             )
         })
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| item.event.sender().localpart().to_owned());
+        .unwrap_or_else(|| crate::convert::without_a_name(item.event.sender().as_str()));
     let body = match &item.event {
         NotificationEvent::Timeline(event) => describe(event),
         NotificationEvent::Invite(_) => "invited you".to_owned(),

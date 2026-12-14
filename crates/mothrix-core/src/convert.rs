@@ -22,7 +22,8 @@ use crate::{
 /// each as it is shown ([`shown_name`]).
 pub type Names = HashMap<String, String>;
 
-/// The part of `@local:server` people recognise when no display name is known.
+/// The part of `@local:server` in front of the server. Not what a
+/// person is shown by ([`without_a_name`]).
 pub fn localpart(user_id: &str) -> String {
     user_id
         .trim_start_matches('@')
@@ -32,27 +33,57 @@ pub fn localpart(user_id: &str) -> String {
         .to_owned()
 }
 
+/// What a person who has no display name is shown by: their whole id,
+/// the only thing that is theirs alone. The part in front of the server
+/// would be "alice" for @alice:evil.example, which reads like a member
+/// who chose the name Alice, and like @alice:good.example.
+pub fn without_a_name(user_id: &str) -> String {
+    user_id.to_owned()
+}
+
 pub fn name_for(user_id: &str, names: &Names) -> String {
     names
         .get(user_id)
         .filter(|name| !name.is_empty())
         .cloned()
-        .unwrap_or_else(|| localpart(user_id))
+        .unwrap_or_else(|| without_a_name(user_id))
 }
 
 /// A person's display name as it is shown for `user_id`: one short line
 /// ([`as_a_name`]), and where others in the room go by the same name
 /// (`ambiguous`, as the SDK says of a member), the id behind it, which
 /// nobody else can have: "Amy (@amy:example.org)". Anyone can take
-/// another's name; without this the two look alike. Empty where there
-/// is no name.
+/// another's name; without this the two look alike. A name that itself
+/// holds what looks like an id of somebody else ([`names_another_id`])
+/// gets the real one behind it too: "Amy (@amy:good.example)" as a name
+/// would else read as this very form. Empty where there is no name.
 pub fn shown_name(name: &str, user_id: &str, ambiguous: bool) -> String {
     let name = as_a_name(name);
-    if ambiguous && !name.is_empty() {
+    if !name.is_empty() && (ambiguous || names_another_id(&name, user_id)) {
         format!("{name} ({})", as_a_name(user_id))
     } else {
         name
     }
+}
+
+/// Whether a display name holds something shaped like a Matrix id
+/// (`@…:…`) that is not `user_id`, its owner's. The look-alikes of `@`
+/// and `:` count as those: with one of them the part is never the
+/// owner's id.
+fn names_another_id(name: &str, user_id: &str) -> bool {
+    const AT: [char; 3] = ['@', '＠', '﹫'];
+    const COLON: [char; 6] = [':', '：', '﹕', '∶', '꞉', '˸'];
+    // Where an id ends in a name: at a space or at what stands around
+    // one ("(@amy:x)", "<@amy:x>", "@amy:x, …").
+    let ends = |c: char| c.is_whitespace() || "()[]<>{},;\"'".contains(c);
+    name.match_indices(AT).any(|(at, _)| {
+        let part = name[at..].split(ends).next().unwrap_or_default();
+        let after_at = part.chars().skip(1).collect::<String>();
+        let shaped = after_at
+            .split_once(COLON)
+            .is_some_and(|(local, server)| !local.is_empty() && !server.is_empty());
+        shaped && part != user_id
+    })
 }
 
 /// The name a member's profile gives `user_id`, as it is shown; none
@@ -427,7 +458,7 @@ pub fn convert(
         TimelineItemContent::MembershipChange(change) => {
             let target = change
                 .display_name()
-                .map(|name| as_a_name(&name))
+                .map(|name| shown_name(&name, change.user_id().as_str(), false))
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| name_for(change.user_id().as_str(), names));
             out.kind = ItemKind::State;
@@ -456,8 +487,12 @@ pub fn convert(
             out.kind = ItemKind::State;
             out.body = match change.displayname_change() {
                 Some(names_change) => match (
-                    names_change.old.as_deref().map(as_a_name),
-                    names_change.new.as_deref().map(as_a_name),
+                    // With the id where a name holds another's: a name
+                    // taken to look like someone is said with whose it is.
+                    (names_change.old.as_deref())
+                        .map(|name| shown_name(name, event.sender().as_str(), false)),
+                    (names_change.new.as_deref())
+                        .map(|name| shown_name(name, event.sender().as_str(), false)),
                 ) {
                     (Some(old), Some(new)) => format!("{old} is now {new}"),
                     (None, Some(new)) => format!("{sender_name} set their name to {new}"),
@@ -755,7 +790,59 @@ mod tests {
         // As the names learned from the members are kept: shown as they are.
         let names: Names = [("@amy:x.test".to_owned(), long.clone())].into();
         assert_eq!(name_for("@amy:x.test", &names), long);
-        assert_eq!(name_for("@ben:x.test", &names), "ben");
+    }
+
+    #[test]
+    fn a_person_without_a_name_is_shown_by_their_whole_id() {
+        // Not by "alice": that is anyone's to take as a name, and what
+        // @alice:good.example would be shown by too.
+        let names: Names = [("@amy:x.test".to_owned(), "Amy".to_owned())].into();
+        assert_eq!(name_for("@amy:x.test", &names), "Amy");
+        assert_eq!(
+            name_for("@alice:evil.example", &names),
+            "@alice:evil.example"
+        );
+        // A name kept empty is no name.
+        let names: Names = [("@ben:x.test".to_owned(), String::new())].into();
+        assert_eq!(name_for("@ben:x.test", &names), "@ben:x.test");
+    }
+
+    #[test]
+    fn a_name_that_holds_another_s_id_is_shown_with_its_own() {
+        let me = "@alice:evil.example";
+        // The form mothrix itself shows, taken as a name.
+        assert_eq!(
+            shown_name("Alice (@alice:good.example)", me, false),
+            "Alice (@alice:good.example) (@alice:evil.example)"
+        );
+        assert_eq!(
+            shown_name("@alice:good.example", me, false),
+            "@alice:good.example (@alice:evil.example)"
+        );
+        // With a look-alike of the at sign or the colon.
+        assert_eq!(
+            shown_name("Alice (＠alice:good.example)", me, false),
+            "Alice (＠alice:good.example) (@alice:evil.example)"
+        );
+        assert_eq!(
+            shown_name("Alice <@alice：evil.example>", me, false),
+            "Alice <@alice：evil.example> (@alice:evil.example)"
+        );
+        // One's own id in one's name says nothing wrong.
+        assert_eq!(
+            shown_name("Alice (@alice:evil.example)", me, false),
+            "Alice (@alice:evil.example)"
+        );
+        assert_eq!(shown_name(me, me, false), me);
+        // But not beside another's.
+        assert_eq!(
+            shown_name("@alice:evil.example @alice:good.example", me, false),
+            "@alice:evil.example @alice:good.example (@alice:evil.example)"
+        );
+        // Not an id: a mail address, a time, a smiley.
+        for name in ["amy@example.org", "Amy @ 10:30", "Amy @home:)", "Amy :@"] {
+            assert_eq!(shown_name(name, me, false), name);
+        }
     }
 
     #[test]
@@ -878,7 +965,7 @@ mod tests {
             &names,
         );
         assert_eq!(poll.voter_count, 3);
-        assert_eq!(poll.answers[0].voters, ["Amy Winter", "zoe"]);
+        assert_eq!(poll.answers[0].voters, ["@zoe:x", "Amy Winter"]);
         assert!(poll.answers[1].self_voted);
         assert!(poll.answers.iter().all(|answer| !answer.is_winner));
     }
@@ -918,7 +1005,7 @@ mod tests {
             &Names::new(),
         );
         assert!(!open.results_visible);
-        assert_eq!(open.answers[0].voters, ["me"]);
+        assert_eq!(open.answers[0].voters, ["@me:x"]);
         assert!(open.answers[1].voters.is_empty());
         assert_eq!(open.voter_count, 3);
 
@@ -933,7 +1020,7 @@ mod tests {
             &Names::new(),
         );
         assert!(ended.results_visible);
-        assert_eq!(ended.answers[0].voters, ["amy", "me"]);
+        assert_eq!(ended.answers[0].voters, ["@amy:x", "@me:x"]);
         assert!(ended.answers[0].is_winner);
         assert!(!ended.answers[1].is_winner);
     }

@@ -23,7 +23,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   and unread counts
 - Your own sections in the mixed list: `g` puts a room or person into a
   section you name ("Work", "Family", …); `G` (or a right-click on a
-  section header) renames, reorders or removes them. Subsections one level
+  section header) renames, reorders or removes them (removing one that
+  has chats or subsections asks first). Subsections one level
   deep: `Work/Clients` sits indented under `Work`
 - Sections travel with the account (its account data on the homeserver,
   not encrypted): every device of it, the iPhone app too, lists rooms
@@ -126,7 +127,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
   1 GB is not downloaded
 - A name that several people in a room go by is shown with the id
   behind it, `Amy (@amy:example.org)`, so that nobody passes for
-  another by taking their name
+  another by taking their name. So is a name that itself holds
+  somebody else's id (`Amy (@amy:example.org)` taken as a name), and
+  the copy of a forwarded message says its writer the same way. Who has
+  no display name is shown by the whole id, `@amy:example.org`, not by
+  its first part, which anyone on another server can have
 
 ## Polls
 

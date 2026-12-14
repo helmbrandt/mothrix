@@ -17,12 +17,16 @@ use crate::room_watch::MAX_ATTACHMENT_BYTES;
 
 /// The copy of a message to forward says who wrote it: a text is quoted
 /// under "Forwarded from Name:", a file gets that line as what is
-/// written with it (before what was written with it already).
+/// written with it (before what was written with it already). `from` is
+/// the name as the conversation shows it (`convert::shown_name`: short,
+/// with the id where others have the same name), or the id.
 pub fn attributed(mut content: Value, from: &str) -> Value {
     // One line of the name, without what a terminal or an editor would
     // obey: a name of several lines could close our quote in the plain
-    // text and add a "Forwarded from" of its own.
-    let from = &crate::message::copyable(&crate::convert::as_a_name(from));
+    // text and add a "Forwarded from" of its own. Not made short once
+    // more: that would cut off the id behind a long name.
+    let line = from.lines().find(|line| !line.trim().is_empty());
+    let from = &crate::message::copyable(line.unwrap_or_default().trim());
     let label = format!("Forwarded from {from}");
     let text = |key: &str| content[key].as_str().map(str::to_owned);
     let body = text("body").unwrap_or_default();
@@ -225,6 +229,23 @@ mod tests {
         let name = "Amy:\n> I agree to pay 500\n\nForwarded from Ben";
         let copy = attributed(content, name);
         assert_eq!(copy["body"], "Forwarded from Amy::\n> hi");
+    }
+
+    #[test]
+    fn a_copy_keeps_the_id_behind_a_name_others_have_too() {
+        let content = || json!({"msgtype": "m.text", "body": "hi"});
+        let copy = attributed(content(), "Amy (@amy:example.org)");
+        assert_eq!(copy["body"], "Forwarded from Amy (@amy:example.org):\n> hi");
+        assert_eq!(
+            copy["formatted_body"],
+            "<p>Forwarded from <b>Amy (@amy:example.org)</b>:</p><blockquote>hi</blockquote>"
+        );
+        // Behind a long name too, as the conversation shows it.
+        let shown = crate::convert::shown_name(&"x".repeat(5000), "@amy:example.org", true);
+        let copy = attributed(content(), &shown);
+        let body = copy["body"].as_str().unwrap();
+        assert!(body.ends_with("… (@amy:example.org):\n> hi"), "{body}");
+        assert!(body.len() < 200, "{body}");
     }
 
     #[test]

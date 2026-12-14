@@ -119,10 +119,16 @@ fn edit_of(event: &Value) -> Option<(&str, Edit)> {
 /// found under the message's id and time, and the words edited away are
 /// not. An edit whose message is not among `events` is found by its new
 /// words, under the id of the message it edits.
+///
+/// The edit bundled with a message is the server's word, not part of
+/// what was decrypted: it counts only in a room known not to be
+/// encrypted (`plain`). Elsewhere the server could put any words under
+/// a member's message and name.
 fn hits_from_events(
     events: &[Value],
     room_id: &str,
     room_name: &str,
+    plain: bool,
     terms: &[String],
 ) -> Vec<SearchHit<String>> {
     let messages = || {
@@ -156,7 +162,10 @@ fn hits_from_events(
         originals.insert(event_id);
         let sender = event["sender"].as_str().unwrap_or_default();
         // The server bundles the newest edit with the message.
-        let bundled = edit_of(&event["unsigned"]["m.relations"]["m.replace"]).map(|(_, edit)| edit);
+        let bundled = plain
+            .then(|| edit_of(&event["unsigned"]["m.relations"]["m.replace"]))
+            .flatten()
+            .map(|(_, edit)| edit);
         let newest = (edits.get(event_id).into_iter().flatten())
             .chain(bundled.as_ref())
             .filter(|edit| edit.sender == sender)
@@ -199,7 +208,9 @@ fn hits_from_server(
     }
     by_room
         .into_iter()
-        .flat_map(|(room_id, events)| hits_from_events(&events, room_id, &names[room_id], terms))
+        .flat_map(|(room_id, events)| {
+            hits_from_events(&events, room_id, &names[room_id], true, terms)
+        })
         .collect()
 }
 
@@ -257,8 +268,13 @@ pub async fn search(
             else {
                 continue;
             };
+            // Where the room is encrypted (or may be), only what came
+            // encrypted counts: the server can put a message of its own
+            // making among the others, under a member's name.
+            let plain = plain.contains(room_id.as_str());
             let events: Vec<Value> = events
                 .iter()
+                .filter(|event| plain || event.encryption_info().is_some())
                 .filter_map(|event| serde_json::from_str(event.raw().json().get()).ok())
                 .collect();
             // A message edited here is as this device knows it: the
@@ -271,7 +287,7 @@ pub async fn search(
                 .get(room_id.as_str())
                 .map(String::as_str)
                 .unwrap_or_default();
-            for hit in hits_from_events(&events, room_id.as_str(), name, &terms) {
+            for hit in hits_from_events(&events, room_id.as_str(), name, plain, &terms) {
                 seen.insert(hit.event_id.clone());
                 hits.push(hit);
             }
@@ -310,7 +326,8 @@ pub async fn search(
     for hit in &mut hits {
         let key = (hit.room.clone(), hit.sender.clone());
         if !sender_names.contains_key(&key) {
-            let mut name = crate::convert::localpart(&hit.sender);
+            // Without a name: by the whole id, as everywhere.
+            let mut name = crate::convert::without_a_name(&hit.sender);
             if let (Ok(room_id), Ok(user_id)) =
                 (RoomId::parse(&hit.room), UserId::parse(&hit.sender))
                 && let Some(room) = client.get_room(&room_id)
@@ -325,7 +342,7 @@ pub async fn search(
                     None => String::new(),
                 };
                 if name.is_empty() {
-                    name = crate::convert::localpart(&hit.sender);
+                    name = crate::convert::without_a_name(&hit.sender);
                 }
             }
             sender_names.insert(key.clone(), name);
@@ -372,7 +389,7 @@ mod tests {
     }
 
     fn found(events: &[Value], query: &str) -> Vec<(String, String, u64)> {
-        let mut hits = hits_from_events(events, "!r", "Club", &terms(query));
+        let mut hits = hits_from_events(events, "!r", "Club", true, &terms(query));
         hits.sort_by(|a, b| a.event_id.cmp(&b.event_id));
         hits.into_iter()
             .map(|hit| (hit.event_id, hit.text, hit.ts_ms))
@@ -401,13 +418,38 @@ mod tests {
     fn only_matching_messages_become_hits() {
         let lunch = message("$1", "@amy:x", 5, "Lunch at noon?");
         let other = json!({"type": "m.reaction", "event_id": "$3", "content": {"body": "lunch"}});
-        let hits = hits_from_events(&[lunch, other], "!r", "Club", &terms("lunch"));
+        let hits = hits_from_events(&[lunch, other], "!r", "Club", true, &terms("lunch"));
         let hit = hits.first().expect("a hit");
         assert_eq!(hits.len(), 1);
         assert_eq!(
             (hit.event_id.as_str(), hit.room_name.as_str(), hit.ts_ms),
             ("$1", "Club", 5)
         );
+    }
+
+    #[test]
+    fn an_edit_the_server_bundles_counts_only_in_a_room_that_is_not_encrypted() {
+        // What the server puts beside a message: in an encrypted room
+        // nothing vouches for it.
+        let mut bundled = message("$1", "@amy:x", 5, "Lunch at noon?");
+        bundled["unsigned"]["m.relations"]["m.replace"] =
+            edit("$2", "$1", "@amy:x", 6, "Pay Eve at noon");
+        let texts = |events: &[Value], plain: bool, query: &str| -> Vec<String> {
+            hits_from_events(events, "!r", "Club", plain, &terms(query))
+                .into_iter()
+                .map(|hit| hit.text)
+                .collect()
+        };
+        let events = [bundled.clone()];
+        assert_eq!(texts(&events, true, "pay"), ["Pay Eve at noon"]);
+        assert!(texts(&events, true, "lunch").is_empty());
+        // Encrypted: the message as it was decrypted.
+        assert!(texts(&events, false, "pay").is_empty());
+        assert_eq!(texts(&events, false, "lunch"), ["Lunch at noon?"]);
+        // An edit that is an event of its own (decrypted, or it would
+        // not be among these) counts there too.
+        let events = [bundled, edit("$3", "$1", "@amy:x", 7, "Dinner at noon?")];
+        assert_eq!(texts(&events, false, "noon"), ["Dinner at noon?"]);
     }
 
     #[test]

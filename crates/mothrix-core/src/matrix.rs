@@ -1212,9 +1212,9 @@ async fn latest_of(room: &Room) -> Option<Latest> {
             .as_deref()
             .map(|name| convert::shown_name(name, sender.as_str(), profile.display_name_ambiguous))
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| sender.localpart().to_owned()),
-        // A profile that is not there yet: the name part of the id.
-        _ => sender.localpart().to_owned(),
+            .unwrap_or_else(|| convert::without_a_name(sender.as_str())),
+        // A profile that is not there yet: the id.
+        _ => convert::without_a_name(sender.as_str()),
     };
     match room.latest_event().await {
         LatestEventValue::Remote {
@@ -2619,11 +2619,19 @@ impl Session {
                 // copy goes out through another homeserver), without the
                 // reply or thread it belonged to, and saying who wrote it.
                 let msgtype = message.msgtype();
+                // By the name the conversation shows: with the id where
+                // others in the room have the same one.
+                let sender = item.sender().to_string();
                 let from = match item.sender_profile() {
-                    TimelineDetails::Ready(profile) => profile.display_name.clone(),
+                    TimelineDetails::Ready(profile) => {
+                        profile.display_name.as_deref().map(|name| {
+                            convert::shown_name(name, &sender, profile.display_name_ambiguous)
+                        })
+                    }
                     _ => None,
                 }
-                .unwrap_or_else(|| item.sender().to_string());
+                .filter(|name| !name.is_empty())
+                .unwrap_or(sender);
                 let content = crate::forward::attributed(serde_json::to_value(msgtype)?, &from);
                 let _ = tx.send(Update::ToForward {
                     to: room_id,
@@ -4385,6 +4393,29 @@ async fn resumed(paused: &mut tokio::sync::watch::Receiver<bool>) -> bool {
     paused.wait_for(|paused| !*paused).await.is_ok()
 }
 
+/// A turn at what `turns` lets only so many do at once and what goes
+/// into the store (a download into its media cache), had while the app
+/// is not paused; none when the account is gone. Whether the app is
+/// paused is looked at with the turn in hand: one who waited for a turn
+/// may get it long after the app was paused, and one who looked first
+/// would then go on. A turn that came while paused is given back for
+/// the wait, so that it is not kept from who may go on by then.
+async fn permit_while_running<'a>(
+    turns: &'a tokio::sync::Semaphore,
+    paused: &mut tokio::sync::watch::Receiver<bool>,
+) -> Option<tokio::sync::SemaphorePermit<'a>> {
+    loop {
+        let permit = turns.acquire().await.ok()?;
+        if !*paused.borrow_and_update() {
+            return Some(permit);
+        }
+        drop(permit);
+        if !resumed(paused).await {
+            return None;
+        }
+    }
+}
+
 /// Do `work`, which goes into the store, in a task of its own once the
 /// app is not paused ([`resumed`]); never, when the account is gone
 /// first.
@@ -4745,13 +4776,9 @@ async fn fetch_preview(
 ) {
     let mut tries = 0;
     loop {
-        // Not into the store (its media cache) while paused.
-        if !resumed(&mut paused).await {
-            return;
-        }
         let fetched = {
             // Held while fetching only, not while waiting to try again.
-            let Ok(_permit) = downloads.acquire().await else {
+            let Some(_permit) = permit_while_running(&downloads, &mut paused).await else {
                 return;
             };
             fetch_preview_once(&client, &source).await
@@ -5215,6 +5242,43 @@ mod tests {
             Some("image/webp")
         );
         assert_eq!(pick_clipboard_image_type("text/plain\nUTF8_STRING\n"), None);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_waited_for_its_turn_does_not_start_while_paused() {
+        use super::permit_while_running;
+        use std::sync::Arc;
+        use std::time::Duration;
+        use tokio::sync::{Semaphore, watch};
+        let turns = Arc::new(Semaphore::new(1));
+        let (pause, paused) = watch::channel(false);
+        // Another download has the only turn; ours waits for it, and the
+        // app was not paused when it began to.
+        let held = turns.clone().acquire_owned().await.unwrap();
+        let waiting = tokio::spawn({
+            let (turns, mut paused) = (turns.clone(), paused.clone());
+            async move {
+                let got = permit_while_running(&turns, &mut paused).await.is_some();
+                (got, *paused.borrow())
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // The app is paused, then the turn comes.
+        pause.send(true).unwrap();
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!waiting.is_finished(), "it went on while paused");
+        // The turn is not kept while it waits for the app.
+        let free = turns.try_acquire().expect("the turn was kept while paused");
+        drop(free);
+        pause.send(false).unwrap();
+        assert_eq!(waiting.await.unwrap(), (true, false));
+
+        // The account gone while paused: no turn, and nothing waits on.
+        pause.send(true).unwrap();
+        let mut gone = paused.clone();
+        drop((pause, paused));
+        assert!(permit_while_running(&turns, &mut gone).await.is_none());
     }
 
     use crate::model::Member;
