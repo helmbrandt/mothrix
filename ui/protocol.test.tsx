@@ -43,6 +43,7 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   avatar: ["room", "url"],
   link_preview: ["url", "title", "description"],
   typing: ["room", "line"],
+  next_unread: ["room"],
   notice: ["text"],
   settings: ["prefs", "rows", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"],
   verify: ["state"],
@@ -77,7 +78,7 @@ const ENGINE_ONLY = ["release", "raise", "about"];
 /** What the screens read of the snapshot and of what is inside events:
  * each must be there (Rust may send more). */
 const SNAPSHOT: (keyof Snapshot)[] = [
-  "accounts", "rooms", "lines", "open_room", "thread", "pinned", "items", "pictures", "avatars",
+  "accounts", "rooms", "lines", "open_room", "thread", "pinned", "next_unread", "items", "pictures", "avatars",
   "link_previews", "settings", "verify", "sign_in", "problems", "favourites", "emoji", "formats", "draft",
 ];
 const MESSAGE: (keyof Message)[] = [
@@ -279,6 +280,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     check: (after) => expect(after.linkPreviews["https://example.org"]).toEqual(["Example", "A domain for examples."]),
   },
   typing: { changed: ["typing"], check: (after) => expect(after.typing).toBe("Amy is writing…") },
+  next_unread: { changed: ["nextUnread"], check: (after) => expect(after.nextUnread).toBe("!b") },
   notice: { changed: ["notice"], check: (after) => expect(after.notice).toBe("Open a room first.") },
   settings: {
     changed: ["settings"],

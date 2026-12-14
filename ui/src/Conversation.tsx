@@ -35,6 +35,7 @@ import {
   favourites,
   items,
   linkPreviews,
+  nextUnread,
   onDesktop,
   opened,
   openMedia,
@@ -706,6 +707,15 @@ export function Conversation(props: {
       title={title()}
       headerBackTitle=""
       ios={props.onInfo ? { headerRightSymbol: "info.circle" } : undefined}
+      // The room's name opens its info too: larger than the button, and
+      // nearer the thumb.
+      headerTitle={
+        props.onInfo && !onDesktop() ? (
+          <View testID="title" role="button" accessibilityHint="Room info" onPress={props.onInfo} class="px-3 py-1.5 active:opacity-60">
+            <Text class="text-[17px] font-semibold text-foreground line-clamp-1">{() => title()}</Text>
+          </View>
+        ) : undefined
+      }
       headerRight={
         props.onInfo ? (
           <View role="button" onPress={props.onInfo}>
@@ -800,6 +810,24 @@ export function Conversation(props: {
               </View>
             )
           }
+          {/* The next chat with something unread, without going back to
+              the list (the desktop has the list beside it). */}
+          {() => {
+            const next = onDesktop() ? undefined : roomOf(nextUnread());
+            return next ? (
+              <View
+                testID="next-unread"
+                role="button"
+                accessibilityLabel={`Next unread: ${next.name}`}
+                onPress={() => act("open", { room: next.id })}
+                class="absolute left-3 bottom-3 h-10 max-w-[70%] flex-row items-center gap-2 px-4 rounded-full bg-card border border-border shadow-md active:opacity-60"
+              >
+                <View class="w-2 h-2 rounded-full bg-primary" />
+                <Text class="shrink text-[14px] font-semibold text-foreground line-clamp-1">{next.name}</Text>
+                <Text class="text-[16px] text-primary">›</Text>
+              </View>
+            ) : null;
+          }}
         </View>
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
         {box ? <MessageBox model={box} onPage={props.onPage} sent={toNewest} /> : null}

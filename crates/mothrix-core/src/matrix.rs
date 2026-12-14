@@ -440,7 +440,8 @@ impl<R> Command<R> {
             | Self::SendForwarded { room, .. }
             | Self::Leave { room }
             | Self::PreviewLink { room, .. }
-            | Self::MarkRead { room } => Some(room),
+            | Self::MarkRead { room }
+            | Self::MarkUnread { room } => Some(room),
             Self::Search { room, .. } => room.as_ref(),
             // About the open room, an account as a whole, or the desktop.
             // (Forward: to the open room's account; its target stays a key.)
@@ -688,6 +689,7 @@ impl<R> Command<R> {
             },
             Self::Leave { room } => Command::Leave { room: f(room) },
             Self::MarkRead { room } => Command::MarkRead { room: f(room) },
+            Self::MarkUnread { room } => Command::MarkUnread { room: f(room) },
             Self::StartDm { user_id } => Command::StartDm { user_id },
             Self::CreateRoom { name } => Command::CreateRoom { name },
             Self::Join { target } => Command::Join { target },
@@ -1060,6 +1062,11 @@ pub enum Command<R = RoomKey> {
     /// Read up to the newest message of a room that is not open (a swipe
     /// in the list, a notification's action).
     MarkRead {
+        room: R,
+    },
+    /// Mark a room unread, to come back to it (a swipe in the list):
+    /// the flag other clients show too, cleared when the room is read.
+    MarkUnread {
         room: R,
     },
     /// Start (or find) the direct chat with someone.
@@ -2791,6 +2798,17 @@ impl Session {
                 let room = room_of(client, &room_id)?;
                 spawn_resumed(paused.subscribe(), async move {
                     read_newest(&room).await;
+                });
+            }
+            Command::MarkUnread { room: room_id } => {
+                let room = room_of(client, &room_id)?;
+                let tx = tx.clone();
+                spawn_resumed(paused.subscribe(), async move {
+                    if let Err(error) = room.set_unread_flag(true).await {
+                        let _ = tx.send(Update::Notice(format!(
+                            "Could not mark the room unread: {error}"
+                        )));
+                    }
                 });
             }
             Command::SetSections { write, sections } => {

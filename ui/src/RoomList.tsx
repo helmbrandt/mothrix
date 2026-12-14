@@ -4,7 +4,7 @@
 // list with a large title, avatars and unread badges; what is done from
 // it sits in a bar at the bottom, where the thumb is.
 
-import { Canvas, computed, Image, List, Path2D, safeAreaInsets, Text, View } from "nsh";
+import { Canvas, computed, createAnimatedValue, Image, List, Path2D, safeAreaInsets, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar } from "nsh/base";
 import { ask } from "./Ask";
 import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line, type Room } from "./bridge";
@@ -108,7 +108,9 @@ export function roomRow(line: Line, room: Room | undefined, how: RowHow) {
   })();
   const menu = [
     { id: "pin", label: room?.favourite ? "Unpin" : "Pin", icon: room?.favourite ? "pin.slash" : "pin" },
-    { id: "read", label: "Mark as read", icon: "checkmark.message", disabled: !news },
+    news
+      ? { id: "read", label: "Mark as read", icon: "checkmark.message" }
+      : { id: "unread", label: "Mark as unread", icon: "message.badge" },
     { id: "low", label: room?.low_priority ? "Not low priority" : "Low priority", icon: "arrow.down.to.line" },
     { id: "section", label: "Move to section…", icon: "folder" },
     // An own section keeps an order of its rooms, shown when the list
@@ -135,7 +137,49 @@ export function roomRow(line: Line, room: Room | undefined, how: RowHow) {
     avatars: how.avatars,
     picture: how.picture,
     menu,
+    // What a swipe on the iPhone does, by the way the row is pulled: to
+    // the left read or unread, to the right the pin. An invitation is
+    // asked about by a press, and takes neither.
+    swipe:
+      !room || room.is_invite
+        ? null
+        : {
+            left: news ? { id: "read", label: "Read" } : { id: "unread", label: "Unread" },
+            right: { id: "pin", label: room.favourite ? "Unpin" : "Pin" },
+          },
   };
+}
+
+/** The lines for a list that grows from the bottom (nsh's `inverted`:
+ * the first item is the lowest): each header's rooms in their order
+ * from the bottom up, the first one lowest, and the header after them,
+ * so above them; an account's line above all of its sections. A
+ * section's own rooms stay under its header and a subsection's under
+ * its own, which so comes above its parent's; a section with rooms only
+ * in its subsections stays above those. */
+export function fromBottom(lines: Line[]): Line[] {
+  const out: Line[] = [];
+  // The headers whose rooms are being listed, each with whether it has one.
+  const waiting: { line: Line; rooms: boolean }[] = [];
+  const account = (line: Line) => line.row.type === "account";
+  // The headers that end here; an account's line only where `all`.
+  const close = (all: boolean) => {
+    while (waiting.length && (all || !account(waiting[waiting.length - 1].line))) out.push(waiting.pop()!.line);
+  };
+  for (const line of lines) {
+    const above = waiting[waiting.length - 1];
+    if (line.row.type === "room") {
+      out.push(line);
+      if (above) above.rooms = true;
+      continue;
+    }
+    // A subsection right under its still empty parent keeps it above.
+    const under = line.indent && above && !account(above.line) && !above.line.indent && !above.rooms;
+    if (!under) close(account(line));
+    waiting.push({ line, rooms: false });
+  }
+  close(true);
+  return out;
 }
 
 /** How the rows are drawn now (read where the list or a row is drawn). */
@@ -165,6 +209,7 @@ function RoomRow(props: { line: Line }) {
     if (!room) return;
     if (id === "pin") act("favourite", { room: room.id, value: !room.favourite });
     if (id === "read") act("mark_read", { room: room.id });
+    if (id === "unread") act("mark_unread", { room: room.id });
     if (id === "low") act("low_priority", { room: room.id, value: !room.low_priority });
     if (id === "section") void moveToSection(room.id, room.name);
     if (id === "up" || id === "down") act("move_in_section", { room: room.id, down: id === "down" });
@@ -187,6 +232,7 @@ function RoomRow(props: { line: Line }) {
     if (answer.action === "decline") act("leave", { room: room.id });
   };
   return (
+    <SwipeRow swipe={row().swipe} onSwipe={(id) => choose({ id })}>
     <ItemMenu
       items={row().menu}
       title={row().label}
@@ -195,7 +241,7 @@ function RoomRow(props: { line: Line }) {
         <View
           role="button"
           onPress={() => void open()}
-          class="flex-row items-center gap-3 px-4 pt-2 active:bg-accent"
+          class="flex-row items-center gap-3 px-4 pt-2 bg-background active:bg-accent"
           style={{ paddingLeft: row().indent ? 32 : 16 }}
         >
           {row().avatars === "off" ? null : (
@@ -233,6 +279,53 @@ function RoomRow(props: { line: Line }) {
         </View>
       }
     />
+    </SwipeRow>
+  );
+}
+
+/** Pulled sideways by more than this (points), a room's row does what
+ * that side says. */
+const SWIPE_ROW = 72;
+
+/** A room's row on the iPhone, pulled sideways: it follows the finger,
+ * what the pull does shows behind it, and it springs back; past
+ * `SWIPE_ROW` the release does it. Only a drag mostly sideways starts
+ * it, so scrolling stays the list's. */
+function SwipeRow(props: {
+  swipe: ReturnType<typeof roomRow>["swipe"];
+  onSwipe: (id: string) => void;
+  children: JSX.Element;
+}) {
+  const swipe = props.swipe;
+  if (onDesktop() || !swipe) return props.children;
+  const x = createAnimatedValue(0);
+  const reach = SWIPE_ROW + 38;
+  const moved = x.interpolate({ inputRange: [-reach, reach], outputRange: [-reach, reach], extrapolate: "clamp" });
+  return (
+    <View
+      testID="swipe-row"
+      pan={{ x }}
+      panActivation={{ activeOffsetX: 14, failOffsetY: 12 }}
+      onPanEnd={(e) => {
+        if (!e.cancelled && e.translation.x < -SWIPE_ROW) props.onSwipe(swipe.left.id);
+        if (!e.cancelled && e.translation.x > SWIPE_ROW) props.onSwipe(swipe.right.id);
+        void x.spring(0);
+      }}
+    >
+      <View
+        class="absolute left-0 top-0 bottom-0 justify-center pl-5"
+        style={{ opacity: x.interpolate({ inputRange: [16, SWIPE_ROW], outputRange: [0, 1], extrapolate: "clamp" }) }}
+      >
+        <Text class="text-[15px] font-semibold text-primary">{swipe.right.label}</Text>
+      </View>
+      <View
+        class="absolute right-0 top-0 bottom-0 justify-center pr-5"
+        style={{ opacity: x.interpolate({ inputRange: [-SWIPE_ROW, -16], outputRange: [1, 0], extrapolate: "clamp" }) }}
+      >
+        <Text class="text-[15px] font-semibold text-primary">{swipe.left.label}</Text>
+      </View>
+      <View style={{ transform: [{ translateX: moved }] }}>{props.children}</View>
+    </View>
   );
 }
 
@@ -426,7 +519,11 @@ function BottomBar(props: { onSettings: () => void; onSearch: () => void }) {
         onPress={() => act("unread_only", { value: !unreadOnly() })}
       />
       <BarButton icon={icons.search} label={() => "Search"} onPress={props.onSearch} />
-      <BarButton icon={icons.compose} label={() => "New"} onPress={() => void startNew()} />
+      {/* Not where every account is in IServ mode: IServ's messenger
+          has no new rooms or chats, and one joins by invitation. */}
+      {onDesktop() || !accounts().length || accounts().some((account) => account.features.new_chats) ? (
+        <BarButton icon={icons.compose} label={() => "New"} onPress={() => void startNew()} />
+      ) : null}
     </View>
   );
 }
@@ -461,6 +558,32 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
     return lines().slice();
   });
   const unreadOnly = () => settings()?.unread_only ?? false;
+  // The unread view from the bottom up (the preference, the iPhone's):
+  // its first chat just above the bar, where the thumb is.
+  const bottomUp = () => !onDesktop() && unreadOnly() && settings()?.prefs.unread_from_bottom === true;
+  const row = (line: () => Line) => () => {
+    const l = line();
+    switch (l.row.type) {
+      case "room":
+        return <RoomRow line={l} />;
+      case "account":
+        return (
+          <View role="button" onPress={() => void chooseAccount()} class="flex-row items-center gap-2 px-5 pt-6 pb-1">
+            <View class="w-2 h-2 rounded-full bg-primary" />
+            <Text class="text-[20px] font-bold text-foreground">{l.label}</Text>
+          </View>
+        );
+      default:
+        return <SectionHeader line={l} />;
+    }
+  };
+  const empty = () => (
+    <View class="flex-1 items-center justify-center p-10">
+      <Text class="text-muted-foreground text-center">
+        {unreadOnly() ? "Nothing unread." : accounts().length ? "No chats yet." : ""}
+      </Text>
+    </View>
+  );
   return (
     <Page
       title="mothrix"
@@ -482,38 +605,36 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
       <View class="absolute left-0 right-0 items-center" style={{ bottom: 120, pointerEvents: "none" }}>
         {moth() ? <Image src={moth()} style={{ width: 240, height: 240, opacity: 0.07 }} /> : null}
       </View>
-      <List
-        each={shown()}
-        class="flex-1"
-        contentStyle={{ paddingBottom: 110 }}
-        estimatedItemSize={64}
-        header={accountLine}
-        keyExtractor={rowKey}
-        empty={
-          <View class="flex-1 items-center justify-center p-10">
-            <Text class="text-muted-foreground text-center">
-              {unreadOnly() ? "Nothing unread." : accounts().length ? "No chats yet." : ""}
-            </Text>
-          </View>
-        }
-      >
-        {(line) => () => {
-          const l = line();
-          switch (l.row.type) {
-            case "room":
-              return <RoomRow line={l} />;
-            case "account":
-              return (
-                <View role="button" onPress={() => void chooseAccount()} class="flex-row items-center gap-2 px-5 pt-6 pb-1">
-                  <View class="w-2 h-2 rounded-full bg-primary" />
-                  <Text class="text-[20px] font-bold text-foreground">{l.label}</Text>
-                </View>
-              );
-            default:
-              return <SectionHeader line={l} />;
-          }
-        }}
-      </List>
+      {/* Two lists: which end a list grows from is fixed when it is made. */}
+      {() =>
+        bottomUp() ? (
+          <List
+            testID="rooms-from-bottom"
+            inverted
+            each={fromBottom(shown())}
+            class="flex-1"
+            contentStyle={{ paddingBottom: 110 }}
+            estimatedItemSize={64}
+            header={accountLine}
+            keyExtractor={rowKey}
+            empty={empty()}
+          >
+            {row}
+          </List>
+        ) : (
+          <List
+            each={shown()}
+            class="flex-1"
+            contentStyle={{ paddingBottom: 110 }}
+            estimatedItemSize={64}
+            header={accountLine}
+            keyExtractor={rowKey}
+            empty={empty()}
+          >
+            {row}
+          </List>
+        )
+      }
       <BottomBar onSettings={props.onSettings} onSearch={props.onSearch} />
       </View>
     </Page>

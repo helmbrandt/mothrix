@@ -160,6 +160,11 @@ pub struct Prefs {
     /// Empty (the default): a double tap does nothing.
     #[serde(default)]
     pub double_tap_reaction: String,
+    /// The iPhone's unread view lists its chats from the bottom up, the
+    /// first one just above the bar, in reach of the thumb (default off:
+    /// from the top, as the whole list).
+    #[serde(default)]
+    pub unread_from_bottom: bool,
 }
 
 fn default_avatars() -> String {

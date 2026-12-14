@@ -62,3 +62,21 @@ test("the chats whose name has the words are listed above the messages, and one 
   await app.waitUntil(() => sent(app).some((action) => action.type === "open"));
   expect(sent(app).find((action) => action.type === "open").room).toBe(room.id);
 });
+
+test("on the iPhone the field is under what is found, the first hit nearest to it", async () => {
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(snapshot));
+  await app.waitFor("text:Info");
+  await app.press("text:Info");
+  await app.press("text:Search in this room");
+  await app.type("id:search", "soup");
+  await app.submit("id:search");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "search"));
+  const asked = sent(app).find((action) => action.type === "search").asked;
+  const hits = [hit("first soup"), { ...hit("second soup"), event_id: "$2" }];
+  await app.host.send("event", JSON.stringify({ type: "search_results", asked, query: "soup", hits }));
+  await app.waitFor("text:second soup");
+  const y = (selector: string) => app.layout(selector)?.y ?? NaN;
+  expect(y("id:search") > y("text:first soup")).toBe(true);
+  expect(y("text:first soup") > y("text:second soup")).toBe(true);
+});

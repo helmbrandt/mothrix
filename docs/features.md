@@ -364,6 +364,19 @@ Everything the terminal client can do, by topic. Keys and commands are in
   LanguageTool's findings in amber, as the terminal does, and a bar
   above it offers their corrections and "Ignore" (the word at the
   cursor first); Enter sends, Shift+Enter is a new line
+- In reach of the thumb on the iPhone: what is done from the room list
+  sits in a bar at the bottom (without "New" where every account is in
+  IServ mode); the unread view can list its chats from the bottom up,
+  the first one just above the bar (settings, "Unread chats": at the
+  bottom); a room's row pulled to the left is read (or, with nothing
+  new in it, marked unread), pulled to the right pinned or unpinned;
+  in a conversation the room's name in the bar opens its info, and a
+  button beside the newest messages opens the next chat with something
+  unread, without going back to the list; the search has its field at
+  the bottom, above the keyboard, and what it finds grows upwards from
+  it
+- A room is marked unread from its menu in the iPhone app's and the
+  desktop GUI's room list ("Mark as unread"; reading it clears the mark)
 - The moth is in the iPhone app's room list: beside the name in the bar at the top,
   faded behind the rooms (and there on the desktop too)
 - Updates itself: the release files from GitHub look for a new release

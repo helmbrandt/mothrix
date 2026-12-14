@@ -589,7 +589,14 @@ could only be tested here.
   (`Event::NotSent`), a link's preview asked with its conversation, the
   removal of an account whose store does not open (signing it out with
   its token alone was never tried against a server, in the terminal
-  either), the 25 s limit of a notification's Reply.
+  either), the 25 s limit of a notification's Reply. Of the thumb's
+  reach (2026-12-14) nothing was seen drawn, only run in nsh's headless
+  tests: the unread view from the bottom up (`unread_from_bottom`, an
+  inverted `List`: where its `header` and bottom padding end up), a
+  room's row pulled sideways (`SwipeRow`), the room's name in the bar
+  as a button (`headerTitle`), "next unread" over the conversation, the
+  search field above the keyboard. Marking a room unread
+  (`Command::MarkUnread`) was not tried against a server.
 - **The terminal's accounts dialog** lists the accounts that run. One
   that did not start is named in the status bar at the start and removed
   with `mothrix logout --profile NAME`; the dialog neither shows nor

@@ -91,6 +91,12 @@ pub enum Event {
         pinned: bool,
         draft: String,
     },
+    /// The next room with something unread after the open one
+    /// ([`ClientState::next_unread`]), for "next unread" beside the
+    /// message box; none where nothing else is unread.
+    NextUnread {
+        room: Option<RoomKey>,
+    },
     /// The conversation shown, oldest first.
     Timeline {
         room: RoomKey,
@@ -598,6 +604,8 @@ pub struct Snapshot {
     pub thread: Option<String>,
     /// The thread shown is the room's pinned messages.
     pub pinned: bool,
+    /// As [`Event::NextUnread`] tells it.
+    pub next_unread: Option<RoomKey>,
     pub items: Vec<Message>,
     pub pictures: HashMap<String, String>,
     /// The rooms' pictures by room key, as `data:` addresses.
@@ -842,6 +850,10 @@ pub enum Action {
     },
     /// Read up to the newest message of a room, without opening it.
     MarkRead {
+        room: RoomKey,
+    },
+    /// Mark a room unread, to come back to it.
+    MarkUnread {
         room: RoomKey,
     },
 
@@ -1143,6 +1155,7 @@ impl Action {
             | Self::KeepSectionUnread { .. }
             | Self::Leave { .. }
             | Self::MarkRead { .. }
+            | Self::MarkUnread { .. }
             | Self::RoomDetails { .. }
             | Self::Invite { .. }
             | Self::Kick { .. }
@@ -1285,6 +1298,7 @@ struct Told {
     /// The room list's lines, as they were before they were cleaned.
     lines: Vec<Line>,
     opened: (Option<RoomKey>, Option<String>),
+    next_unread: Option<RoomKey>,
     settings: Option<Settings>,
     /// What the settings were made of: the same again, they are not
     /// made again.
@@ -1539,6 +1553,7 @@ impl View {
             open_room: self.state.open_room.clone(),
             thread: self.state.open_thread.clone(),
             pinned: self.state.pinned_view(),
+            next_unread: self.next_unread(),
             items: self.messages(),
             pictures: self.pictures.clone(),
             avatars: self.avatars.clone(),
@@ -1682,6 +1697,10 @@ impl View {
         }
     }
 
+    fn next_unread(&self) -> Option<RoomKey> {
+        self.state.next_unread().map(|room| room.id.clone())
+    }
+
     fn open_entry(&self) -> Option<&RoomEntry> {
         let open = self.state.open_room.as_ref()?;
         self.state.rooms.iter().find(|room| room.id == *open)
@@ -1735,6 +1754,11 @@ impl View {
                 draft: self.draft_shown(),
             });
             events.extend(self.timeline());
+        }
+        let next_unread = self.next_unread();
+        if next_unread != self.told.next_unread {
+            self.told.next_unread = next_unread.clone();
+            events.push(Event::NextUnread { room: next_unread });
         }
         if !self
             .told
@@ -2425,6 +2449,7 @@ impl View {
             }
             Action::KeepSectionUnread { name, keep } => self.state.keep_section_unread(&name, keep),
             Action::MarkRead { room } => return vec![Command::MarkRead { room }],
+            Action::MarkUnread { room } => return vec![Command::MarkUnread { room }],
             Action::Leave { room } => {
                 // Closed if open, its drafts (and its threads') gone.
                 let left = self.state.leave(&room);
@@ -5289,6 +5314,9 @@ mod tests {
                 room: "!a".into(),
                 line: shown("Amy is writing…".to_owned()),
             },
+            Event::NextUnread {
+                room: Some("!b".into()),
+            },
             Event::Notice {
                 text: shown("Open a room first.".into()),
             },
@@ -5566,7 +5594,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 33;
+        const KINDS: usize = 34;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -5601,6 +5629,7 @@ mod tests {
             Event::FoundEmoji { .. } => 30,
             Event::FoundRooms { .. } => 31,
             Event::Changelog { .. } => 32,
+            Event::NextUnread { .. } => 33,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -5734,8 +5763,54 @@ mod tests {
     }
 
     #[test]
+    fn the_next_unread_room_is_told_when_it_changes() {
+        let mut view = View::new(vec![account("default")], Vec::new(), &Config::default());
+        let rooms = |unread: [u64; 3]| {
+            Update::Rooms(
+                ["!a", "!b", "!c"]
+                    .into_iter()
+                    .zip(unread)
+                    .map(|(id, unread)| RoomEntry {
+                        unread,
+                        ..room(id, 0)
+                    })
+                    .collect(),
+            )
+        };
+        let told = |view: &mut View| {
+            view.take_events()
+                .into_iter()
+                .find_map(|event| match event {
+                    Event::NextUnread { room } => Some(room.map(|room| room.as_str().to_owned())),
+                    _ => None,
+                })
+        };
+        view.tell(rooms([0, 0, 0]));
+        // Nothing unread, as at the start: nothing to tell.
+        assert_eq!(told(&mut view), None);
+        view.tell(rooms([0, 2, 1]));
+        assert_eq!(told(&mut view), Some(Some("!b".into())));
+        assert_eq!(
+            view.snapshot().next_unread.as_ref().map(RoomKey::as_str),
+            Some("!b")
+        );
+        // The same again: not told twice.
+        view.tell(rooms([0, 2, 1]));
+        assert_eq!(told(&mut view), None);
+        // It is opened: the one after it.
+        view.act(Action::Open { room: "!b".into() });
+        assert_eq!(told(&mut view), Some(Some("!c".into())));
+        view.tell(rooms([0, 0, 0]));
+        assert_eq!(told(&mut view), Some(None));
+    }
+
+    #[test]
     fn marking_read_and_revealing_go_to_the_backend() {
         let mut view = view();
+        assert!(matches!(
+            &act(&mut view, serde_json::json!({"type": "mark_unread", "room": "work/!b"}))[..],
+            [Command::MarkUnread { room: key }] if key == "work/!b"
+        ));
         assert!(matches!(
             &act(&mut view, serde_json::json!({"type": "mark_read", "room": "work/!b"}))[..],
             [Command::MarkRead { room: key }] if key == "work/!b"

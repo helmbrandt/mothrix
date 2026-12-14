@@ -79,7 +79,10 @@ no settings until the file is put right.
   row shows beside it: `"pictures"`, the default, its picture or the
   other person's, initials where there is none; `"initials"`; `"off"`)
   and `double_tap_reaction` (the emoji a double tap on a message reacts
-  with on the iPhone; empty, the default: nothing)
+  with on the iPhone; empty, the default: nothing); for the iPhone app
+  only: `unread_from_bottom` (`true`: the unread view lists its chats
+  from the bottom up, the first one just above the bar; the default
+  `false`: from the top)
 - `proxy = "http://proxy:3128"` for networks without a direct way out:
   every connection goes through it (`https://` and `socks5://`,
   `socks5h://`, `socks4://` proxies work too; `socks://`, as some

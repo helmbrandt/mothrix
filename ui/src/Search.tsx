@@ -7,7 +7,7 @@
 
 import { computed, effect, List, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
-import { accounts, act, apply, ask, foundRooms, openRoom, room as roomOf, rooms, searchHits, type Room } from "./bridge";
+import { accounts, act, apply, ask, foundRooms, onDesktop, openRoom, room as roomOf, rooms, searchHits, type Room } from "./bridge";
 import { Page } from "./Page";
 import { when } from "./format";
 import { header } from "./theme";
@@ -105,83 +105,113 @@ export function SearchPage(props: { everywhere: boolean }) {
       <Text class={`text-[14px] ${everywhere() === all ? "text-foreground font-semibold" : "text-muted-foreground"}`}>{label}</Text>
     </View>
   );
+  // On the iPhone the field is at the bottom, above the keyboard, where
+  // the thumb is, and what is found grows upwards from it: the first
+  // chat and the first message nearest. The desktop keeps it at the top.
+  const below = !onDesktop();
+  const field = (
+    <View class={`gap-2 px-4 ${below ? "pt-2 pb-2 border-t border-border/60" : "pt-3 pb-2"}`}>
+      {() =>
+        openRoom() && below ? (
+          <View class="flex-row rounded-xl bg-muted p-0.5">
+            {scope(false, roomOf(openRoom())?.name ?? "This room")}
+            {scope(true, "All chats")}
+          </View>
+        ) : null
+      }
+      <Input
+        testID="search"
+        autoFocus
+        placeholder="Search chats and messages"
+        returnKeyType="search"
+        submitBehavior="submit"
+        autoCapitalize="none"
+        onChange={({ value }: { value: string }) => query.set(value)}
+        onSubmit={run}
+        class="h-10 rounded-xl bg-muted px-3 text-[17px] text-foreground"
+      />
+      {() =>
+        openRoom() && !below ? (
+          <View class="flex-row rounded-xl bg-muted p-0.5">
+            {scope(false, roomOf(openRoom())?.name ?? "This room")}
+            {scope(true, "All chats")}
+          </View>
+        ) : null
+      }
+    </View>
+  );
+  const heading = (text: string, top: string) => (
+    <Text class={`px-4 ${top} pb-1 text-[13px] font-semibold text-muted-foreground`}>{text}</Text>
+  );
+  const found = () =>
+    chats().length ? (
+      <View testID="chats-found" class="pb-1">
+        {heading("Chats", "pt-2")}
+        {(below ? chats().slice().reverse() : chats()).map((room) => (
+          <View
+            role="button"
+            onPress={() => act("open", { room: room.id })}
+            class="flex-row items-center gap-2 px-4 py-3 border-b border-border/60 active:bg-accent hover:bg-accent"
+          >
+            <Text class="flex-1 text-[16px] text-foreground line-clamp-1">{room.name}</Text>
+            {several() ? <Text class="text-[13px] text-muted-foreground">{accounts()[room.account]?.label ?? ""}</Text> : null}
+          </View>
+        ))}
+        {!below && searchHits()?.hits.length ? heading("Messages", "pt-4") : null}
+      </View>
+    ) : null;
+  const hits = (
+    <List
+      // From the bottom up on the iPhone: the first hit is the lowest.
+      inverted={below}
+      each={searchHits()?.hits ?? []}
+      class="flex-1"
+      estimatedItemSize={64}
+      keyExtractor={(hit) => `${hit.room_id}${hit.event_id}`}
+      keyboardDismissMode="on-drag"
+      empty={
+        <View class="items-center p-10">
+          <Text class="text-muted-foreground text-center">
+            {searchHits()
+              ? `No messages found for “${searchHits()!.query}”.`
+              : "Return searches the messages."}
+          </Text>
+        </View>
+      }
+    >
+      {(hit) => (
+        <View
+          role="button"
+          onPress={() => act("show_hit", { room: hit().room_id, event_id: hit().event_id })}
+          class="px-4 py-2.5 border-b border-border/60 active:bg-accent gap-0.5"
+        >
+          <View class="flex-row gap-2">
+            <Text class="flex-1 line-clamp-1 text-[15px] font-semibold text-foreground">
+              {hit().room_name} · {hit().sender}
+            </Text>
+            <Text class="text-[13px] text-muted-foreground">{when(hit().ts_ms)}</Text>
+          </View>
+          <Text class="line-clamp-2 text-[15px] text-muted-foreground">{hit().text}</Text>
+        </View>
+      )}
+    </List>
+  );
   return (
     <Page headerStyle={header()} title="Search" headerBackTitle="">
-      <View class="flex-1 bg-background">
-        <View class="gap-2 px-4 pt-3 pb-2">
-          <Input
-            testID="search"
-            autoFocus
-            placeholder="Search chats and messages"
-            returnKeyType="search"
-            submitBehavior="submit"
-            autoCapitalize="none"
-            onChange={({ value }: { value: string }) => query.set(value)}
-            onSubmit={run}
-            class="h-10 rounded-xl bg-muted px-3 text-[17px] text-foreground"
-          />
-          {() =>
-            openRoom() ? (
-              <View class="flex-row rounded-xl bg-muted p-0.5">
-                {scope(false, roomOf(openRoom())?.name ?? "This room")}
-                {scope(true, "All chats")}
-              </View>
-            ) : null
-          }
+      {below ? (
+        <View class="flex-1 bg-background pb-[env(keyboard-inset-height)]">
+          {() => (chats().length && searchHits()?.hits.length ? heading("Messages", "pt-2") : null)}
+          {hits}
+          {found}
+          <View class="pb-[env(safe-area-inset-bottom)]">{field}</View>
         </View>
-        {() =>
-          chats().length ? (
-            <View class="pb-1">
-              <Text class="px-4 pt-2 pb-1 text-[13px] font-semibold text-muted-foreground">Chats</Text>
-              {chats().map((room) => (
-                <View
-                  role="button"
-                  onPress={() => act("open", { room: room.id })}
-                  class="flex-row items-center gap-2 px-4 py-3 border-b border-border/60 active:bg-accent hover:bg-accent"
-                >
-                  <Text class="flex-1 text-[16px] text-foreground line-clamp-1">{room.name}</Text>
-                  {several() ? <Text class="text-[13px] text-muted-foreground">{accounts()[room.account]?.label ?? ""}</Text> : null}
-                </View>
-              ))}
-              {searchHits()?.hits.length ? (
-                <Text class="px-4 pt-4 pb-1 text-[13px] font-semibold text-muted-foreground">Messages</Text>
-              ) : null}
-            </View>
-          ) : null
-        }
-        <List
-          each={searchHits()?.hits ?? []}
-          class="flex-1"
-          estimatedItemSize={64}
-          keyExtractor={(hit) => `${hit.room_id}${hit.event_id}`}
-          keyboardDismissMode="on-drag"
-          empty={
-            <View class="items-center p-10">
-              <Text class="text-muted-foreground text-center">
-                {searchHits()
-                  ? `No messages found for “${searchHits()!.query}”.`
-                  : "Return searches the messages."}
-              </Text>
-            </View>
-          }
-        >
-          {(hit) => (
-            <View
-              role="button"
-              onPress={() => act("show_hit", { room: hit().room_id, event_id: hit().event_id })}
-              class="px-4 py-2.5 border-b border-border/60 active:bg-accent gap-0.5"
-            >
-              <View class="flex-row gap-2">
-                <Text class="flex-1 line-clamp-1 text-[15px] font-semibold text-foreground">
-                  {hit().room_name} · {hit().sender}
-                </Text>
-                <Text class="text-[13px] text-muted-foreground">{when(hit().ts_ms)}</Text>
-              </View>
-              <Text class="line-clamp-2 text-[15px] text-muted-foreground">{hit().text}</Text>
-            </View>
-          )}
-        </List>
-      </View>
+      ) : (
+        <View class="flex-1 bg-background">
+          {field}
+          {found}
+          {hits}
+        </View>
+      )}
     </Page>
   );
 }

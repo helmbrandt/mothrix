@@ -91,6 +91,15 @@ pub const DEFS: &[Def] = &[
         SCREENS,
     ),
     def(
+        "unread_from_bottom",
+        "Unread chats",
+        Some(
+            "At the bottom: the unread view lists its chats upwards from the bar, in reach of the thumb.",
+        ),
+        ROOM_LIST,
+        &[Iphone],
+    ),
+    def(
         "mixed_list",
         "Rooms and people",
         None,
@@ -470,6 +479,7 @@ fn row(def: &Def, prefs: &Prefs, sections: &[Section]) -> PrefRow {
             ]
             .map(|(mode, label)| (mode, Value::from(mode), label.to_owned())),
         ),
+        "unread_from_bottom" => yes_no(prefs.unread_from_bottom, "at the bottom", "at the top"),
         "mixed_list" => yes_no(prefs.mixed_list, "one list", "separate sections"),
         "spaces" => switch(prefs.spaces, "group the room list", "not used"),
         "unread_pinned" => {

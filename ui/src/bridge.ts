@@ -74,6 +74,7 @@ export const {
   pictures,
   avatars,
   typing,
+  nextUnread,
   settings,
   signIn,
   favourites,

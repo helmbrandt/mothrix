@@ -554,6 +554,7 @@ export interface Snapshot {
   open_room: string | null;
   thread: string | null;
   pinned: boolean;
+  next_unread: string | null;
   items: Message[];
   pictures: Record<string, string>;
   avatars: Record<string, string>;
@@ -583,6 +584,8 @@ export type Event =
   | { type: "link_preview"; url: string; title: string; description: string }
   // Who is writing, as the conversation says it ("" when nobody is).
   | { type: "typing"; room: string; line: string }
+  // The next chat with something unread after the open one, by its key.
+  | { type: "next_unread"; room: string | null }
   | { type: "notice"; text: string }
   | ({ type: "settings" } & Settings)
   | { type: "verify"; state: Verify | null }
@@ -752,6 +755,9 @@ export interface State {
   avatars: Record<string, string>;
   /** Who is writing in the open room, in Rust's words ("" when nobody is). */
   typing: string;
+  /** The next chat with something unread after the open one (its key),
+   * as Rust says it; null where nothing else is unread. */
+  nextUnread: string | null;
   settings: Settings | null;
   signIn: SignIn;
   favourites: string[];
@@ -821,6 +827,7 @@ export function initialState(): State {
     pictures: {},
     avatars: {},
     typing: "",
+    nextUnread: null,
     settings: null,
     signIn: { busy: false, error: null, lines: [] },
     favourites: [],
@@ -909,6 +916,7 @@ export function reduce(state: State, event: Input): Step {
         openRoom: s.open_room,
         openThread: s.thread ?? null,
         openPinned: !!s.pinned,
+        nextUnread: s.next_unread ?? null,
         items: s.items,
         pictures: s.pictures ?? {},
         avatars: s.avatars ?? {},
@@ -964,6 +972,8 @@ export function reduce(state: State, event: Input): Step {
     }
     case "picture":
       return next({ pictures: { ...state.pictures, [event.event_id]: event.url } });
+    case "next_unread":
+      return next({ nextUnread: event.room ?? null });
     case "typing":
       return event.room === state.openRoom ? next({ typing: event.line }) : next({});
     case "settings": {

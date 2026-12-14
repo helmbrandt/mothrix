@@ -416,3 +416,22 @@ for (const [action, name] of [
     expect(picks.map((call) => [call.name, call.data])).toEqual([[name, { room: "!a", thread: null }]]);
   });
 }
+
+test("the room's name in the bar opens its info, as the button does", async () => {
+  const app = await started();
+  await app.press("id:title");
+  await app.waitFor("text:Search in this room");
+});
+
+test("the next unread chat is offered beside the message box as Rust names it, and opens", async () => {
+  const app = await started();
+  expect(app.count("id:next-unread")).toBe(0);
+  await app.host.send("event", JSON.stringify({ type: "next_unread", room: "work/!b" }));
+  await app.waitFor("id:next-unread");
+  await app.press("id:next-unread");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "open"));
+  expect(sent(app).find((action) => action.type === "open").room).toBe("work/!b");
+  // Nothing else unread any more: gone.
+  await app.host.send("event", JSON.stringify({ type: "next_unread", room: null }));
+  await app.waitUntil(() => app.count("id:next-unread") === 0);
+});

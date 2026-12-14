@@ -11,7 +11,7 @@ use crate::client_state::ClientState;
 use crate::model::RoomEntry;
 use crate::prefs::SortMode;
 use crate::room_key::RoomKey;
-use crate::sidebar::{Row, Sidebar, Target};
+use crate::sidebar::{Folds, Row, Sidebar, Target};
 
 /// What came of moving a room among the rooms of its section
 /// ([`ClientState::move_in_section`]).
@@ -219,6 +219,46 @@ impl ClientState {
             None => 0,
         };
         Some(rooms[next].clone())
+    }
+
+    /// The next room with something unread after the open one, in the
+    /// list's order, going round; the screens' "next unread" beside the
+    /// message box. Among all rooms of every account, the folds, the
+    /// unread view and an account shown alone set aside: what is unread
+    /// is to be read wherever the list keeps it. Never the open room,
+    /// and no invitation (opening one asks). None where nothing else is
+    /// unread.
+    pub fn next_unread(&self) -> Option<&RoomEntry> {
+        let folded = Folds::default();
+        let listed = Sidebar {
+            folded: &folded,
+            unread_only: false,
+            account_filter: None,
+            ..self.sidebar("")
+        };
+        let rooms: Vec<&RoomEntry> = listed
+            .rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                Row::Room { index } => self.rooms.get(index),
+                Row::Header { .. } | Row::Folded { .. } | Row::Account { .. } => None,
+            })
+            .collect();
+        let after = self
+            .open_room
+            .as_ref()
+            .and_then(|open| rooms.iter().position(|room| room.id == *open))
+            .map_or(0, |at| at + 1);
+        let unread = |room: &&&RoomEntry| {
+            !room.is_invite
+                && self.open_room.as_ref() != Some(&room.id)
+                && (room.unread > 0 || room.mentions > 0 || room.marked_unread)
+        };
+        rooms[after..]
+            .iter()
+            .chain(&rooms[..after])
+            .find(unread)
+            .copied()
     }
 
     /// Pin a room or take its pin away, shown at once; the account's
@@ -691,5 +731,59 @@ mod tests {
             room.is_invite = true;
         }
         assert_eq!(state.neighbour("", 1), None);
+    }
+
+    #[test]
+    fn the_next_unread_room_is_looked_for_past_folds_and_goes_round() {
+        let mut state = state();
+        let next =
+            |state: &ClientState| state.next_unread().map(|room| room.id.as_str().to_owned());
+        // Listed: Team (!a, !b, !c), then !x. Nothing unread: none.
+        for room in &mut state.rooms {
+            (room.unread, room.mentions, room.marked_unread) = (0, 0, false);
+        }
+        assert_eq!(next(&state), None);
+        let at = |state: &ClientState, id: &str| {
+            state
+                .rooms
+                .iter()
+                .position(|room| room.id.as_str() == id)
+                .unwrap()
+        };
+        let (a, c, x) = (at(&state, "!a"), at(&state, "!c"), at(&state, "!x"));
+        state.rooms[a].unread = 2;
+        state.rooms[c].marked_unread = true;
+        // Nothing open: the first; from !a on: the one after it, then round.
+        assert_eq!(next(&state).as_deref(), Some("!a"));
+        state.open_room = Some("!a".into());
+        assert_eq!(next(&state).as_deref(), Some("!c"));
+        state.open_room = Some("!c".into());
+        assert_eq!(next(&state).as_deref(), Some("!a"));
+        // The open room alone is unread: none.
+        state.rooms[a].unread = 0;
+        assert_eq!(next(&state), None);
+        // An invitation is passed over, a mention counts.
+        state.rooms[x].mentions = 1;
+        state.rooms[x].is_invite = true;
+        assert_eq!(next(&state), None);
+        state.rooms[x].is_invite = false;
+        assert_eq!(next(&state).as_deref(), Some("!x"));
+        // A folded section and the unread view do not hide it.
+        state.rooms[a].unread = 1;
+        state.open_room = Some("!x".into());
+        let team = state
+            .sidebar("")
+            .lines()
+            .into_iter()
+            .find(|line| line.label.eq_ignore_ascii_case("team"))
+            .map(|line| line.target)
+            .unwrap();
+        let Target::Fold(key) = team else {
+            panic!("Team folds")
+        };
+        assert!(state.fold(&key));
+        assert_eq!(next(&state).as_deref(), Some("!a"));
+        state.set_unread_only(true);
+        assert_eq!(next(&state).as_deref(), Some("!a"));
     }
 }
