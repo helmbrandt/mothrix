@@ -435,3 +435,26 @@ test("the next unread chat is offered beside the message box as Rust names it, a
   await app.host.send("event", JSON.stringify({ type: "next_unread", room: null }));
   await app.waitUntil(() => app.count("id:next-unread") === 0);
 });
+
+test("a conversation with unread messages opens at the line over them, not at its end", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  const text = told.snapshot.items[1];
+  const message = (n: number) => ({ ...text, key: `k${n}`, event_id: `$m${n}`, body: `message ${n}`, copy: `message ${n}`, blocks: [], continues: false });
+  const marker = { ...told.snapshot.items[4], kind: "ReadMarker", key: "marker", body: "" };
+  told.snapshot.items = [
+    ...Array.from({ length: 30 }, (_, n) => message(n)),
+    marker,
+    ...Array.from({ length: 30 }, (_, n) => message(30 + n)),
+  ];
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:NEW");
+  await app.wait(800);
+  const y = (selector: string) => app.layout(selector)?.y ?? NaN;
+  const box = y("id:composer");
+  // The line is in view, near the top, with what was read last above it;
+  // the newest message is further down than the screen shows.
+  expect(y("text:NEW") > 0 && y("text:NEW") < box / 2).toBe(true);
+  expect(y("text:message 29") < y("text:NEW")).toBe(true);
+  expect(y("text:message 59") > box).toBe(true);
+});

@@ -467,6 +467,10 @@ function tappable(body: JSX.Element, m: Message, picture: string | undefined, ru
   return <View onPress={tapped}>{body}</View>;
 }
 
+/** How much of what was read shows above the line over the unread
+ * messages when a conversation opens at it (points). */
+const MARKER_ABOVE = 96;
+
 /** Pulled right by more than this (points), a message is replied to. */
 const SWIPE_TO_REPLY = 60;
 
@@ -625,7 +629,26 @@ export function Conversation(props: {
   // the end), and how tall its messages were last laid out.
   let userScrolls = false;
   let contentHeight = 0;
-  const toEnd = (animated: boolean) => setTimeout(() => scroller?.scrollToEnd({ animated }), 60);
+  // One scroll to the end for all that ask for it at once (a new
+  // message, its row laid out, its picture): each used to scroll on its
+  // own, and one that jumped cut off the one that glided, which showed as
+  // a stutter. While it glides, what asks next glides too.
+  let ending: ReturnType<typeof setTimeout> | undefined;
+  let glide = false;
+  let glidesUntil = 0;
+  const toEnd = (animated: boolean) => {
+    glide ||= animated || Date.now() < glidesUntil;
+    if (ending) clearTimeout(ending);
+    ending = setTimeout(() => {
+      ending = undefined;
+      if (glide) glidesUntil = Date.now() + 350;
+      scroller?.scrollToEnd({ animated: glide });
+      glide = false;
+    }, 60);
+  };
+  cleanup(() => ending && clearTimeout(ending));
+  // Where the line over the unread messages is in the scroll view.
+  let markerTop: number | undefined;
   // To the newest message: the ↓ button, and the desktop's shortcut for
   // the conversation shown last.
   const toNewest = () => {
@@ -665,6 +688,32 @@ export function Conversation(props: {
       shownFor = count;
       // Not when a message is to be shown instead (a search hit).
       if (untracked(reveal)) return;
+      // With unread messages, at the line over them (some of what was
+      // read above it), not at the end, which would pass them by.
+      if (untracked(items).some((m) => m.kind === "ReadMarker")) {
+        atEnd.set(false);
+        const toMarker = () => {
+          if (markerTop === undefined) return false;
+          // What asked for the end before this was known (the first
+          // messages coming) is not to pass the line by.
+          if (ending) clearTimeout(ending);
+          ending = undefined;
+          scroller?.scrollTo({ y: Math.max(0, markerTop - MARKER_ABOVE), animated: false });
+          return true;
+        };
+        let tries = 0;
+        // Once it is laid out; never laid out: the end, as without it.
+        const jump = () => {
+          if (toMarker()) return;
+          if (tries++ < 10) return void setTimeout(jump, 100);
+          atEnd.set(true);
+          toEnd(false);
+        };
+        setTimeout(jump, 50);
+        // Again once the rows settled, unless the user went elsewhere.
+        setTimeout(() => !userScrolls && !isAtEnd() && toMarker(), 500);
+        return;
+      }
       atEnd.set(true);
       setTimeout(() => scroller?.scrollToEnd({ animated: false }), 50);
       // Again once the rows settled (pictures, polls: the desktop lays
@@ -775,7 +824,12 @@ export function Conversation(props: {
                   {(item) => {
                     const marked = computed(() => reveal() === item().event_id);
                     return (
-                      <View onLayout={({ bounds }) => item().event_id && rowTop.set(item().event_id, bounds.origin.y)}>
+                      <View
+                        onLayout={({ bounds }) => {
+                          if (item().kind === "ReadMarker") markerTop = bounds.origin.y;
+                          if (item().event_id) rowTop.set(item().event_id, bounds.origin.y);
+                        }}
+                      >
                         {() => {
                           const m = item();
                           return (

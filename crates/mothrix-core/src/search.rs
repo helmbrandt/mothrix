@@ -16,7 +16,7 @@ use matrix_sdk::{
     Client, Room,
     ruma::{
         RoomId, UserId,
-        api::client::search::search_events::v3::{Categories, Criteria, Request},
+        api::client::search::search_events::v3::{Categories, Criteria, OrderBy, Request},
     },
 };
 use matrix_sdk_base::event_cache::store::EventCacheStoreLockState;
@@ -26,6 +26,11 @@ use crate::model::SearchHit;
 
 /// Most results one search returns (newest first).
 pub const MAX_HITS: usize = 200;
+
+/// How many hits the server is asked for at a time, and how many times
+/// at most (its pages, newest first).
+const SERVER_PAGE: u32 = 50;
+const SERVER_PAGES: usize = 4;
 
 /// The lowercase words of a query. A message matches when it contains all
 /// of them, in any order.
@@ -304,12 +309,25 @@ pub async fn search(
         .filter(|room_id| plain.contains(room_id.as_str()))
         .collect();
     if !asked.is_empty() {
-        let mut criteria = Criteria::new(query.trim().to_owned());
-        criteria.filter.rooms = Some(asked);
-        let mut categories = Categories::new();
-        categories.room_events = Some(criteria);
-        if let Ok(response) = client.send(Request::new(categories)).await {
-            let events: Vec<Value> = (response.search_categories.room_events.results)
+        // The newest first, as the results are shown, and page after
+        // page: a server answers with a few hits at a time (ten, where
+        // nothing else is said) and by rank, so its first page for all
+        // chats left out what a search in one of them found.
+        let mut next_batch = None;
+        for _ in 0..SERVER_PAGES {
+            let mut criteria = Criteria::new(query.trim().to_owned());
+            criteria.filter.rooms = Some(asked.clone());
+            criteria.filter.limit = Some(SERVER_PAGE.into());
+            criteria.order_by = Some(OrderBy::Recent);
+            let mut categories = Categories::new();
+            categories.room_events = Some(criteria);
+            let mut request = Request::new(categories);
+            request.next_batch = next_batch.take();
+            let Ok(response) = client.send(request).await else {
+                break;
+            };
+            let found = response.search_categories.room_events;
+            let events: Vec<Value> = (found.results)
                 .into_iter()
                 .filter_map(|result| serde_json::from_str(result.result?.json().get()).ok())
                 .collect();
@@ -317,6 +335,10 @@ pub async fn search(
                 if seen.insert(hit.event_id.clone()) {
                     hits.push(hit);
                 }
+            }
+            next_batch = found.next_batch;
+            if next_batch.is_none() || events.is_empty() || hits.len() >= MAX_HITS {
+                break;
             }
         }
     }
