@@ -4504,9 +4504,12 @@ async fn edit_history(room: &Room, event_id: &EventId) -> Result<Vec<crate::mode
         .context("the message is not there")?;
     let original: Value = serde_json::from_str(original.raw().json().get())?;
     let sender = original["sender"].as_str().unwrap_or_default().to_owned();
+    // A reply's versions without the quote in front: the conversation
+    // shows none either (IServ's messenger sends one with each edit).
+    let reply = original["content"]["m.relates_to"]["m.in_reply_to"].is_object();
     let version = |event: &Value, content: &Value| crate::model::Version {
         ts_ms: event["origin_server_ts"].as_u64().unwrap_or_default(),
-        body: content["body"].as_str().unwrap_or_default().to_owned(),
+        body: convert::own_words(content["body"].as_str().unwrap_or_default(), reply).to_owned(),
     };
     let mut versions = vec![version(&original, &original["content"])];
     let encrypted = room.encryption_state().is_encrypted();

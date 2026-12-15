@@ -122,13 +122,27 @@ fn embedded_summary(event: &EmbeddedEvent, names: &Names) -> (String, String) {
     };
     let snippet = match &event.content {
         TimelineItemContent::MsgLike(content) => match &content.kind {
-            MsgLikeKind::Message(message) => first_line(message.body()),
+            MsgLikeKind::Message(message) => first_line(own_words(
+                message.body(),
+                content.in_reply_to.is_some() && message.is_edited(),
+            )),
             MsgLikeKind::Poll(poll) => first_line(&poll.results().question),
             _ => String::new(),
         },
         _ => String::new(),
     };
     (name, snippet)
+}
+
+/// A message's text without the quote in front of it, where the SDK
+/// left one that is not its sender's words: it takes the quote off a
+/// reply, but not off a reply's edit, which by the spec has none. IServ's
+/// messenger sends one there (with the quoted message's HTML in it).
+pub(crate) fn own_words(body: &str, edited_reply: bool) -> &str {
+    if !edited_reply {
+        return body;
+    }
+    reply_fallback(body).map_or(body, |fallback| fallback.rest)
 }
 
 fn first_line(text: &str) -> String {
@@ -381,7 +395,11 @@ pub fn convert(
             match &content.kind {
                 MsgLikeKind::Message(message) => {
                     out.edited = message.is_edited();
-                    out.body = message.body().to_owned();
+                    out.body = own_words(
+                        message.body(),
+                        content.in_reply_to.is_some() && message.is_edited(),
+                    )
+                    .to_owned();
                     // A quote in front that the SDK left there is only what
                     // its sender wrote: `with_quotes` makes a reply of it
                     // where the quoted message is there to be seen.
@@ -874,6 +892,15 @@ mod tests {
         assert_eq!(reply_fallback("> just a quote\n\ntext"), None);
         assert_eq!(reply_fallback("> <@amy:x> hi"), None);
         assert_eq!(reply_fallback("hello"), None);
+    }
+
+    #[test]
+    fn an_edited_reply_loses_the_quote_its_edit_came_with() {
+        let body = "> <@amy:x> <mx-reply><blockquote><a href=\"https://matrix.to/#/!r:x/$e\">In reply to</a><br>Morning\n\nI put it back";
+        assert_eq!(own_words(body, true), "I put it back");
+        // Not an edited reply: the quote is its sender's own words.
+        assert_eq!(own_words(body, false), body);
+        assert_eq!(own_words("no quote", true), "no quote");
     }
 
     #[test]
