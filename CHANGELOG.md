@@ -3,6 +3,19 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.24.2
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Changed
+
+- In the desktop GUI and the iPhone app, who is writing is said right under the messages, above the button for the next unread chat, not below it.
+
+### Fixed
+
+- With spell checking on, typing could keep a processor core busy: the corrections for a marked word were searched for in the dictionaries again and again (a search takes up to a quarter of a second with the German dictionary). In the terminal that happened at every key while a word in the middle of a message was changed, in the desktop GUI and the iPhone app at every pause in typing, for the same words. They are now searched for once per word, and in the terminal only when typing pauses or the cursor is moved onto the word.
+- In the desktop GUI and the iPhone app, the whole conversation could be drawn again when a message arrived, which showed as a flash; only the new message is added now.
+
 ## 0.24.1
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
