@@ -3,6 +3,14 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.24.1
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Fixed
+
+- A reply that its sender edited in IServ's messenger showed the quoted message once more in front of its text, as raw HTML (`<mx-reply>`, links to matrix.to with their previews). It now shows its own words alone; so do a reply to such a message, in the line it quotes, and the message's earlier versions.
+
 ## 0.24.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
