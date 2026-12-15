@@ -453,8 +453,6 @@ pub struct App {
     pub spell_missing: Vec<String>,
     /// Where dictionaries are looked for (`spell::dictionary_dirs`).
     pub dictionary_dirs: Vec<std::path::PathBuf>,
-    /// A search result waiting for its message to be loaded.
-    pending_reveal: Option<String>,
     /// Checking the message box: what it marks, what LanguageTool is
     /// asked, the words never marked.
     pub(crate) checking: crate::checking::Checking,
@@ -542,7 +540,6 @@ impl App {
             spell_languages: Vec::new(),
             spell_missing: Vec::new(),
             dictionary_dirs: crate::spell::dictionary_dirs(),
-            pending_reveal: None,
             checking: Default::default(),
             spell_popup: None,
             composer_text_area: Rect::default(),
@@ -1504,8 +1501,7 @@ impl App {
             ForFrontEnd::SearchResults { query, room, hits } => {
                 self.on_search_results(query, room.is_none(), hits)
             }
-            ForFrontEnd::Reveal(event_id) => {
-                self.pending_reveal = Some(event_id);
+            ForFrontEnd::Reveal(_) => {
                 self.try_reveal();
             }
             // Only for apps that show attachments themselves (iOS); the

@@ -189,7 +189,7 @@ pub enum ForFrontEnd {
         hits: Vec<crate::model::SearchHit>,
     },
     /// The message asked for with [`Command::Reveal`] is now loaded.
-    Reveal(String),
+    Reveal(u64),
     /// An attachment asked for with [`Command::OpenMedia`] is on disk, for
     /// the app to show.
     MediaFile { event_id: String, path: String },
@@ -228,6 +228,10 @@ pub struct ClientState {
     pub open_thread: Option<String>,
     /// The conversation of the open room or thread.
     pub items: Vec<Item>,
+    /// A jump belongs to this conversation. The same message can be
+    /// asked for twice while the first lookup is still paging back.
+    reveal_run: u64,
+    pending_reveal: Option<String>,
     /// The open room's members.
     pub members: Vec<Member>,
     /// Who is writing in the open room.
@@ -288,6 +292,8 @@ impl Default for ClientState {
             open_room: None,
             open_thread: None,
             items: Vec::new(),
+            reveal_run: 0,
+            pending_reveal: None,
             members: Vec::new(),
             typing: Vec::new(),
             goto: None,
@@ -600,10 +606,42 @@ impl ClientState {
     pub fn open_hit(&mut self, room: &RoomKey, event_id: &str) -> (Opening, Option<Command>) {
         let opening = self.open(room);
         let opened = matches!(opening, Opening::Opened { .. } | Opening::Again { .. });
-        let reveal = opened.then(|| Command::Reveal {
-            event_id: event_id.to_owned(),
-        });
+        let reveal = opened.then(|| self.reveal(event_id.to_owned()));
         (opening, reveal)
+    }
+
+    fn clear_conversation(&mut self) {
+        self.items.clear();
+        self.pending_reveal = None;
+    }
+
+    /// Start a jump, replacing any earlier one in this conversation.
+    pub fn reveal(&mut self, event_id: String) -> Command {
+        self.reveal_run += 1;
+        self.pending_reveal = Some(event_id.clone());
+        Command::Reveal {
+            run: self.reveal_run,
+            event_id,
+        }
+    }
+
+    /// The screens may have changed conversations between receiving a
+    /// completion and handing the next batch of events to the app.
+    pub fn take_reveal(&mut self, run: u64) -> Option<String> {
+        if run != self.reveal_run {
+            return None;
+        }
+        self.pending_reveal.take()
+    }
+
+    /// The terminal can select the target as soon as its row arrives,
+    /// even before the backend reports that it finished paging.
+    pub fn take_loaded_reveal(&mut self) -> Option<String> {
+        let target = self.pending_reveal.as_deref()?;
+        if !self.items.iter().any(|item| item.event_id == target) {
+            return None;
+        }
+        self.pending_reveal.take()
     }
 
     /// Show a room (by its key), if it is listed; the open one again
@@ -671,7 +709,7 @@ impl ClientState {
         // or not the one it followed yet) is asked again in the next.
         self.link_previews_asked.clear();
         self.open_thread = None;
-        self.items.clear();
+        self.clear_conversation();
         self.members.clear();
         self.typing.clear();
         Opening::Opened {
@@ -710,7 +748,7 @@ impl ClientState {
     /// Show no room. Returns whether one was shown.
     pub fn close(&mut self) -> bool {
         self.open_thread = None;
-        self.items.clear();
+        self.clear_conversation();
         self.members.clear();
         self.typing.clear();
         let previous = self.open_room.take();
@@ -771,7 +809,7 @@ impl ClientState {
             return false;
         }
         self.open_thread = Some(root.to_owned());
-        self.items.clear();
+        self.clear_conversation();
         true
     }
 
@@ -903,7 +941,17 @@ impl ClientState {
             Update::SearchResults { query, room, hits } => {
                 ForFrontEnd::SearchResults { query, room, hits }
             }
-            Update::Reveal(event_id) => ForFrontEnd::Reveal(event_id),
+            Update::Reveal { run, found } => {
+                if run != self.reveal_run || self.pending_reveal.is_none() {
+                    return None;
+                }
+                if found {
+                    ForFrontEnd::Reveal(run)
+                } else {
+                    self.pending_reveal = None;
+                    ForFrontEnd::Notice("That message could not be loaded here.".to_owned())
+                }
+            }
             Update::MediaFile { event_id, path } => ForFrontEnd::MediaFile { event_id, path },
             Update::NotSent { into, text } => ForFrontEnd::NotSent { into, text },
             Update::MediaKept {
@@ -933,7 +981,7 @@ impl ClientState {
     pub fn leave_thread(&mut self) -> bool {
         let left = self.open_thread.take().is_some();
         if left {
-            self.items.clear();
+            self.clear_conversation();
         }
         left
     }
@@ -1434,6 +1482,40 @@ mod tests {
     }
 
     #[test]
+    fn only_the_current_jump_can_finish_or_report_failure() {
+        let mut state = two_accounts();
+        state.open(&"!a".into());
+        let jump = |state: &mut ClientState, id: &str| {
+            let Command::Reveal { run, .. } = state.reveal(id.into()) else {
+                unreachable!()
+            };
+            run
+        };
+        let answer = |run, found| Update::Reveal { run, found };
+        let old = jump(&mut state, "$x");
+        let current = jump(&mut state, "$y");
+        assert!(state.take(answer(old, false)).is_none());
+        let reply = state.take(answer(current, true));
+        assert!(matches!(reply, Some(ForFrontEnd::Reveal(run)) if run == current));
+        assert!(state.take(answer(old, true)).is_none());
+        assert_eq!(state.take_reveal(current).as_deref(), Some("$y"));
+
+        let run = jump(&mut state, "$x");
+        state.enter_thread("$root");
+        state.leave_thread();
+        assert!(state.take(Update::Reveal { run, found: true }).is_none());
+        let run = jump(&mut state, "$x");
+        state.open(&"!b".into());
+        assert!(state.take(Update::Reveal { run, found: false }).is_none());
+        let run = jump(&mut state, "$x");
+        assert!(matches!(
+            state.take(Update::Reveal { run, found: false }),
+            Some(ForFrontEnd::Notice(_))
+        ));
+        assert_eq!(state.take_reveal(run), None);
+    }
+
+    #[test]
     fn a_search_hit_is_looked_for_only_where_its_room_opened() {
         let mut state = invited();
         state.open(&RoomKey::from("!a"));
@@ -1441,11 +1523,11 @@ mod tests {
         // The open room again: out of its thread, and looked for there.
         let (opening, reveal) = state.open_hit(&RoomKey::from("!a"), "$1");
         assert_eq!(opening, Opening::Again { left_thread: true });
-        assert!(matches!(reveal, Some(Command::Reveal { event_id }) if event_id == "$1"));
+        assert!(matches!(reveal, Some(Command::Reveal { event_id, .. }) if event_id == "$1"));
         // Another room opens, and the message is looked for in it.
         let (opening, reveal) = state.open_hit(&RoomKey::from("!b"), "$2");
         assert!(matches!(opening, Opening::Opened { .. }));
-        assert!(matches!(reveal, Some(Command::Reveal { event_id }) if event_id == "$2"));
+        assert!(matches!(reveal, Some(Command::Reveal { event_id, .. }) if event_id == "$2"));
         // A room no longer listed, or an invitation, does not open: the
         // message is not looked for in the room that stays open.
         assert!(matches!(

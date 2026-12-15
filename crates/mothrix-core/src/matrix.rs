@@ -364,8 +364,11 @@ pub enum Update<R = RoomKey> {
         room: Option<R>,
         hits: Vec<SearchHit<R>>,
     },
-    /// The message asked for with [`Command::Reveal`] is now loaded.
-    Reveal(String),
+    /// The result of paging back for one jump, including a failed lookup.
+    Reveal {
+        run: u64,
+        found: bool,
+    },
     /// What the account stores of the user's own sections
     /// ([`crate::sections`]).
     Sections(crate::sections::Told),
@@ -560,7 +563,7 @@ impl<R> Command<R> {
                 query,
                 room: room.map(f),
             },
-            Self::Reveal { event_id } => Command::Reveal { event_id },
+            Self::Reveal { event_id, run } => Command::Reveal { event_id, run },
             Self::VerifyStart => Command::VerifyStart,
             Self::VerifyUser { user_id } => Command::VerifyUser { user_id },
             Self::Verify(x) => Command::Verify(x),
@@ -773,7 +776,7 @@ impl<R> Update<R> {
                 room: room.map(&mut f),
                 hits: hits.into_iter().map(|one| one.map_room(&mut f)).collect(),
             },
-            Self::Reveal(x) => Update::Reveal(x),
+            Self::Reveal { run, found } => Update::Reveal { run, found },
             Self::Sections(x) => Update::Sections(x),
             Self::MediaFile { event_id, path } => Update::MediaFile { event_id, path },
             Self::NotSent { into, text } => Update::NotSent {
@@ -895,6 +898,7 @@ pub enum Command<R = RoomKey> {
     },
     /// Load history of the open room until this message is on hand.
     Reveal {
+        run: u64,
         event_id: String,
     },
     /// Ask our other devices to verify this one.
@@ -2329,14 +2333,15 @@ impl Session {
                     });
                 });
             }
-            Command::Reveal { event_id } => {
-                let timeline = Arc::clone(timeline_of(open)?);
+            Command::Reveal { event_id, run } => {
+                let (Ok(timeline), Ok(id)) = (timeline_of(open), EventId::parse(&event_id)) else {
+                    let _ = tx.send(Update::Reveal { run, found: false });
+                    return Ok(());
+                };
+                let timeline = Arc::clone(timeline);
                 let tx = tx.clone();
                 let mut paused = paused.subscribe();
                 tokio::spawn(async move {
-                    let Ok(id) = EventId::parse(&event_id) else {
-                        return;
-                    };
                     // Page back through history until the message turns up.
                     for _ in 0..60 {
                         // Each page goes into the store: not while paused.
@@ -2344,7 +2349,7 @@ impl Session {
                             return;
                         }
                         if timeline.item_by_event_id(&id).await.is_some() {
-                            let _ = tx.send(Update::Reveal(event_id));
+                            let _ = tx.send(Update::Reveal { run, found: true });
                             return;
                         }
                         match timeline.paginate_backwards(100).await {
@@ -2352,12 +2357,8 @@ impl Session {
                             Ok(true) | Err(_) => break,
                         }
                     }
-                    let update = if timeline.item_by_event_id(&id).await.is_some() {
-                        Update::Reveal(event_id)
-                    } else {
-                        Update::Notice("That message could not be loaded here.".to_owned())
-                    };
-                    let _ = tx.send(update);
+                    let found = timeline.item_by_event_id(&id).await.is_some();
+                    let _ = tx.send(Update::Reveal { run, found });
                 });
             }
             Command::PasteImage { into } => {

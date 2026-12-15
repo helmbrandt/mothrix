@@ -565,7 +565,7 @@ test("a file not asked for (or asked for in another conversation) is not opened"
 });
 
 test("another room opened leaves the last one's pictures, messages and asked file behind; a thread keeps the pictures", () => {
-  const before = { ...afterSnapshot(), pictures: { $3: "data:" }, ...asking("open_media", 6), typing: "Amy is writing…" };
+  const before = { ...afterSnapshot(), reveal: "$old", pictures: { $3: "data:" }, ...asking("open_media", 6), typing: "Amy is writing…" };
   const thread = step(before, { type: "opened", room: "!a", thread: "$1", pinned: false, draft: "half" });
   expect(thread.state.pictures).toEqual({ $3: "data:" });
   expect(thread.state.asked.open_media).toBe(undefined);
@@ -584,6 +584,10 @@ test("another room opened leaves the last one's pictures, messages and asked fil
   // The same conversation told again keeps them.
   const same = step(before, { type: "opened", room: before.openRoom, thread: null, pinned: false, draft: "" });
   expect(same.state.items).toBe(before.items);
+  expect(same.state.reveal).toBe("$old");
+  expect(thread.state.reveal).toBe(null);
+  expect(other.state.reveal).toBe(null);
+  expect(closed.state.reveal).toBe(null);
   // A timeline of the conversation shown before is not taken.
   const late = step(other.state, sample("timeline"));
   expect(late.changed).toEqual([]);

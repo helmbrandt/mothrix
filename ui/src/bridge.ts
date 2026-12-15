@@ -245,6 +245,12 @@ export function place(): Place {
  * the conversation this was begun in, for what takes its time (a page
  * filled in); without, the one shown now. */
 export function act(type: string, fields: Record<string, unknown> = {}, where: Place = place()) {
+  // Stop any scroll still retrying the previous target while the new
+  // one loads. Changing conversations also clears it in the reducer.
+  if (type === "reveal" || type === "show_hit") {
+    const previous = untracked(reveal);
+    if (previous) apply({ type: "revealed", event_id: previous });
+  }
   const action: Record<string, unknown> = { ...fields, type };
   if (where.room) {
     action.in_room = where.room;

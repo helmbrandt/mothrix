@@ -683,7 +683,6 @@ impl App {
         let (opening, reveal) = self.state.open_hit(&key, &event_id);
         self.opened(key, left, opening, true, commands);
         let Some(reveal) = reveal else { return };
-        self.pending_reveal = Some(event_id);
         self.notice = Some("Loading that message…".to_owned());
         commands.push(reveal);
         self.try_reveal();
@@ -760,29 +759,21 @@ impl App {
         if event_id.is_empty() || self.state.open_room.is_none() {
             return;
         }
-        self.pending_reveal = Some(event_id.clone());
-        self.try_reveal();
-        if self.pending_reveal.is_some() {
+        let reveal = self.state.reveal(event_id);
+        if !self.try_reveal() {
             self.notice = Some("Loading that message…".to_owned());
-            commands.push(Command::Reveal { event_id });
+            commands.push(reveal);
         }
     }
 
-    pub(super) fn try_reveal(&mut self) {
-        let Some(event_id) = self.pending_reveal.clone() else {
-            return;
+    pub(super) fn try_reveal(&mut self) -> bool {
+        let Some(event_id) = self.state.take_loaded_reveal() else {
+            return false;
         };
-        if self
-            .state
-            .items
-            .iter()
-            .any(|item| item.event_id == event_id)
-        {
-            self.pending_reveal = None;
-            self.notice = None;
-            self.select(event_id);
-            self.viewport.reveal_selection();
-        }
+        self.notice = None;
+        self.select(event_id);
+        self.viewport.reveal_selection();
+        true
     }
 
     // -- checking the message box -------------------------------------------
@@ -1114,7 +1105,7 @@ mod tests {
         app.open_hit("!a".into(), "$2".into(), &mut commands);
         assert!(matches!(
             &commands[..],
-            [Command::CloseThread, Command::Reveal { event_id }] if event_id == "$2"
+            [Command::CloseThread, Command::Reveal { event_id, .. }] if event_id == "$2"
         ));
         assert_eq!(app.state.open_thread, None);
         // The room's conversation comes back, and the message is selected.
@@ -1159,7 +1150,32 @@ mod tests {
             app.state.open_room.as_ref().map(RoomKey::as_str),
             Some("!a")
         );
-        assert_eq!(app.pending_reveal, None);
+        assert_eq!(app.state.take_loaded_reveal(), None);
+    }
+
+    #[test]
+    fn jumping_to_a_loaded_message_supersedes_one_still_loading() {
+        let mut app = chat();
+        let mut commands = Vec::new();
+        app.go_to_quoted("$old".into(), &mut commands);
+        let [Command::Reveal { run, .. }] = commands.as_slice() else {
+            panic!()
+        };
+        app.go_to_quoted("$1".into(), &mut Vec::new());
+        app.tell(Update::Reveal {
+            run: *run,
+            found: true,
+        });
+        let mut items = app.state.items.clone();
+        items.push(Item {
+            event_id: "$old".into(),
+            ..Item::default()
+        });
+        app.tell(Update::Timeline {
+            room: "!a".into(),
+            items,
+        });
+        assert_eq!(app.selected.as_deref(), Some("$1"));
     }
 
     #[test]
@@ -1188,7 +1204,7 @@ mod tests {
         // Not loaded: asked for, and selected once it is.
         app.select("$4".into());
         let commands = app.on_event(key(KeyCode::Char('g')));
-        assert!(matches!(&commands[..], [Command::Reveal { event_id }] if event_id == "$0"));
+        assert!(matches!(&commands[..], [Command::Reveal { event_id, .. }] if event_id == "$0"));
         assert_eq!(app.selected.as_deref(), Some("$4"));
         let mut items = app.state.items.clone();
         items.insert(
@@ -1204,7 +1220,13 @@ mod tests {
             room: "!a".into(),
             items,
         });
-        app.tell(Update::Reveal("$0".into()));
+        let Command::Reveal { run, .. } = &commands[0] else {
+            unreachable!()
+        };
+        app.tell(Update::Reveal {
+            run: *run,
+            found: true,
+        });
         assert_eq!(app.selected.as_deref(), Some("$0"));
         // A message that replies to nothing offers nothing to go to.
         let commands = app.on_event(key(KeyCode::Char('g')));
@@ -1237,7 +1259,7 @@ mod tests {
 
         app.on_event(key(KeyCode::Down));
         let commands = app.on_event(key(KeyCode::Enter));
-        assert!(matches!(&commands[..], [Command::Reveal { event_id }] if event_id == "$1"));
+        assert!(matches!(&commands[..], [Command::Reveal { event_id, .. }] if event_id == "$1"));
         assert!(!app.overlays.is_open::<Search>());
         // "$1" is already loaded, so it is selected right away.
         assert_eq!(app.selected.as_deref(), Some("$1"));
@@ -1263,12 +1285,18 @@ mod tests {
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(
             &commands[..],
-            [Command::Open(room), Command::Reveal { event_id }] if room == "!b" && event_id == "$77"
+            [Command::Open(room), Command::Reveal { event_id, .. }] if room == "!b" && event_id == "$77"
         ));
         assert!(app.selected.is_none());
 
         // The message arrives later; then it gets selected.
-        app.tell(Update::Reveal("$77".into()));
+        let Command::Reveal { run, .. } = &commands[1] else {
+            unreachable!()
+        };
+        app.tell(Update::Reveal {
+            run: *run,
+            found: true,
+        });
         assert!(app.selected.is_none());
         app.tell(Update::Timeline {
             room: "!b".into(),

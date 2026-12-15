@@ -61,7 +61,8 @@ on its quote too), `b` vote in a poll (then `1`-`9` its
 answers; in a poll of several answers each one is ticked or unticked,
 `Esc` when done), `E` end your own poll, `Esc` back. `G` or `End` goes
 back to the newest, with nothing selected, and `i` back to the message
-box.
+box. While a quoted message or search hit loads, you can jump to a
+different message or change conversations to cancel the first jump.
 
 **Beside the conversation** (`Alt+I`, or a click on the room's name
 above it): the open room's info, changing with the room you open, and its

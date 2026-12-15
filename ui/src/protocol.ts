@@ -948,6 +948,7 @@ export function reduce(state: State, event: Input): Step {
         openPinned: !!s.pinned,
         nextUnread: s.next_unread ?? null,
         items: s.items,
+        reveal: null,
         pictures: s.pictures ?? {},
         avatars: s.avatars ?? {},
         settings: s.settings,
@@ -977,7 +978,7 @@ export function reduce(state: State, event: Input): Step {
         ...(room ? { pictures: {} } : {}),
         // Another conversation: the last one's messages are not shown
         // over it until its timeline comes (none comes for a room closed).
-        ...(other ? { items: [] } : {}),
+        ...(other ? { items: [], reveal: null } : {}),
         // A file asked for in the conversation shown before would open
         // over this one.
         ...(room || thread !== state.openThread ? { asked: forgotten(state, "open_media") } : {}),

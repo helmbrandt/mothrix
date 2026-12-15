@@ -206,6 +206,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 
 ## Search
 
+- When a search hit or a quoted message needs older messages to load,
+  another jump replaces it. Changing conversations cancels the jump
 - `Ctrl+F` or the `search` button: in the open chat or in all chats;
   `Enter` on a result jumps to the message. It searches what this device
   has loaded (encrypted rooms included) plus the server's search for

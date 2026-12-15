@@ -1374,6 +1374,7 @@ pub struct View {
     problems: Vec<Problem>,
     told: Told,
     events: Vec<Event>,
+    ready_reveal: Option<u64>,
     effects: Vec<Effect>,
     /// Commands that came up outside an action (a room to show once it
     /// is listed).
@@ -1476,6 +1477,7 @@ impl View {
             problems,
             told: Told::default(),
             events: Vec::new(),
+            ready_reveal: None,
             effects: Vec::new(),
             later: Vec::new(),
             emoji_usage: emoji::Usage::default(),
@@ -1788,6 +1790,11 @@ impl View {
                 .into_iter()
                 .filter(|event| !(switched && matches!(event, Event::Timeline { .. }))),
         );
+        if let Some(run) = self.ready_reveal.take()
+            && let Some(event_id) = self.state.take_reveal(run)
+        {
+            events.push(Event::Reveal { event_id });
+        }
         events
     }
 
@@ -2265,7 +2272,7 @@ impl View {
                 }
             }
             Action::Reveal { event_id } if self.state.open_room.is_some() => {
-                return vec![Command::Reveal { event_id }];
+                return vec![self.state.reveal(event_id)];
             }
             Action::Reveal { .. } => {}
             Action::ShowHit { room, event_id } => {
@@ -3130,7 +3137,7 @@ impl accounts::FrontEnd for View {
                     hits: shown(hits),
                 });
             }
-            ForFrontEnd::Reveal(event_id) => self.events.push(Event::Reveal { event_id }),
+            ForFrontEnd::Reveal(run) => self.ready_reveal = Some(run),
             ForFrontEnd::MediaFile { event_id, path } => self.events.push(Event::Media {
                 asked: Asked::answers(&self.asked.media, &event_id),
                 event_id,
@@ -5849,7 +5856,7 @@ mod tests {
         view.act(Action::Open { room: "!a".into() });
         assert!(matches!(
             &act(&mut view, serde_json::json!({"type": "reveal", "event_id": "$1"}))[..],
-            [Command::Reveal { event_id }] if event_id == "$1"
+            [Command::Reveal { event_id, .. }] if event_id == "$1"
         ));
     }
 
@@ -6794,14 +6801,47 @@ mod tests {
             &view.act(Action::Search { asked: 0, text: "x".into(), everywhere: false })[..],
             [Command::Search { room: Some(room), .. }] if room == "!a"
         ));
-        assert!(matches!(
-            &view.act(Action::ShowHit { room: "work/!b".into(), event_id: "$9".into() })[..],
-            [Command::Open(room), Command::Reveal { event_id }] if room == "work/!b" && event_id == "$9"
-        ));
-        view.tell(Update::Reveal("$9".into()));
+        let commands = view.act(Action::ShowHit {
+            room: "work/!b".into(),
+            event_id: "$9".into(),
+        });
+        let [Command::Open(room), Command::Reveal { event_id, run }] = commands.as_slice() else {
+            panic!()
+        };
+        assert_eq!(room, "work/!b");
+        assert_eq!(event_id, "$9");
+        view.tell(Update::Reveal {
+            run: *run,
+            found: true,
+        });
         assert!(view.take_events().contains(&Event::Reveal {
             event_id: "$9".into()
         }));
+    }
+
+    #[test]
+    fn a_jump_completed_before_a_switch_is_not_delivered_over_the_new_room() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        let commands = view.act(Action::Reveal {
+            event_id: "$1".into(),
+        });
+        let [Command::Reveal { run, .. }] = commands.as_slice() else {
+            panic!()
+        };
+        view.tell(Update::Reveal {
+            run: *run,
+            found: true,
+        });
+        view.act(Action::Open {
+            room: "work/!b".into(),
+        });
+        assert!(
+            !view
+                .take_events()
+                .iter()
+                .any(|e| matches!(e, Event::Reveal { .. }))
+        );
     }
 
     #[test]
@@ -6828,7 +6868,7 @@ mod tests {
         // In the open room itself: only looked for.
         assert!(matches!(
             &view.act(hit("!a"))[..],
-            [Command::Reveal { event_id }] if event_id == "$9"
+            [Command::Reveal { event_id, .. }] if event_id == "$9"
         ));
     }
 
