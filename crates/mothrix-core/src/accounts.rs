@@ -431,9 +431,8 @@ pub struct Accounts {
     /// Updates of all accounts, with the mark of the account they come
     /// from (for [`Accounts::deliver`]), rooms named by their ids.
     pub updates: mpsc::UnboundedReceiver<(u64, Update<String>)>,
-    /// The running search: what it looks for, and the room it looks in
-    /// (its key), none for everywhere.
-    search: (String, Option<RoomKey>),
+    /// Each search has its own number, shared by all accounts asked.
+    search_run: u64,
     /// The account whose room is open.
     open: Option<usize>,
     /// The account a verification is going on with.
@@ -455,7 +454,7 @@ pub fn spawn(clients: Vec<(String, Client)>) -> (Accounts, Vec<Account>) {
         next_id: 0,
         merged,
         updates,
-        search: (String::new(), None),
+        search_run: 0,
         open: None,
         verify: 0,
         verifying: false,
@@ -749,13 +748,13 @@ impl Accounts {
                 app.on_update(ForFrontEnd::Pushers { account, pushers })
             }
             Update::SearchResults {
+                run,
                 query,
                 room,
                 mut hits,
             } => {
-                // Only the running search's: an older one's, or the same
-                // words' in another place (one room, all chats), is gone.
-                if (&query, &room) != (&self.search.0, &self.search.1) {
+                // Even identical searches may have asked different accounts.
+                if run != self.search_run {
                     return;
                 }
                 // The same room can turn up in two accounts.
@@ -937,7 +936,7 @@ impl Accounts {
     /// to the room's account, one [`Command::To`] an account to that one,
     /// the rest to [`FrontEnd::active_account`].
     pub fn send(&mut self, app: &impl FrontEnd, command: Command) {
-        let (named, command) = match command {
+        let (named, mut command) = match command {
             Command::To { account, command } => (Some(account), *command),
             command => (None, command),
         };
@@ -957,9 +956,20 @@ impl Accounts {
             }
             return;
         }
-        if let Command::Search { query, room: None } = &command {
+        if let Command::Search { run, .. } = &mut command {
+            self.search_run += 1;
+            *run = self.search_run;
+            for slot in &mut self.slots {
+                slot.found.clear();
+            }
+        }
+        if let Command::Search {
+            run,
+            query,
+            room: None,
+        } = &command
+        {
             // Everywhere: all accounts, or the one being shown.
-            self.start_search(query, None);
             for (account, slot) in self.slots.iter().enumerate() {
                 if app
                     .state()
@@ -967,6 +977,7 @@ impl Accounts {
                     .is_none_or(|shown| shown == account)
                 {
                     let _ = slot.commands.send(Command::Search {
+                        run: *run,
                         query: query.clone(),
                         room: None,
                     });
@@ -1004,12 +1015,6 @@ impl Accounts {
                 }
                 account
             }
-            // A search in one room is known by the room's key, as its
-            // answer will name it.
-            (Command::Search { query, room }, Some(account)) => {
-                self.start_search(query, room.clone());
-                account
-            }
             (_, Some(account)) => account,
             // Answers go back to the account that asked.
             (Command::Verify(_), None) => self.verify,
@@ -1022,14 +1027,6 @@ impl Accounts {
         });
         if let Some(slot) = self.slots.get(account) {
             let _ = slot.commands.send(command);
-        }
-    }
-
-    /// A new search: what was found for the last one goes.
-    fn start_search(&mut self, query: &str, room: Option<RoomKey>) {
-        self.search = (query.to_owned(), room);
-        for slot in &mut self.slots {
-            slot.found.clear();
         }
     }
 }

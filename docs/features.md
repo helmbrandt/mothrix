@@ -220,6 +220,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   found there only once its messages are loaded). On the iPhone the search lists the chats whose
   name has the words too, as they are typed (also those the unread view
   leaves out)
+- An all-chats search asks just the accounts being shown. Repeating a
+  search replaces the earlier one, even with the same words. Results
+  appear as each account answers, newest first
 
 ## Rooms and people
 

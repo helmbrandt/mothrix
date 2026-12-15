@@ -11,7 +11,7 @@ there is to find is in [features.md](features.md); the config file in
 | `Alt+H`, `?` or `/help` | every key and command, narrowed by what you type (`?` not while typing) |
 | `Tab` | switch between the room list, the message box and the room info beside the conversation (`Shift+Tab` the other way) |
 | `Ctrl+K` or `/` | find a room by name, among all chats (also in the unread view or with one account shown) |
-| `Ctrl+F` | search messages |
+| `Ctrl+F` | search messages in this chat or across the accounts shown |
 | `Ctrl+V` or `Shift+Insert` | paste a picture or text from the clipboard |
 | `Alt+S` | settings |
 | `Alt+A` | with several accounts: all of them, or one at a time |

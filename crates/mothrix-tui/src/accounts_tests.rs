@@ -167,18 +167,57 @@ async fn commands_go_to_the_account_of_their_room() {
     assert!(home.sent().is_empty());
 }
 
+fn search_run(fake: &mut Fake) -> u64 {
+    let Command::Search { run, .. } = fake.commands.try_recv().unwrap() else {
+        panic!("expected a search");
+    };
+    run
+}
+
+#[tokio::test]
+async fn repeating_a_search_ignores_late_hits_even_from_an_account_still_shown() {
+    let (mut accounts, mut app, mut home, mut work) = two_accounts();
+    let search = || Command::search("lunch".into(), None);
+    accounts.send(&app, search());
+    let first = search_run(&mut home);
+    assert_eq!(search_run(&mut work), first);
+    app.state.account_filter = Some(0);
+    accounts.send(&app, search());
+    let second = search_run(&mut home);
+    assert!(work.sent().is_empty());
+    app.overlays.open(crate::app::Search {
+        searched: Some(("lunch".into(), true)),
+        ..crate::app::Search::default()
+    });
+    let answer = |run, room: &str| Update::SearchResults {
+        run,
+        query: "lunch".into(),
+        room: None,
+        hits: vec![SearchHit {
+            room: room.into(),
+            ..SearchHit::default()
+        }],
+    };
+    home.updates.send(answer(second, "!current")).unwrap();
+    home.updates.send(answer(first, "!stale")).unwrap();
+    work.updates.send(answer(first, "!hidden")).unwrap();
+    pump(&mut accounts, &mut app).await;
+    let hits = &app.overlays.get::<crate::app::Search>().unwrap().hits;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].room, "!current");
+}
+
 #[tokio::test]
 async fn a_search_everywhere_merges_the_accounts_newest_first() {
     let (mut accounts, mut app, mut home, mut work) = two_accounts();
-    accounts.send(
-        &app,
-        Command::Search {
-            query: "lunch".into(),
-            room: None,
-        },
-    );
-    assert_eq!(home.sent().len(), 1);
-    assert_eq!(work.sent().len(), 1);
+    accounts.send(&app, Command::search("old".into(), None));
+    let old = search_run(&mut work);
+    assert_eq!(search_run(&mut home), old);
+    accounts.send(&app, Command::search("lunch".into(), Some("!a".into())));
+    let in_room = search_run(&mut home);
+    accounts.send(&app, Command::search("lunch".into(), None));
+    let run = search_run(&mut home);
+    assert_eq!(search_run(&mut work), run);
     let hit = |room: &str, ts_ms| SearchHit {
         room: room.into(),
         room_name: "Room".into(),
@@ -187,6 +226,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     };
     home.updates
         .send(Update::SearchResults {
+            run,
             query: "lunch".into(),
             room: None,
             hits: vec![hit("!a", 1)],
@@ -194,6 +234,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
         .unwrap();
     work.updates
         .send(Update::SearchResults {
+            run,
             query: "lunch".into(),
             room: None,
             hits: vec![hit("!b", 2)],
@@ -202,6 +243,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     // An answer to an older search is left out.
     work.updates
         .send(Update::SearchResults {
+            run: old,
             query: "old".into(),
             room: None,
             hits: vec![hit("!c", 3)],
@@ -211,6 +253,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     // which came late: it is not one for all chats.
     home.updates
         .send(Update::SearchResults {
+            run: in_room,
             query: "lunch".into(),
             room: Some("!a".into()),
             hits: vec![hit("!d", 4)],

@@ -356,10 +356,9 @@ pub enum Update<R = RoomKey> {
     /// The sync stopped after [`Command::Pause`]: this account holds
     /// nothing of its store any more.
     Paused,
-    /// Results for the search that asked for `query` in the room
-    /// `room_id`, or with `None` everywhere: an answer is known by both
-    /// (one room's late answer is not one for all chats).
+    /// Echo the run assigned by Accounts, even for the same query and room.
     SearchResults {
+        run: u64,
         query: String,
         room: Option<R>,
         hits: Vec<SearchHit<R>>,
@@ -405,6 +404,16 @@ pub enum Update<R = RoomKey> {
         content: String,
         encrypted_file: bool,
     },
+}
+
+impl Command {
+    pub fn search(query: String, room: Option<RoomKey>) -> Self {
+        Self::Search {
+            run: 0,
+            query,
+            room,
+        }
+    }
 }
 
 impl<R> Command<R> {
@@ -556,7 +565,8 @@ impl<R> Command<R> {
                 into: into.map_room(f),
             },
             Self::ClipboardPaste => Command::ClipboardPaste,
-            Self::Search { query, room } => Command::Search {
+            Self::Search { run, query, room } => Command::Search {
+                run,
                 query,
                 room: room.map(f),
             },
@@ -768,7 +778,13 @@ impl<R> Update<R> {
             Self::Preview { event_id, preview } => Update::Preview { event_id, preview },
             Self::Sync(x) => Update::Sync(x),
             Self::Paused => Update::Paused,
-            Self::SearchResults { query, room, hits } => Update::SearchResults {
+            Self::SearchResults {
+                run,
+                query,
+                room,
+                hits,
+            } => Update::SearchResults {
+                run,
                 query,
                 room: room.map(&mut f),
                 hits: hits.into_iter().map(|one| one.map_room(&mut f)).collect(),
@@ -890,6 +906,8 @@ pub enum Command<R = RoomKey> {
     ClipboardPaste,
     /// Search messages in one room (by id) or, with `None`, everywhere.
     Search {
+        /// Assigned by Accounts before dispatch to any backend.
+        run: u64,
         query: String,
         room: Option<R>,
     },
@@ -2313,6 +2331,7 @@ impl Session {
                     .context("could not send the voice message")?;
             }
             Command::Search {
+                run,
                 query,
                 room: room_id,
             } => {
@@ -2323,6 +2342,7 @@ impl Session {
                     let room = room_id.as_deref().and_then(|id| RoomId::parse(id).ok());
                     let hits = crate::search::search(&client, &query, room.as_deref()).await;
                     let _ = tx.send(Update::SearchResults {
+                        run,
                         query,
                         room: room_id,
                         hits,

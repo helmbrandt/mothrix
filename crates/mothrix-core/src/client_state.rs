@@ -900,7 +900,10 @@ impl ClientState {
             Update::RoomAvatar { room, url, png } => ForFrontEnd::RoomAvatar { room, url, png },
             Update::OwnAvatar { user_id, png } => ForFrontEnd::OwnAvatar { user_id, png },
             Update::Preview { event_id, preview } => ForFrontEnd::Preview { event_id, preview },
-            Update::SearchResults { query, room, hits } => {
+            Update::SearchResults {
+                query, room, hits, ..
+            } => {
+                // Accounts has already matched the reply to the running search.
                 ForFrontEnd::SearchResults { query, room, hits }
             }
             Update::Reveal(event_id) => ForFrontEnd::Reveal(event_id),

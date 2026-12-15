@@ -670,7 +670,7 @@ impl App {
         search.hits.clear();
         search.selected = 0;
         let room = if search.all_chats { None } else { open_room };
-        commands.push(Command::Search { query, room });
+        commands.push(Command::search(query, room));
     }
 
     pub(super) fn open_hit(&mut self, key: RoomKey, event_id: String, commands: &mut Vec<Command>) {
@@ -1227,9 +1227,10 @@ mod tests {
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(
             &commands[..],
-            [Command::Search { query, room: Some(room) }] if query == "pizza" && room == "!a"
+            [Command::Search { query, room: Some(room), .. }] if query == "pizza" && room == "!a"
         ));
         app.tell(Update::SearchResults {
+            run: 1,
             query: "pizza".into(),
             room: Some("!a".into()),
             hits: vec![hit("!a", "$9", "pizza one"), hit("!a", "$1", "pizza two")],
@@ -1255,6 +1256,7 @@ mod tests {
             [Command::Search { room: None, .. }]
         ));
         app.tell(Update::SearchResults {
+            run: 1,
             query: "deploy".into(),
             room: None,
             hits: vec![hit("!b", "$77", "deploy now")],
@@ -1289,6 +1291,7 @@ mod tests {
         type_text(&mut app, "new");
         app.on_event(key(KeyCode::Enter));
         app.tell(Update::SearchResults {
+            run: 1,
             query: "old".into(),
             room: Some("!a".into()),
             hits: vec![hit("!a", "$1", "old")],
@@ -1316,6 +1319,7 @@ mod tests {
         );
         // The room's answer comes late.
         app.tell(Update::SearchResults {
+            run: 1,
             query: "lunch".into(),
             room: Some("!a".into()),
             hits: vec![hit("!a", "$1", "lunch")],

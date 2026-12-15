@@ -2261,7 +2261,7 @@ impl View {
                         self.state.open_room.clone()
                     };
                     self.asked.search = Some((asked, query.clone(), room.clone()));
-                    return vec![Command::Search { query, room }];
+                    return vec![Command::search(query, room)];
                 }
             }
             Action::Reveal { event_id } if self.state.open_room.is_some() => {
@@ -3945,6 +3945,7 @@ mod tests {
         }));
         view.tell(Update::Notice(words()));
         view.tell(Update::SearchResults {
+            run: 1,
             query: "lunch".into(),
             room: None,
             hits: vec![SearchHit {
@@ -6787,7 +6788,7 @@ mod tests {
         );
         assert!(matches!(
             &view.act(Action::Search { asked: 0, text: " lunch ".into(), everywhere: true })[..],
-            [Command::Search { query, room: None }] if query == "lunch"
+            [Command::Search { query, room: None, .. }] if query == "lunch"
         ));
         view.act(Action::Open { room: "!a".into() });
         assert!(matches!(
@@ -7467,6 +7468,7 @@ mod tests {
         );
         for (query, room) in [("lunch", Some("!a")), ("lunch", None), ("old", None)] {
             view.tell(Update::SearchResults {
+                run: 1,
                 query: query.into(),
                 room: room.map(RoomKey::from),
                 hits: Vec::new(),
