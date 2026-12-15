@@ -44,6 +44,9 @@ pub const PAUSE: Duration = Duration::from_millis(700);
 /// How many corrections a mark offers at most.
 const CORRECTIONS: usize = 5;
 
+/// How many words' corrections are kept.
+const SUGGESTED_KEPT: usize = 500;
+
 /// Something marked in the text: a word misspelled, or what LanguageTool
 /// found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,6 +132,11 @@ impl Server {
 #[derive(Default)]
 pub struct Checking {
     speller: Option<Arc<dyn Speller>>,
+    /// The dictionaries' corrections found so far, by word: finding them
+    /// is a search of every dictionary (German: up to a quarter of a
+    /// second for one word), and the same words are asked about at every
+    /// pause and every move of the cursor.
+    suggested: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
     /// Never marked (lower case).
     ignored: HashSet<String>,
     /// The box's text (none before the first [`Checking::typed`]) and
@@ -263,6 +271,10 @@ impl Checking {
             return false;
         }
         self.speller = loaded.speller.clone();
+        self.suggested
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         self.changed = true;
         self.anew = true;
         true
@@ -332,9 +344,28 @@ impl Checking {
         let Some(speller) = &self.speller else {
             return Vec::new();
         };
+        let mut known = self
+            .suggested
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(found) = known.get(word) {
+            return found.clone();
+        }
         let mut found = speller.suggest(word);
         found.truncate(CORRECTIONS);
+        // Words typed letter by letter are each another word: not kept
+        // without end.
+        if known.len() >= SUGGESTED_KEPT {
+            known.clear();
+        }
+        known.insert(word.to_owned(), found.clone());
         found
+    }
+
+    /// Whether typing paused: the front end that looks corrections up
+    /// as it draws (the terminal) does so only then.
+    pub fn is_paused(&self) -> bool {
+        self.paused
     }
 
     /// The text last seen.
@@ -574,6 +605,30 @@ mod tests {
             replacements: vec!["is".into()],
             spelling,
         }
+    }
+
+    #[test]
+    fn a_word_s_corrections_are_searched_for_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counting(AtomicUsize);
+        impl Speller for Counting {
+            fn check(&self, _: &str) -> bool {
+                false
+            }
+            fn suggest(&self, word: &str) -> Vec<String> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                vec![format!("{word}!")]
+            }
+        }
+        let speller = Arc::new(Counting(AtomicUsize::new(0)));
+        let checking = Checking {
+            speller: Some(speller.clone()),
+            ..Checking::default()
+        };
+        assert_eq!(checking.suggest("teh"), ["teh!"]);
+        assert_eq!(checking.suggest("teh"), ["teh!"]);
+        assert_eq!(checking.suggest("helo"), ["helo!"]);
+        assert_eq!(speller.0.load(Ordering::Relaxed), 2);
     }
 
     #[test]

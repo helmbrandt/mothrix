@@ -857,6 +857,14 @@ impl App {
             .filter(|mark| mark.message.is_some())
             .find(on_cursor)
             .or_else(|| marks.iter().filter(|mark| mark.spelling).find(on_cursor));
+        // The dictionaries' corrections are a search of every dictionary
+        // (German: up to a quarter of a second): not at every key that
+        // changes a word in the middle of the text, only once typing
+        // paused (`spelling_paused` comes here again), or when the
+        // cursor is moved onto a word.
+        let mark = mark.filter(|mark| {
+            mark.message.is_some() || self.checking.is_paused() || looked == checking::Looked::Moved
+        });
         self.spell_popup = match mark {
             None => None,
             Some(mark)
@@ -1353,6 +1361,24 @@ mod tests {
         app.on_event(key(KeyCode::Enter));
         assert_eq!(app.composer.text(), "hello the ");
         assert!(app.misspelled().is_empty());
+    }
+
+    #[test]
+    fn a_word_changed_in_the_middle_gets_its_corrections_when_typing_pauses() {
+        let mut app = spelling();
+        type_text(&mut app, "hello teh there");
+        for _ in 0.." there".len() {
+            app.on_event(key(KeyCode::Left));
+        }
+        // On the word, by the cursor: its corrections at once.
+        assert!(!app.spelling_rows().is_empty());
+        // Changed there, key by key: marked, but no search of the
+        // dictionaries at each key.
+        type_text(&mut app, "x");
+        assert_eq!(app.misspelled(), [(6, 10)]);
+        assert!(app.spelling_rows().is_empty());
+        app.spelling_paused();
+        assert!(!app.spelling_rows().is_empty());
     }
 
     #[test]
