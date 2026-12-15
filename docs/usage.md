@@ -148,8 +148,10 @@ word "/me" instead of an emote); what is
 no command stays in the message box, and so does what needs a room while
 none is open: it is there when you open one (after that room's draft, if
 it has one). A message the account could not send into the conversation
-it was written in (a thread that did not open) comes back into the
-message box too; a file, a voice message, a poll or a pasted picture is
+it was written in comes back to that conversation's empty message box
+or draft. A thread that failed to open returns the text to its room.
+If there is already text in the way, the notice shows the refused text.
+A file, a voice message, a poll or a pasted picture is
 named in the notice, a file with its caption and a poll with its
 question and answers.
 

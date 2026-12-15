@@ -442,6 +442,8 @@ pub struct App {
     /// (a room left: [`App::forget_room`]).
     #[allow(clippy::type_complexity)]
     draft_extras: HashMap<Conversation, (Vec<Member>, Option<Compose>)>,
+    /// A thread that failed to open returns its text to the parent room.
+    failed_thread: Option<Conversation>,
     pub mention_selected: usize,
     /// Esc closed the popup; typing more opens it again.
     mention_hidden: bool,
@@ -536,6 +538,7 @@ impl App {
             keeps_layout: !cfg!(test),
             path_cache: std::cell::RefCell::new(None),
             draft_extras: HashMap::new(),
+            failed_thread: None,
             mention_selected: 0,
             mention_hidden: false,
             pictures: Pictures::default(),
@@ -738,8 +741,9 @@ impl App {
         let mentions = std::mem::take(&mut self.composer_mentions);
         if let Some(room) = self.state.open_room.clone() {
             self.state.drafts.clear(&room, Some(&root));
-            self.draft_extras
-                .remove(&Conversation::new(room, Some(root)));
+            let failed = Conversation::new(room, Some(root));
+            self.draft_extras.remove(&failed);
+            self.failed_thread = Some(failed);
         }
         self.changed_conversation(None);
         self.put_after_draft(&typed);
@@ -785,6 +789,9 @@ impl App {
         let Some(shown) = self.state.conversation() else {
             return;
         };
+        if self.failed_thread.as_ref() == Some(&shown) {
+            self.failed_thread = None;
+        }
         let extras = self.draft_extras.remove(&shown);
         if let Some(draft) = self.state.drafts.get(&shown.room, shown.thread.as_deref()) {
             let draft = draft.to_owned();
@@ -1513,7 +1520,7 @@ impl App {
             ForFrontEnd::MediaFile { .. } => {}
             // The terminal's room list shows no pictures (and never asks).
             ForFrontEnd::RoomAvatar { .. } | ForFrontEnd::OwnAvatar { .. } => {}
-            ForFrontEnd::NotSent { into, text } => self.not_sent(into.room, text),
+            ForFrontEnd::NotSent { into, text } => self.not_sent(into, text),
             ForFrontEnd::MediaKept { path, .. } => {
                 self.notice = Some(format!(
                     "Saved as {path} and not opened: mothrix only opens pictures, sound, video \
@@ -2280,26 +2287,31 @@ impl App {
         }
     }
 
-    /// The account refused a message: the conversation it was written
-    /// in is not the one followed (a thread that did not open, and the
-    /// room is shown in its place). Its text is not lost: back into the
-    /// message box when that is empty, else into the draft of its room
-    /// (its own conversation, where it is seen when the room opens) when
-    /// that room is not shown and has none, else at least on the screen.
-    fn not_sent(&mut self, key: RoomKey, text: String) {
+    /// Return refused text to the conversation it was written in. Only a
+    /// thread that failed to open falls back to its parent room.
+    fn not_sent(&mut self, mut into: Conversation, text: String) {
         const WHY: &str = "Not sent: that conversation is no longer open.";
-        let shown = self.state.open_room.as_ref() == Some(&key);
+        if self.failed_thread.as_ref() == Some(&into) {
+            into.thread = None;
+        }
+        let shown = self.state.conversation().as_ref() == Some(&into);
+        let thread = into.thread.as_deref();
         if self.composer.is_empty()
             && self.compose == Compose::Message
-            && (shown || self.state.open_room.is_none())
+            && (shown || (self.state.open_room.is_none() && thread.is_none()))
         {
             self.composer.set(&text);
             self.focus = Focus::Composer;
             self.notice = Some(format!("{WHY} Your text is back in the message box."));
-        } else if !shown && self.state.drafts.get(&key, None).is_none() {
-            self.state.drafts.keep(&key, None, &text);
+        } else if !shown
+            && self.state.drafts.get(&into.room, thread).is_none()
+            && self.state.drafts.keep(&into.room, thread, &text)
+        {
             self.state_dirty = true;
-            self.notice = Some(format!("{WHY} Your text is kept as that room's draft."));
+            let where_kept = if thread.is_some() { "thread" } else { "room" };
+            self.notice = Some(format!(
+                "{WHY} Your text is kept as that {where_kept}'s draft."
+            ));
         } else {
             self.notice = Some(format!("{WHY} It was: {text}"));
         }
@@ -5196,6 +5208,65 @@ mod tests {
             app.state.drafts.get(&RoomKey::from("!a"), None),
             Some("hello")
         );
+    }
+
+    #[test]
+    fn refused_text_stays_with_its_thread_when_another_one_is_open() {
+        let mut app = chat();
+        let mut commands = Vec::new();
+        app.enter_thread("$1".into(), &mut commands);
+        app.enter_thread("$2".into(), &mut commands);
+        let refused = |text: &str| Update::NotSent {
+            into: Conversation::new("!a".into(), Some("$1".into())),
+            text: text.into(),
+        };
+        app.state_dirty = false;
+        app.tell(refused("first"));
+        assert_eq!(app.composer.text(), "");
+        assert_eq!(app.state.drafts.get(&"!a".into(), None), None);
+        assert!(app.state_dirty);
+        // Keep both a newer draft and what the writer is typing now.
+        app.composer.set("second thread");
+        app.tell(refused("also refused"));
+        assert_eq!(app.composer.text(), "second thread");
+        assert!(app.notice.as_deref().unwrap().contains("also refused"));
+        app.enter_thread("$1".into(), &mut commands);
+        assert_eq!(app.composer.text(), "first");
+        app.enter_thread("$2".into(), &mut commands);
+        assert_eq!(app.composer.text(), "second thread");
+    }
+
+    #[test]
+    fn reopening_a_failed_thread_ends_its_fallback_to_the_room() {
+        let mut app = chat();
+        let mut commands = Vec::new();
+        app.enter_thread("$1".into(), &mut commands);
+        app.tell(Update::ThreadFailed {
+            room: "!a".into(),
+            root: "$1".into(),
+        });
+        app.enter_thread("$1".into(), &mut commands);
+        app.leave_thread(&mut commands);
+        app.tell(Update::NotSent {
+            into: Conversation::new("!a".into(), Some("$1".into())),
+            text: "for the thread".into(),
+        });
+        assert_eq!(app.composer.text(), "");
+        app.enter_thread("$1".into(), &mut commands);
+        assert_eq!(app.composer.text(), "for the thread");
+    }
+
+    #[test]
+    fn a_refused_room_message_does_not_fill_a_threads_box() {
+        let mut app = chat();
+        app.enter_thread("$1".into(), &mut Vec::new());
+        app.tell(Update::NotSent {
+            into: Conversation::new("!a".into(), None),
+            text: "room message".into(),
+        });
+        assert_eq!(app.composer.text(), "");
+        app.leave_thread(&mut Vec::new());
+        assert_eq!(app.composer.text(), "room message");
     }
 
     #[test]

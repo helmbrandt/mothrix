@@ -191,6 +191,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   this time keeps them. The core keeps the drafts by the same rules for
   all; the terminal and the screens each have their own file, since both
   can run at once
+- In the terminal, text refused after switching threads stays with its
+  original conversation. If a thread fails to open, its room takes the
+  text instead. An existing draft is kept
 - The message box is read by one rule in the terminal and on the screens
   of the iPhone and the desktop: `/me` sends an emote, `//` a message that
   begins with a slash (`//usr/bin` sends `/usr/bin`), anything else that

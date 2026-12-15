@@ -415,6 +415,9 @@ impl App {
         }
         self.draft_extras
             .retain(|conversation, _| conversation.room != *key);
+        if self.failed_thread.as_ref().is_some_and(|c| c.room == *key) {
+            self.failed_thread = None;
+        }
         left.commands()
     }
 
