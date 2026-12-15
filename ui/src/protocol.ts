@@ -880,21 +880,51 @@ export interface Step {
 
 /** What `event` (Rust's, or the screens' own) does to `state` (which
  * stays as it is). */
+/** What a message is known by when its timeline's keys are not the ones
+ * before: its event id; a date line by its day, the line over the unread
+ * messages as the one there is. Nothing for one being sent. */
+function knownBy(m: Message): string {
+  if (m.event_id) return `e:${m.event_id}`;
+  if (m.kind === "DateDivider") return `d:${m.ts_ms}`;
+  if (m.kind === "ReadMarker") return "marker";
+  return "";
+}
+
 /**
  * The messages of a timeline, with the object of the one before for
  * each message that did not change: Rust sends the whole timeline at
  * every change (a read receipt, a reaction), and the conversation draws
  * again only a row whose message is another object.
+ *
+ * A message keeps the key it was first told with. The SDK gives every
+ * item new keys when it builds a room's timeline anew (after a gap in
+ * the sync, or when the notification extension wrote to the store the
+ * app shares with it, so on the iPhone with many a new message): by
+ * those keys every row was another one, and the whole conversation was
+ * drawn again.
  */
 function keepSame(before: Message[], items: Message[]): Message[] {
   if (before.length === 0) return items;
   const was = new Map(before.map((m) => [m.key, m]));
+  const known = new Map<string, Message>();
+  for (const m of before) {
+    const by = knownBy(m);
+    if (by && !known.has(by)) known.set(by, m);
+  }
+  const taken = new Set<string>();
   let same = items.length === before.length;
-  const kept = items.map((m, index) => {
+  const kept = items.map((told, index) => {
+    // Under the key it had before, unless that is another message's now.
+    let m = told;
+    if (!was.has(m.key)) {
+      const old = known.get(knownBy(m));
+      if (old && !taken.has(old.key)) m = { ...m, key: old.key };
+    }
+    taken.add(m.key);
     // Where it was (most often), else by its key (older ones came in front).
-    const told = JSON.stringify(m);
+    const text = JSON.stringify(m);
     const keep =
-      [before[index], was.get(m.key)].find((old) => old?.key === m.key && JSON.stringify(old) === told) ?? m;
+      [before[index], was.get(m.key)].find((old) => old?.key === m.key && JSON.stringify(old) === text) ?? m;
     if (keep !== before[index]) same = false;
     return keep;
   });
@@ -962,6 +992,9 @@ export function reduce(state: State, event: Input): Step {
     case "timeline":
       // Only the conversation shown: one Rust told before `opened` is gone.
       if (event.room !== state.openRoom || (event.thread ?? null) !== state.openThread) return next({});
+      // A timeline being built anew is told empty first: the messages
+      // shown stay until it has some (only the pinned ones can all go).
+      if (!event.items.length && state.items.length && !state.openPinned) return next({});
       return next({ items: keepSame(state.items, event.items) });
     case "avatar": {
       // A room's picture, or under a user id an account's own; empty: none.

@@ -775,11 +775,13 @@ export function Conversation(props: {
     // No glide while the conversation is placed: its messages coming.
     if (isAtEnd()) toEnd(!placing);
   });
-  // The keyboard coming or going changes what fits, and so does the
-  // line that names the next unread chat: the end stays in view.
+  // The keyboard coming or going changes what fits, and so do the line
+  // that names the next unread chat and the one that says who is
+  // writing: the end stays in view.
   effect(() => {
     keyboardFrame();
     nextUnread();
+    typing();
     if (isAtEnd()) toEnd(false);
   });
   // A conversation Rust opened anew (back from a thread) starts at its
@@ -964,6 +966,8 @@ export function Conversation(props: {
             )
           }
         </View>
+        {/* Who is writing: right under the messages, over the line below. */}
+        {() => (subtitle() ? <Text testID="typing" class="px-4 pt-1 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
         {/* The next chat with something unread, without going back to
             the list (the desktop has the list beside it): in a line of
             its own over the message box, so that it covers no message. */}
@@ -985,7 +989,6 @@ export function Conversation(props: {
             </View>
           ) : null;
         }}
-        {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
         {box ? <MessageBox model={box} onPage={props.onPage} sent={toNewest} /> : null}
       </View>
     </Page>

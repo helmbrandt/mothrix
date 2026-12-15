@@ -607,6 +607,32 @@ test("a timeline told again keeps the messages that did not change, and the list
   for (let i = 1; i < first.items.length; i++) expect(after.items[i]).toBe(first.items[i]);
 });
 
+test("a timeline built anew, with other keys and told empty first, changes nothing of the messages shown", () => {
+  const before = afterSnapshot();
+  const told = JSON.parse(JSON.stringify(sample("timeline")));
+  told.items.forEach((m: { key: string }, index: number) => (m.key = `first${index}`));
+  const first = step({ ...before, items: [], openRoom: told.room, openThread: told.thread ?? null }, told).state;
+  // Told empty while it is built: the messages stay.
+  const emptied = step(first, { ...told, items: [] });
+  expect(emptied.state.items).toBe(first.items);
+  // Every item under a new key, as the SDK gives them then: the same
+  // messages, as the objects and under the keys they had.
+  const anew = JSON.parse(JSON.stringify(told));
+  anew.items.forEach((m: { key: string }, index: number) => (m.key = `anew${index}`));
+  const after = step(first, anew);
+  expect(after.state.items).toBe(first.items);
+  // With one more at the end: only that one is new.
+  const more = JSON.parse(JSON.stringify(anew));
+  const last = more.items[more.items.length - 1];
+  more.items.push({ ...last, key: "anew-more", event_id: "$more", body: "one more" });
+  const grown = step(first, more).state;
+  expect(grown.items.length).toBe(first.items.length + 1);
+  for (let i = 0; i < first.items.length; i++) expect(grown.items[i]).toBe(first.items[i]);
+  // The pinned messages can all go.
+  const pinned = step({ ...first, openPinned: true }, { ...told, items: [] });
+  expect(pinned.state.items).toEqual([]);
+});
+
 test("the desktop engine's events: a release with what to say, raising the window, and which mothrix runs", () => {
   const release: Event = {
     type: "release",
